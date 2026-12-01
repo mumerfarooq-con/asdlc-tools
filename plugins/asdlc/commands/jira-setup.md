@@ -13,6 +13,7 @@ token value: tokens stay in env vars (`JIRA_EMAIL`, `JIRA_TOKEN`, `BITBUCKET_TOK
 Atlassian MCP connector does the Jira work (`JIRA_TRANSPORT=mcp`, or `auto` with no token).
 
 1. **Config.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh init $ARGUMENTS`.
+   - Exit 2 naming a git worktree → relay it and STOP: setup belongs in the main checkout.
    - It writes `.asdlc/jira.conf` from the plugin template, pre-filling values from the env vars
      older in-repo setups used (`JIRA_URL`, `JIRA_PROJECT`, `BITBUCKET_*`...). An existing config
      is left alone unless `--force` was passed.

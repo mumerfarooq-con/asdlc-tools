@@ -34,8 +34,10 @@
 #   plan-state.sh slice    <plan>            # SLICE <k>/<n> tasks <1,2|all>: the slice that runs next (read-only)
 #   plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]  # append one Progress line (the only writer; below the progress line, hash unchanged)
 #   plan-state.sh report-id <plan>           # <KEY>, or <KEY>-s<k> on slice k > 1: names plans/pr-review-<id>.md (read-only; 16 = no header)
-#   plan-state.sh find-branch <branch>       # print the one ./plans/*.plan.md whose branch header equals <branch> (read-only; 1 = none, 2 = two claim it or a bad branch)
-#   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits)
+#   plan-state.sh find-branch <branch>       # print the one ./plans/*.plan.md whose branch header equals <branch> (read-only; 1 = none, 2 = two plans claim it or a bad branch, 3 = none found and run from a linked worktree)
+#   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits, 3 included)
+#                                          # from a linked git worktree both also search the main checkout's plans/ and print an absolute path;
+#                                          # a plan present in both (a tracked plans/) counts once, as the main checkout's copy
 # <plan> is a path, or a bare ticket id (no '/', not ending .md) meaning ./plans/<ID>.plan.md.
 #
 # The contract: above the progress line is everything a human signs off on (M2's Critic notes
@@ -69,18 +71,21 @@
 # is re-planned); NEEDS_INFO and BLOCKED are likewise set from outside.
 # Exit codes: check = 0 RUNNABLE, 10 PENDING, 11 EDITED, 12 EXECUTING, 13 DONE, 14 FAILED,
 # 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input;
-# 3 = stamp wrote nothing (header not closed, or empty body); 11 = reset-executing found the
+# 3 = stamp wrote nothing (header not closed, or empty body), or find-branch/find-pr found no plan and ran from a linked
+# worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
 # body changed; 16 = no header block; 20 = validate found the plan INVALID (approve exits 20 too,
 # and writes nothing).
 set -euo pipefail
 # plan-lib.sh holds the shared helpers (hash, state, validate); approve is in plan-approve.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
 
 cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log> <plan|ID>  (or: find-branch <branch> | find-pr <id>) ...}"
 # find-branch and find-pr take a branch or a PR id, not a plan, so they run before the plan argument
 # is read. They read only the header of each ./plans/*.plan.md (hdr_get), print nothing but the one
 # matching path, and refuse a symlinked plans/ (and skip a symlinked plan file). They exist because
-# commands have no file search on newer Claude Code builds. Exit 1 = no match; 2 = refused or ambiguous.
+# commands have no file search on newer Claude Code builds. Exit 1 = no match; 2 = refused or ambiguous;
+# 3 = no match, run from a linked worktree (the caller can't tell whether the plan lives elsewhere).
 if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
   [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh find-branch <branch> | find-pr <id>"
   fb="$2"
@@ -93,22 +98,39 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     fb="$((10#$fb))"
   fi
   [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
-  fb_hit=""; fb_n=0
-  for fb_f in plans/*.plan.md; do
-    [ -f "$fb_f" ] && [ ! -L "$fb_f" ] || continue
-    has_block "$fb_f" || continue
-    if [ "$cmd" = find-branch ]; then
-      [ "$(hdr_get "$fb_f" branch)" = "$fb" ] || continue
-    else
-      fb_pr="$(hdr_get "$fb_f" pr)"; fb_pr="${fb_pr%/}"
-      case "$fb_pr" in */pull-requests/*) ;; *) continue ;; esac
-      fb_id="${fb_pr##*/pull-requests/}"
-      re_ok "$fb_id" '^[0-9]{1,9}$' && [ "$((10#$fb_id))" -eq "$fb" ] || continue
-    fi
-    fb_hit="$fb_f"; fb_n=$((fb_n + 1))
+  # From a linked worktree the plans may be in the main checkout (plans/ is not in git): search both,
+  # the main checkout first. A plan with the same name in both (plans/ tracked in git, so the worktree
+  # holds its own copy) counts once, as the main checkout's copy; different names stay different plans.
+  fb_dirs=(plans); fb_linked=0
+  if asdlc_linked_worktree; then
+    fb_linked=1
+    [ ! -L "$ASDLC_MAIN_CHECKOUT/plans" ] || die 2 "refusing: the main checkout's plans is a symbolic link"
+    fb_dirs=("$ASDLC_MAIN_CHECKOUT/plans" "$(pwd -P)/plans")
+  fi
+  fb_hit=""; fb_n=0; fb_seen=$'\n'
+  for fb_d in "${fb_dirs[@]}"; do
+    for fb_f in "$fb_d"/*.plan.md; do
+      [ -f "$fb_f" ] && [ ! -L "$fb_f" ] || continue
+      has_block "$fb_f" || continue
+      if [ "$cmd" = find-branch ]; then
+        [ "$(hdr_get "$fb_f" branch)" = "$fb" ] || continue
+      else
+        fb_pr="$(hdr_get "$fb_f" pr)"; fb_pr="${fb_pr%/}"
+        case "$fb_pr" in */pull-requests/*) ;; *) continue ;; esac
+        fb_id="${fb_pr##*/pull-requests/}"
+        re_ok "$fb_id" '^[0-9]{1,9}$' && [ "$((10#$fb_id))" -eq "$fb" ] || continue
+      fi
+      fb_rel="${fb_f##*/}"
+      case "$fb_seen" in *$'\n'"$fb_rel"$'\n'*) continue ;; esac
+      fb_seen="$fb_seen$fb_rel"$'\n'
+      fb_hit="$fb_f"; fb_n=$((fb_n + 1))
+    done
   done
-  [ "$fb_n" -le 1 ] || die 2 "refusing: more than one plan claims $( [ "$cmd" = find-pr ] && echo "PR $fb" || echo "branch $fb")"
-  [ "$fb_n" -eq 1 ] || exit 1
+  [ "$fb_n" -le 1 ] || die 2 "refusing: more than one plan claims $( [ "$cmd" = find-pr ] && echo "PR $fb" || echo "branch $fb") ($(printf '%s' "$fb_seen" | tr '\n' ' ' | sed 's/^ *//; s/ *$//'))"
+  if [ "$fb_n" -ne 1 ]; then
+    [ "$fb_linked" -eq 0 ] || exit 3
+    exit 1
+  fi
   printf '%s\n' "$fb_hit"
   exit 0
 fi

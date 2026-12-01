@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -60,6 +60,16 @@ done
 assert_contains "$(sed -n '/^compgen/p' "$P/hooks/mcp-capture.sh")" "plans/*/.mcp/request.json" "the one-glob fast path"
 assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$P/hooks/mcp-capture.sh")" "0" "the hook makes no network calls"
 assert_eq "$(grep -c 'lib.sh' "$P/hooks/mcp-capture.sh")" "0" "the hook parses no config"
+
+t "the file reader and the secret pattern live once, in review-lib.sh (W-2)"
+for f in "$P/jira/scripts/bb-pr-comment.sh" "$P/jira/scripts/bb-open-pr.sh"; do
+  assert_eq "$(grep -cE 'read_file_text|head -c' "$f")" "0" "$(basename "$f") holds no local file reader"
+  assert_contains "$(cat "$f")" "asdlc_read_plans_file" "$(basename "$f") uses the shared reader"
+done
+assert_eq "$(grep -cE 'AKIA\[|ghp_\[|BEGIN \[A-Z' "$P/scripts/review-brief.sh")" "0" "review-brief.sh holds no inline secret pattern"
+assert_contains "$(cat "$P/scripts/review-brief.sh")" "asdlc_secret_count" "review-brief.sh uses the shared check"
+assert_eq "$(grep -c 'AKIA\[' "$P/jira/scripts/review-lib.sh")" "1" "the pattern is in review-lib.sh once"
+assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")" "bb-open-pr.sh" "bb-open-pr stays not pre-approved"
 
 t "commands only reference scripts that exist (jira/scripts and the shared scripts/)"
 for ref in $(grep -ohE '\$\{CLAUDE_PLUGIN_ROOT\}/(jira/)?scripts/[a-z-]+\.sh' "$P"/commands/*.md | sort -u); do
@@ -560,6 +570,42 @@ n_files="$(ls "$P"/agents/*.md | wc -l | tr -d ' ')"
 assert_eq "$(sed -n 's/^All \([0-9][0-9]*\) subagents.*/\1/p' "$ROOT/README.md")" "$n_files" "README's subagent count"
 for af in "$P"/agents/*.md; do
   assert_contains "$(cat "$ROOT/README.md")" "\`$(basename "$af" .md)\`" "README lists $(basename "$af" .md)"
+done
+
+t "worktree refusal, relay and PR description in the prompts and docs (1.8.2)"
+jr="$(cat "$P/commands/jira-run.md")"; jrfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")"
+assert_contains "$jrfm" 'jira/scripts/pr-description.sh:*' "jira-run pre-approves pr-description.sh"
+assert_not_contains "$jrfm" "bb-open-pr.sh" "but not bb-open-pr.sh"
+assert_contains "$jr" '--description-file plans/<KEY>/pr-description.md' "step 4 opens the PR with the description file"
+assert_contains "$jr" 'Never Read `plans/<KEY>/pr-description.md`' "the orchestrator never reads the description"
+assert_contains "$jr" '`review.diff` yourself, nor `pr-description.md`' "pr-description.md is on Phase B's never-read list"
+step0="$(grep -A3 -F 'Read the config:' "$P/commands/jira-run.md")"
+assert_contains "$step0" "relay its message" "step 0 relays the config error"
+assert_contains "$step0" "worktree" "and names the worktree case"
+assert_not_contains "$step0" 'tell me' "step 0 no longer says tell me to run jira-setup"
+assert_contains "$jr" '`run-state.sh lock` exit 2 (a git worktree, or another refusal) → relay it and STOP' "step 0 relays the lock refusal"
+assert_contains "$(cat "$P/commands/jira-setup.md")" "Exit 2 naming a git worktree → relay it and STOP" "jira-setup relays the worktree refusal"
+assert_eq "$(grep -E '^allowed-tools:' "$P/commands/ship.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "ship.md allowed-tools unchanged from 1.8.1"
+assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*)' "merged.md allowed-tools unchanged from 1.8.1"
+ms="$(sed -n '/^## 2\./,/^## 3\./p' "$P/commands/merged.md")"
+assert_contains "$ms" "find-branch" "merged step 2 finds the plan with find-branch"
+assert_contains "$ms" "find-pr" "and find-pr"
+assert_contains "$ms" "exit 3" "and handles exit 3"
+assert_contains "$ms" "Do not move the ticket" "and does not move the ticket then"
+assert_contains "$ms" "exit 2" "merged step 2 handles exit 2 (more than one plan claims it)"
+assert_contains "$ms" "More than one plan claims it" "and names the rule"
+assert_contains "$ms" "naming the plans" "and reports which plans"
+assert_contains "$(cat "$P/commands/merged.md")" "Never remove the worktree this command is running in" "merged step 3 keeps the running worktree"
+assert_contains "$(cat "$P/commands/ship.md")" '`## Why`, `## What changed` and `## How it was tested`' "ship uses the same description headings"
+rq="$(sed -n '/^### Requirements/,/^### Install/p' "$ROOT/README.md")"
+tb="$(sed -n '/^### Troubleshooting/,/^## Contributing/p' "$ROOT/README.md")"
+assert_contains "$rq" "worktree" "README Requirements names worktrees"
+assert_contains "$tb" "worktree" "README Troubleshooting names worktrees"
+assert_not_contains "$rq" "review-tour works" "README does not say the tour works in a worktree"
+assert_contains "$rq" '`/asdlc:review-tour` from the repo'"'"'s main checkout' "README puts review-tour in the main checkout"
+for f in "$P"/jira/scripts/*.sh; do
+  case "$f" in *lib.sh) continue ;; esac
+  assert_contains "$(cat "$P/jira/README.md")" "$(basename "$f")" "jira/README.md names $(basename "$f")"
 done
 
 finish

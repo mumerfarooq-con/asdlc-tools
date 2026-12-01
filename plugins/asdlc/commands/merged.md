@@ -37,7 +37,9 @@ Only when the project has a Jira config (`${CLAUDE_PLUGIN_ROOT}/jira/scripts/jir
 Ticket keys come from the branch name and the PR title; one PR can close several tickets. A PR without a key (a docs-only follow-up) has nothing to move: say so.
 
 Skip a ticket when:
-- **More slices to come:** its plan exists and `plan-state.sh slice <plan>` prints `SLICE k/n` with k < n. The ticket stays In Progress; the next slice starts with `/asdlc:jira-run`.
+- **More slices to come:** find its plan with `plan-state.sh find-branch <branch>` or `find-pr <id>` (from a worktree they also look in the main checkout's `plans/`), then run `plan-state.sh slice <the path printed>`. `SLICE k/n` with k < n → the ticket stays In Progress; the next slice starts with `/asdlc:jira-run`.
+- **More than one plan claims it:** `find-branch`/`find-pr` exit 2 (two different plans carry the branch or PR; a plan tracked in git and present in both the worktree and the main checkout counts once). Do not move the ticket. Report "<KEY>: not moved — more than one plan claims this PR", naming the plans (the error line lists their file names), and say to fix the plans' branch or pr headers, or move it yourself.
+- **No plan found from a worktree:** `find-branch`/`find-pr` exit 3 (a linked worktree, no plan in either place). Do not move the ticket: I can't tell if more slices remain. Report "<KEY>: not moved — run from a worktree and no plan was found, so I can't tell if more slices remain; run /asdlc:merged from the main checkout, or move it yourself". From the main checkout, a PR with no plan moves as before.
 - **A paired PR is still open:** the same fix went to two branches (a hotfix to a release branch and its twin to the main line, same branch slug) and only one has merged. Move the ticket once, and remind me to merge the other.
 
 Jira's on-merge automation may or may not have moved the ticket already, so never assume either way. Move it with `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :testing`: it reads the status first and prints `already in` when there is nothing to do. When `jira-conf.sh JIRA_TRANSPORT` is `mcp`, use the MCP form described in `/asdlc:jira-run` ("Jira over MCP", Transition), falling back to the REST form. If the script lists the available transitions and exits 1 (the ticket is in To Do, Done or another status with no path to Testing), don't force it: report the status.
@@ -51,6 +53,7 @@ Run for each merged source branch.
 1. **Worktrees** on that branch (`git worktree list --porcelain`):
    - Tracked changes (`git -C <wt> status --porcelain --untracked-files=no`) → leave the worktree, report the files.
    - Untracked files other than environment symlinks (a linked virtualenv or env file) and tool caches → list them and ask before removing; they can be plans, inputs or review reports with no other copy.
+   - Never remove the worktree this command is running in (the current directory is inside it). Report it, and tell me to remove it from the main checkout.
    - Otherwise remove the environment symlinks the worktree was given (only symlinks, never a tracked path), then `git worktree remove <wt>`.
 2. **Main checkout on the merged branch:** with no tracked changes, `git switch <dest>` and `git merge --ff-only origin/<dest>`. With tracked changes, leave it and report.
 3. **Local branch:** delete it with `git branch -D <branch>` (plain `-d` refuses when it compares against a HEAD that lacks the merge) when either holds:

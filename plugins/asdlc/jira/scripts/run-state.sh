@@ -34,7 +34,7 @@
 # Then, in one write: it appends `- slice <k>: <pr url> merged` under Progress, sets slice to k+1,
 # clears branch and pr, and sets status approved. start-branch then cuts a new branch from the target.
 #
-# Exit codes: 0 ok; 2 bad input or refused; 10 the lock is held; 11 reset-executing refused
+# Exit codes: 0 ok; 2 bad input or refused (lock and start-branch also refuse in a git worktree); 10 the lock is held; 11 reset-executing refused
 # some plan (its approved part changed); 12 the working tree has uncommitted changes;
 # 13 the branch exists but this plan didn't record it; 14 the plan's recorded branch is gone;
 # 15 the plan has logged progress but records no branch (the branch is gone or was cleared).
@@ -110,6 +110,7 @@ sweep_mcp() {
 cmd="${1:?usage: run-state.sh <lock|unlock|status|force-unlock|reset-executing|list|start-branch|next-slice> ...}"
 case "$cmd" in
   lock)
+    asdlc_refuse_worktree "run-state.sh lock"
     mkdir -p "$PLANS"
     if ! mkdir "$LOCK" 2>/dev/null; then
       die 10 "another /asdlc:jira-run holds the lock: $(lock_holder). If that run crashed, a human can clear it with: run-state.sh force-unlock"
@@ -173,6 +174,7 @@ case "$cmd" in
       done; } | { command -v column >/dev/null && column -t -s "$(printf '\t')" || cat; }
     ;;
   start-branch)
+    asdlc_refuse_worktree "run-state.sh start-branch"
     plan="${2:?usage: run-state.sh start-branch <plan> <summary>}"; summary="${3-}"
     [ "$("$PS" check "$plan" 2>/dev/null || true)" = "RUNNABLE" ] \
       || die 2 "refusing: $plan is not RUNNABLE ($("$PS" check "$plan" 2>/dev/null || true))"
@@ -219,7 +221,15 @@ case "$cmd" in
     if git show-ref --verify --quiet "refs/heads/$branch"; then
       die 13 "branch '$branch' already exists but $plan didn't record it — delete or rename that branch, or set the plan's branch: field to it to resume there"
     fi
-    git checkout --quiet "$TARGET_BRANCH" || die 1 "could not check out $TARGET_BRANCH"
+    if ! git checkout --quiet "$TARGET_BRANCH"; then
+      # git refuses when another worktree has the branch: say which one.
+      other="$(git worktree list --porcelain 2>/dev/null | awk -v ref="refs/heads/$TARGET_BRANCH" '
+        /^worktree / {n++; p=substr($0,10)} n>1 && $1=="branch" && $2==ref {print p; exit}')" || other=""
+      if [ -n "$other" ]; then
+        die 1 "could not check out $TARGET_BRANCH: it is checked out in the worktree $other; switch that worktree to another branch or remove it"
+      fi
+      die 1 "could not check out $TARGET_BRANCH"
+    fi
     git pull --ff-only --quiet || die 1 "could not fast-forward $TARGET_BRANCH from its upstream"
     # Record first: a crash between the two steps leaves a recorded-but-missing branch (exit 14,
     # re-stamp), never an unrecorded one that blocks forever (exit 13).

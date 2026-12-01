@@ -10,6 +10,7 @@
       "title": "{title}",
       "source_branch": "{source}",
       "destination_branch": "{dest}",
+      "description": "{description}",
       "close_source_branch": true
     },
     "response": { "id": "id", "url": "links.html.href" }

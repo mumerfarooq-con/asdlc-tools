@@ -1,7 +1,7 @@
 ---
 description: Execute approved Jira plans, then plan new tickets (batched, file-based approval)
 argument-hint: "[PROJECT] | --key K | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
 ---
 
 # /asdlc:jira-run
@@ -22,8 +22,9 @@ Scripts live in `${CLAUDE_PLUGIN_ROOT}/jira/scripts/`. Always call them by that 
 below; run them from the repo root. They read the project's `.asdlc/jira.conf` and the token env vars.
 
 ## 0. Config, lock, args
-- Read the config: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh`. If it fails (no config), tell me
-  to run `/asdlc:jira-setup` and STOP. Note `TARGET_BRANCH` — every `<TARGET_BRANCH>` below is that value.
+- Read the config: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh`. If it fails, relay its message exactly
+  (it says when this is a git worktree and where the config is), then STOP. Suggest `/asdlc:jira-setup`
+  only when the message doesn't mention a worktree. Note `TARGET_BRANCH` — every `<TARGET_BRANCH>` below is that value.
 - Resolve the transport: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh transport` (no network)
   prints `transport=<auto, mcp or rest> mcp_server=<name> rest_ready=yes|no(<reason>)`. Keep `<TRANSPORT>`
   (`mcp` or `rest`) for the run. `mcp_available` means `mcp__<mcp_server>__getJiraIssue` is among
@@ -35,6 +36,7 @@ below; run them from the repo root. They read the project's `.asdlc/jira.conf` a
   - The tool pre-approvals below name the default server (`claude_ai_Atlassian`); for another
     `mcp_server` I will be asked to approve the calls.
 - Take the run lock: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock`. It prints a run id: keep it as `<RUN_ID>`.
+  - `run-state.sh lock` exit 2 (a git worktree, or another refusal) → relay it and STOP.
   - `run-state.sh lock` exit 10 means another run holds the lock. Show me the holder it names (who, since when) and
     STOP. If I tell you that run crashed, I clear it myself, or I tell you to run
     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh force-unlock` — never run that on your own.
@@ -131,8 +133,14 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
      staged: `git commit -m "<KEY> <summary>"`.
    - Push only if `git status -sb` shows the branch ahead of its upstream (or with none yet):
      `git push -u origin <BRANCH>`.
-   - Only when no PR is recorded: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-open-pr.sh <BRANCH> "<KEY> <summary>"`
-     → capture `<PR_ID> <PR_URL>`, then at once
+   - Only when no PR is recorded, first write the description:
+     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh <plan> origin/<TARGET_BRANCH> <BRANCH>` (local, writes only
+     `plans/<KEY>/pr-description.md`, prints counts). Exit 0 → open the PR with it:
+     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-open-pr.sh --description-file plans/<KEY>/pr-description.md <BRANCH> "<KEY> <summary>"`.
+     Any other exit → open it without the flag, `bb-open-pr.sh <BRANCH> "<KEY> <summary>"`, and report
+     "<KEY>: PR opened without a description (<reason>)". In the confirm, show me the command and say the description
+     file is there for me to read. Never Read `plans/<KEY>/pr-description.md` yourself.
+     Capture `<PR_ID> <PR_URL>` from the open, then at once
      `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> pr <PR_URL>`
 5. Decide review depth from the DIFF, not a guess. First get the ticket's type and labels:
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh meta <KEY>` prints `<issue_type>`, a tab, then `<labels_csv>` (an empty line
@@ -192,7 +200,7 @@ Then go on to step 6 of *Run a plan*.
   3. Report: `<KEY> planned — answer open questions, then /asdlc:plan approve <KEY>`
      (a re-plan: `<KEY> re-planned after ticket change — ...`).
 - A plan that is not STALE is left alone, whatever its status — planning never clobbers an approval.
-- Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself: ticket text is for the
+- Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself, nor `pr-description.md`: ticket text is for the
   planner, critic and brief writer. Report from what the scripts print (counts, verdict lines) only.
 
 ## Jira over MCP

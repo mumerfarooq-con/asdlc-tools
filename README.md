@@ -77,6 +77,7 @@ The rest of this page is about ASDLC.
 - **All workflows:** `bash` and `git`. [ripgrep](https://github.com/BurntSushi/ripgrep) is optional; the impact scan falls back to `grep` with identical output.
 - **`/asdlc:review-pr`:** the [`gh`](https://cli.github.com/) CLI, signed in, for GitHub PRs. For Bitbucket PRs by URL or number, a Bitbucket MCP server with pull-request tools; the claude.ai Atlassian connector has none. Without these, review the PR's source branch as a local diff: `/asdlc:review-pr <branch> <base>`.
 - **Jira leg:** Jira Cloud and Bitbucket Cloud, `curl` and `jq`. For Jira, either the Atlassian MCP connector (connected in Claude Code, no token needed) or an API token in your shell environment (`JIRA_EMAIL`, `JIRA_TOKEN`); with the connector the token is optional and only adds image downloads, watchers, sprints and status-name checks. For Bitbucket, `BITBUCKET_TOKEN`. Tokens never go in a file. See the [Jira leg guide](plugins/asdlc/jira/README.md).
+- **Worktrees:** run `/asdlc:jira-run`, `/asdlc:jira-setup` and `/asdlc:review-tour` from the repo's main checkout, not a git worktree (turn off worktree isolation in the desktop app): plans and review reports live in its `plans/`, which is not in git. Commit `.asdlc/jira.conf`, because a worktree gets only tracked files. `/asdlc:ship` and `/asdlc:merged` work from a worktree. A repo kept as a bare clone with only worktrees works as before.
 - **`/asdlc:ship` and `/asdlc:merged`:** `gh`, signed in, for GitHub; `curl`, `jq` and `BITBUCKET_TOKEN` for Bitbucket. `/asdlc:merged` moves tickets only when the repo has a Jira config.
 - **PDQC calibration (optional):** Python 3.
 
@@ -222,6 +223,7 @@ All 17 subagents ship inside the asdlc plugin.
 | `git` not found | Install Git, open a new terminal, and check `git --version`. |
 | Commands are missing after an update | Run `/plugin marketplace update asdlc-tools`, then `/reload-plugins`. |
 | `/asdlc:jira-run` says there is no config | Run `/asdlc:jira-setup` from the repo root. |
+| `/asdlc:jira-run` says it is in a git worktree, or finds no config in one | Run from the main checkout; commit `.asdlc/jira.conf`. |
 
 ## Contributing and releases
 

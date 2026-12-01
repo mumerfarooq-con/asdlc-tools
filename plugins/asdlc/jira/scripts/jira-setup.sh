@@ -7,7 +7,8 @@
 #                                  # Bitbucket call, workflow statuses exist (Jira calls are
 #                                  # skipped under JIRA_TRANSPORT=mcp, or auto with no token)
 #   jira-setup.sh docs             # create the access-rules and known-traps files if missing
-# Exit 1 when a check fails; warnings alone exit 0.
+# Exit 1 when a check fails; warnings alone exit 0. Exit 2 in a linked git worktree (all three
+# subcommands): setup belongs in the main checkout.
 set -euo pipefail
 # Snapshot legacy env vars whose names are also config keys: loading the
 # config's defaults below overwrites them.
@@ -17,6 +18,7 @@ LEGACY_COUNCIL_LINES="${REVIEW_COUNCIL_LINES:-}"
 LEGACY_COUNCIL_PATHS="${REVIEW_COUNCIL_PATHS:-}"
 . "$(dirname "$0")/lib.sh"
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
+asdlc_refuse_worktree "jira-setup.sh"
 TEMPLATES="$ASDLC_JIRA_HOME/templates"
 cmd="${1:?usage: jira-setup.sh <init|check|docs>}"
 TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

@@ -64,3 +64,29 @@ asdlc_valid_hunk() {
   HUNK_ERR=""
   return 0
 }
+
+# asdlc_read_plans_file <path> <max-bytes> <die function>: reads a regular file under plans/ into TEXT. The
+# path is reached without a symlink or a ../ step, is not empty and holds at most <max-bytes>. Every refusal
+# goes through <die function> <message> (the caller's own prefix and exit). Read once, capped, so a swap
+# after a separate size check can't get past the limit.
+asdlc_read_plans_file() {
+  local f="$1" max="$2" die="$3" top size
+  top="$(pwd -P)"
+  case "$f" in "$top"/*) f="${f#"$top"/}" ;; /*) "$die" "'$f' is outside plans/" ;; esac
+  case "$f" in plans/*) ;; *) "$die" "'$f' is outside plans/" ;; esac
+  asdlc_plain_walk "$f" "$die"   # no '..', '.', '//' or symlink part
+  [ -f "$f" ] || "$die" "'$f' is not a regular file"
+  TEXT="$(head -c "$((max + 1))" < "$f"; printf x)"; TEXT="${TEXT%x}"
+  size="$(printf '%s' "$TEXT" | wc -c | tr -d ' ')"
+  [ "$size" -gt 0 ] || "$die" "'$f' is empty"
+  [ "$size" -le "$max" ] || "$die" "'$f' is over the limit of $max bytes"
+}
+
+# asdlc_secret_count <file>: prints how many lines of the file look like a secret token (PEM private key
+# header, AWS key, GitHub token, Slack token, Atlassian token). Counts only, never the text. No generic hex
+# run: a brief cites commit shas.
+asdlc_secret_count() {
+  tr -d '\r' < "$1" | grep -Ec -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'AKIA[0-9A-Z]{16}' \
+    -e 'ghp_[A-Za-z0-9]{36}' -e 'github_pat_[A-Za-z0-9_]{22,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
+    -e 'ATATT[A-Za-z0-9_=-]{20,}' || true
+}

@@ -1,17 +1,38 @@
 #!/usr/bin/env bash
 # Open a Bitbucket PR from <source-branch> into the target branch. Prints: "<pr_id> <pr_url>"
-# Usage: bb-open-pr.sh <source-branch> <title> [dest-branch]   (dest defaults to TARGET_BRANCH)
+# Usage: bb-open-pr.sh [--description-file <path>] <source-branch> <title> [dest-branch]
+#        (dest defaults to TARGET_BRANCH; the flag may stand anywhere among the arguments)
+# --description-file reads the PR description from a regular file under plans/ (no symlinks, not empty, at
+# most 32 KB); a bad file is refused (exit 2) before any request, so no PR opens without its description.
+# Without the flag the PR opens with no description, as before.
 # Over a Bitbucket MCP server (BB_TRANSPORT=mcp, see lib.sh and jira/mcp/bitbucket-<profile>.json):
-#   bb-open-pr.sh --mcp-args <source-branch> <title> [dest-branch]   # opens a request, prints the one call to make
+#   bb-open-pr.sh --mcp-args [--description-file <path>] <source-branch> <title> [dest-branch]
+#                                                                    # opens a request, prints the one call to make
+#                                    (the profile's optional {description} placeholder takes the file text)
 #   bb-open-pr.sh --from-mcp                                         # prints "<pr_id> <pr_url>" from the capture
 # Auth: BB_AUTH=bearer (default; workspace/repo access tokens and user API tokens)
 #       or BB_AUTH=basic with BITBUCKET_EMAIL, for personal API tokens Bearer rejects.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
-MCP=""
-case "${1:-}" in --mcp-args) MCP=args; shift ;; --from-mcp) MCP=from; shift ;; esac
-if [ "$MCP" = from ]; then asdlc_bb_mcp_take open_pr || exit 1; exit 0; fi
+MCP=""; DESC_FILE=""; POS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mcp-args) MCP=args; shift ;;
+    --from-mcp) MCP=from; shift ;;
+    --description-file) [ $# -ge 2 ] || { echo "--description-file needs a path under plans/" >&2; exit 2; }; DESC_FILE="$2"; shift 2 ;;
+    *)          POS+=("$1"); shift ;;
+  esac
+done
+set -- ${POS[@]+"${POS[@]}"}
+if [ "$MCP" = from ]; then
+  [ -z "$DESC_FILE" ] || { echo "--description-file belongs to --mcp-args, not --from-mcp" >&2; exit 2; }
+  asdlc_bb_mcp_take open_pr || exit 1; exit 0
+fi
+# The description file is read before any request, so a bad one never opens a PR without a description.
+desc_refuse() { echo "--description-file: $1" >&2; exit 2; }
+DESC=""
+if [ -n "$DESC_FILE" ]; then asdlc_read_plans_file "$DESC_FILE" 32768 desc_refuse; DESC="$TEXT"; fi
 if [ -z "$MCP" ]; then
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = rest ] || { echo "BB_TRANSPORT=mcp: run bb-open-pr.sh --mcp-args, make the call it prints, then bb-open-pr.sh --from-mcp" >&2; exit 2; }
@@ -23,13 +44,18 @@ DEST="${3:-$TARGET_BRANCH}"
 [ -n "$DEST" ] || asdlc_die "pass a dest branch or set TARGET_BRANCH in $ASDLC_CONF_FILE"
 
 if [ "$MCP" = args ]; then
-  asdlc_bb_mcp_open open_pr "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" \
-    '{workspace:$w, repo:$r, title:$t, source:$s, dest:$d}')"
+  if [ -n "$DESC_FILE" ]; then
+    asdlc_bb_mcp_check || exit 2
+    grep -q '{description}' "$BBM_PROFILE_FILE" 2>/dev/null || echo "profile has no {description}; the PR opens without one" >&2
+  fi
+  asdlc_bb_mcp_open open_pr "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" \
+    '{workspace:$w, repo:$r, title:$t, source:$s, dest:$d, description:$desc}')"
   exit 0
 fi
 
-body=$(jq -n --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" \
-  '{title:$t, source:{branch:{name:$s}}, destination:{branch:{name:$d}}, close_source_branch:true}')
+body=$(jq -n --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" --argjson hasdesc "$([ -n "$DESC_FILE" ] && echo true || echo false)" \
+  '{title:$t, source:{branch:{name:$s}}, destination:{branch:{name:$d}}, close_source_branch:true}
+   + (if $hasdesc then {description:$desc} else {} end)')
 
 resp=$(asdlc_send_json bb POST "/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests" "$body")
 

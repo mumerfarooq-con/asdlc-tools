@@ -8,6 +8,7 @@ ASDLC_JIRA_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASDLC_JIRA_HOME="$(dirname "$ASDLC_JIRA_SCRIPTS")"
 # The plugin's shared scripts (plan-state.sh): absolute, so no caller keeps a ../ path in use.
 ASDLC_SHARED_SCRIPTS="$(cd "$ASDLC_JIRA_HOME/../scripts" && pwd)"
+. "$ASDLC_SHARED_SCRIPTS/worktree-lib.sh"   # asdlc_linked_worktree
 
 # Keys a project's .asdlc/jira.conf may set. The file is parsed, never sourced,
 # and anything outside this list is ignored with a warning, so a committed
@@ -80,6 +81,20 @@ asdlc_conf_parse() {  # <file>
   done < "$1"
 }
 
+# Extra sentence for the missing-config error when this is a linked worktree and the main checkout
+# has a config the worktree can't see. Empty otherwise, and when --conf / ASDLC_JIRA_CONF was given.
+# Only called on the missing-config path; it never refuses.
+asdlc_worktree_conf_hint() {
+  [ -z "${ASDLC_JIRA_CONF:-}" ] || return 0
+  asdlc_linked_worktree || return 0
+  [ -f "$ASDLC_MAIN_CHECKOUT/.asdlc/jira.conf" ] || return 0
+  if git -C "$ASDLC_MAIN_CHECKOUT" ls-files --error-unmatch .asdlc/jira.conf >/dev/null 2>&1; then
+    printf ' This is a git worktree: the config is committed in the main checkout (%s) but not on this worktree'"'"'s branch. Run from the main checkout, or bring that commit into this branch.' "$ASDLC_MAIN_CHECKOUT"
+  else
+    printf ' This is a git worktree: the config is in the main checkout (%s) but not committed, so worktrees don'"'"'t get it. Run from the main checkout, or commit .asdlc/jira.conf.' "$ASDLC_MAIN_CHECKOUT"
+  fi
+}
+
 # Load defaults + the project config. A missing config is fatal unless
 # ASDLC_CONF_OPTIONAL=1 (for scripts that can run on defaults and arguments).
 asdlc_load_conf() {
@@ -88,7 +103,7 @@ asdlc_load_conf() {
   if [ -f "$ASDLC_CONF_FILE" ]; then
     asdlc_conf_parse "$ASDLC_CONF_FILE"
   elif [ "${ASDLC_CONF_OPTIONAL:-0}" != "1" ]; then
-    asdlc_die "No Jira config at $ASDLC_CONF_FILE — run /asdlc:jira-setup in the project repo first."
+    asdlc_die "No Jira config at $ASDLC_CONF_FILE — run /asdlc:jira-setup in the project repo first.$(asdlc_worktree_conf_hint)"
   fi
   while [ "${JIRA_BASE_URL%/}" != "$JIRA_BASE_URL" ]; do JIRA_BASE_URL="${JIRA_BASE_URL%/}"; done
 }
@@ -121,6 +136,17 @@ asdlc_refuse_test_modes() {  # <what>
   [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && return 0
   if [ -n "${ASDLC_FIXTURES:-}" ] || [ "${ASDLC_CONF_GIVEN:-0}" = 1 ]; then
     echo "$1: refused: --fixtures and --conf are test modes, not for this gate (nothing was read or written)" >&2
+    exit 2
+  fi
+}
+
+# /asdlc:jira-run keeps its plans and lock in the main checkout, so run-state.sh lock and
+# start-branch and every jira-setup.sh subcommand stop in a linked worktree. Never call this from
+# asdlc_init or asdlc_load_conf: /asdlc:ship and /asdlc:merged read the config from a worktree.
+# Call after asdlc_init. Exits 2 with one line on stderr.
+asdlc_refuse_worktree() {  # <what>
+  if asdlc_linked_worktree; then
+    echo "$1: refused: this is a git worktree ($ASDLC_WT_TOP); /asdlc:jira-run keeps its plans and lock in the main checkout. Run it from $ASDLC_MAIN_CHECKOUT, with worktree isolation off." >&2
     exit 2
   fi
 }

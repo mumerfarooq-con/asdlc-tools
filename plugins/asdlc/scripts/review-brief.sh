@@ -106,9 +106,7 @@ cmd_check() {
   # Secret-like token shapes (N-5): the brief is posted to a PR. Counts only, never the text.
   # No generic hex run: a brief cites commit shas.
   local nsec
-  nsec="$(tr -d '\r' < "$f" | grep -Ec -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'AKIA[0-9A-Z]{16}' \
-    -e 'ghp_[A-Za-z0-9]{36}' -e 'github_pat_[A-Za-z0-9_]{22,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
-    -e 'ATATT[A-Za-z0-9_=-]{20,}' || true)"
+  nsec="$(asdlc_secret_count "$f")"
   [ "${nsec:-0}" -eq 0 ] || invalid "$nsec secret-like string(s)"
   local want="Intent|Tests first|Human must read|Deviations from the plan|Out of scope|Reading order|Check on dev"
   [ "$rereview" -eq 0 ] || want="$want|Changed since your review at"

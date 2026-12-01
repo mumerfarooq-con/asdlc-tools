@@ -342,4 +342,33 @@ run "$S/bb-pr-comment.sh" 7 --file plans/big.md; assert_eq "$CODE" "2" "over the
 run "$S/bb-pr-comment.sh" 7 --file plans/ok.md; assert_eq "$CODE" "0" "under the limit"
 : > plans/empty.md; run "$S/bb-pr-comment.sh" 7 --file plans/empty.md; assert_eq "$CODE" "2" "empty"
 
+t "PR open --description-file: REST body carries the file text; no flag, no description key"
+sandbox; use_fixtures basic
+mkdir -p plans/PROJ-1; printf 'Why: "quoted" \\ back\n\nline three\n' > plans/PROJ-1/pr-description.md
+want="$(printf 'Why: "quoted" \\ back\n\nline three\n')"
+D=plans/PROJ-1/pr-description.md
+run "$S/bb-open-pr.sh" --description-file $D feature/PROJ-1-x "T"
+assert_eq "$CODE" "0" "flag first"; assert_eq "$(posts | jq -r '.[0].body.description')" "$want" "description is the file bytes"
+assert_not_contains "$OUT$ERR" "line three" "text never printed"
+: > "$ASDLC_FIXTURE_LOG"; run "$S/bb-open-pr.sh" feature/PROJ-1-x "T" release --description-file $D
+assert_eq "$CODE" "0" "flag last"; assert_eq "$(posts | jq -r '.[0].body.description')" "$want" "flag after the positionals: text"; assert_eq "$(posts | jq -r '.[0].body.destination.branch.name')" "release" "flag after the positionals: dest"
+: > "$ASDLC_FIXTURE_LOG"; run "$S/bb-open-pr.sh" feature/PROJ-1-x "T" --description-file $D release
+assert_eq "$(posts | jq -r '.[0].body.description')" "$want" "flag in the middle: text"; assert_eq "$(posts | jq -r '.[0].body.destination.branch.name')" "release" "flag in the middle: dest"
+: > "$ASDLC_FIXTURE_LOG"; run "$S/bb-open-pr.sh" feature/PROJ-1-x "T"
+assert_eq "$(posts | jq -c '.[0].body | keys')" '["close_source_branch","destination","source","title"]' "no flag: no description key"
+
+t "PR open --description-file refusals: nothing is requested"
+sandbox; use_fixtures basic; : > "$ASDLC_FIXTURE_LOG"
+mkdir -p plans/PROJ-1 real; printf 'body\n' > plans/PROJ-1/d.md; : > plans/PROJ-1/empty.md
+ln -s d.md plans/PROJ-1/link.md; ln -s ../real plans/PROJ-2; printf 'x\n' > real/f.md; printf 'x\n' > outside.md
+head -c 32769 /dev/zero | tr '\0' 'a' > plans/PROJ-1/big.md; head -c 32768 /dev/zero | tr '\0' 'a' > plans/PROJ-1/edge.md
+for bad in plans/PROJ-1/missing.md plans/PROJ-1/empty.md plans/PROJ-1/big.md plans/PROJ-1/link.md plans/../outside.md \
+           "$SB/outside.md" outside.md /etc/hostname plans/PROJ-2/f.md plans/PROJ-1; do
+  run "$S/bb-open-pr.sh" --description-file "$bad" feature/x "T"
+  assert_eq "$CODE" "2" "refused: $bad"; assert_contains "$ERR" "--description-file:" "prefix: $bad"
+done
+run "$S/bb-open-pr.sh" feature/x "T" --description-file; assert_eq "$CODE" "2" "flag without a path"
+assert_eq "$(requests)" "[]" "no request was made"
+run "$S/bb-open-pr.sh" --description-file plans/PROJ-1/edge.md feature/x "T"; assert_eq "$CODE" "0" "exactly 32768 bytes"
+
 finish
