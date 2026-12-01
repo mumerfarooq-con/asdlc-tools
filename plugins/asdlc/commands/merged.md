@@ -38,6 +38,7 @@ Ticket keys come from the branch name and the PR title; one PR can close several
 
 Skip a ticket when:
 - **More slices to come:** find its plan with `plan-state.sh find-branch <branch>` or `find-pr <id>` (from a worktree they also look in the main checkout's `plans/`), then run `plan-state.sh slice <the path printed>`. `SLICE k/n` with k < n → the ticket stays In Progress; the next slice starts with `/asdlc:jira-run`.
+- **More than one plan claims it:** `find-branch`/`find-pr` exit 2 (two different plans carry the branch or PR; a plan tracked in git and present in both the worktree and the main checkout counts once). Do not move the ticket. Report "<KEY>: not moved — more than one plan claims this PR", naming the plans (the error line lists their file names), and say to fix the plans' branch or pr headers, or move it yourself.
 - **No plan found from a worktree:** `find-branch`/`find-pr` exit 3 (a linked worktree, no plan in either place). Do not move the ticket: I can't tell if more slices remain. Report "<KEY>: not moved — run from a worktree and no plan was found, so I can't tell if more slices remain; run /asdlc:merged from the main checkout, or move it yourself". From the main checkout, a PR with no plan moves as before.
 - **A paired PR is still open:** the same fix went to two branches (a hotfix to a release branch and its twin to the main line, same branch slug) and only one has merged. Move the ticket once, and remind me to merge the other.
 

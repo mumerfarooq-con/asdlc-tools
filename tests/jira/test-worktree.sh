@@ -146,9 +146,15 @@ cd "$P/wt"
 run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE/$OUT" "0/$M/plans/PROJ-7.plan.md" "find-branch"
 run "$PS" find-pr 42; assert_eq "$CODE/$OUT" "0/$M/plans/PROJ-7.plan.md" "find-pr"
 run "$PS" slice "$OUT"; assert_eq "$CODE" "0" "slice works on the printed path"
-t "case 7c: the same branch also claimed by a plan in the worktree: exit 2"
-plan_in "$P/wt" PROJ-7 feature/PROJ-7-x
-run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE" "2" "two plans"
+t "case 7c: the same plan also in the worktree (plans/ tracked): counted once, the main checkout's path"
+mkdir -p "$P/wt/plans"; cp "$M/plans/PROJ-7.plan.md" "$P/wt/plans/PROJ-7.plan.md"
+run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE/$OUT" "0/$M/plans/PROJ-7.plan.md" "find-branch dedupes"
+run "$PS" find-pr 42; assert_eq "$CODE/$OUT" "0/$M/plans/PROJ-7.plan.md" "find-pr dedupes"
+t "case 7c: a different plan in the worktree claiming the same branch: exit 2, both named"
+plan_in "$P/wt" PROJ-8 feature/PROJ-7-x
+run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE/$OUT" "2/" "two different plans"
+assert_contains "$ERR" "PROJ-7.plan.md" "names the first"; assert_contains "$ERR" "PROJ-8.plan.md" "names the second"
+rm -f "$P/wt/plans/PROJ-8.plan.md"
 t "case 7c: a plan only in the worktree is found, with an absolute path"
 rm -f "$M/plans/PROJ-7.plan.md"
 run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE/$OUT" "0/$P/wt/plans/PROJ-7.plan.md" "worktree plan"
@@ -159,6 +165,12 @@ cd "$M"; run "$PS" find-branch feature/PROJ-8-none; assert_eq "$CODE" "1" "main 
 t "case 7c: a symlinked plans/ in the main checkout is refused"
 mv "$M/plans" "$M/plans.real"; ln -s "$M/plans.real" "$M/plans"
 cd "$P/wt"; run "$PS" find-branch feature/PROJ-8-none; assert_eq "$CODE" "2" "symlinked main plans"
+t "case 7c: plans/ really tracked in git: the worktree has its own checked-out copy"
+wt_sandbox tracked; plan_in "$M" PROJ-7 feature/PROJ-7-x
+git add plans/PROJ-7.plan.md; git commit -qm plan; git worktree add -q "$P/wt" -b wt 2>/dev/null
+assert_eq "$(test -f "$P/wt/plans/PROJ-7.plan.md" && echo yes)" "yes" "the worktree holds its own copy"
+cd "$P/wt"; run "$PS" find-branch feature/PROJ-7-x; assert_eq "$CODE/$OUT" "0/$M/plans/PROJ-7.plan.md" "tracked: exit 0, main path"
+run "$PS" find-pr 5; assert_eq "$CODE" "3" "an unknown PR is still exit 3"
 
 # ---- old git ----------------------------------------------------------------------------------------
 

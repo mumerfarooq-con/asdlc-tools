@@ -343,7 +343,7 @@ STALE plan regardless. Each plan runs on its own branch,
 plan needs a clean working tree (tracked files). Runs are serialized by a lock
 (`./plans/.jira-run.lock`) that records which run holds it and since when.
 
-**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, the lock and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there.
+**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, the lock and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there. A plan tracked in git (so the worktree holds its own copy) counts once, as the main checkout's copy.
 
 The plugin pre-approves no commit, push or Bitbucket write. The command tells the agent to show
 each one and wait for your go, and the harness prompts for them unless your own permission
@@ -508,7 +508,7 @@ confirm a merge or empty the review queue.
 - `bb-open-pr.sh`, `bb-pr-comment.sh` — open a PR (`--description-file <path>`: a file under `plans/`, same rules as `--file`), comment on it (marker rule, `--file`, `--record`).
 - `review-queue.sh` — the review queue (see Human review). `review-record.sh` — `add | last | parse-comment`,
   the human-review record store; no network.
-- `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text. Pass it to `bb-open-pr.sh --description-file`.
+- `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text, so over REST the orchestrator never reads the description. (The MCP form, `bb-open-pr.sh --mcp-args`, prints the call with the description text, which reaches the session; `jira-run` never uses Bitbucket MCP, so that path is only for a manual run.) Pass it to `bb-open-pr.sh --description-file`.
 - `review-brief.sh` — `diff | check` for the reviewer brief. `review-report.sh` (shared `scripts/`) —
   `must-read` reads a report's Human must read section.
 - `review-mode.sh` — council vs solo from the PR diff (files/lines/sensitive paths).
