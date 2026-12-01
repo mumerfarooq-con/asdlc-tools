@@ -4,6 +4,12 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.8.1] - 2026-12-01
+
+### Fixed
+
+- **`/asdlc:merged` now deletes the local branch after a squash or rebase merge.** It deleted a branch only when the branch's tip was an ancestor of the destination, which is never true after a squash merge, so it kept a branch that was fully merged. It now also deletes the branch when its tip is the PR's merged head commit (`headRefOid` on GitHub, `source.commit.hash` on Bitbucket). A branch with commits the PR didn't merge is still kept, and the command shows those commits.
+
 ## [1.8.0] - 2026-12-01
 
 Two commands for the ends of a PR's life: `/asdlc:ship` before review, `/asdlc:merged` after the merge.

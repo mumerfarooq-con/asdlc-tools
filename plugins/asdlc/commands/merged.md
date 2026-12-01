@@ -17,10 +17,10 @@ Never: `git stash`, `git worktree remove --force`, `git push --force`, merge a P
 ## 1. Confirm the merge
 
 **Bitbucket remote:** take `<ws>/<repo>` from `git remote get-url origin`, authenticate with `Authorization: Bearer $BITBUCKET_TOKEN` (with `BB_AUTH=basic` in the project config, `-u "$BITBUCKET_EMAIL:$BITBUCKET_TOKEN"`), and keep the token out of all output.
-- **PR id given:** `GET https://api.bitbucket.org/2.0/repositories/<ws>/<repo>/pullrequests/<id>` → `state`, `merge_commit.hash`, `source.branch.name`, `destination.branch.name`, `title`, `updated_on`.
+- **PR id given:** `GET https://api.bitbucket.org/2.0/repositories/<ws>/<repo>/pullrequests/<id>` → `state`, `merge_commit.hash`, `source.branch.name`, `source.commit.hash` (the merged head; Bitbucket gives a short hash), `destination.branch.name`, `title`, `updated_on`.
 - **Ticket key given, or nothing:** find the PR by source branch (the branch named with the key, or the current branch) with `q=source.branch.name="<branch>"`, newest first. `plan-state.sh find-branch <branch>` and `find-pr <id>` map between a branch or PR and its plan.
 
-**GitHub remote:** `gh pr view <id or branch> --json state,mergeCommit,headRefName,baseRefName,title,updatedAt`.
+**GitHub remote:** `gh pr view <id or branch> --json state,mergeCommit,headRefName,headRefOid,baseRefName,title,updatedAt`.
 
 A mistyped id (an extra digit) returns 404 or an unrelated PR: look for the PR among recently merged ones whose title or branch carries the ticket key, and say which PR you picked.
 
@@ -28,7 +28,7 @@ If the PR is not merged, stop: report its state and last update time. The host c
 
 Then `git fetch -q --prune origin` and check `git merge-base --is-ancestor <merge sha> origin/<dest>`.
 
-Done when you can name, per PR: merge sha, source branch, destination branch, and ticket key(s) (none for a docs-only PR).
+Done when you can name, per PR: merge sha, merged head sha, source branch, destination branch, and ticket key(s) (none for a docs-only PR).
 
 ## 2. Ticket → Testing
 
@@ -53,7 +53,11 @@ Run for each merged source branch.
    - Untracked files other than environment symlinks (a linked virtualenv or env file) and tool caches → list them and ask before removing; they can be plans, inputs or review reports with no other copy.
    - Otherwise remove the environment symlinks the worktree was given (only symlinks, never a tracked path), then `git worktree remove <wt>`.
 2. **Main checkout on the merged branch:** with no tracked changes, `git switch <dest>` and `git merge --ff-only origin/<dest>`. With tracked changes, leave it and report.
-3. **Local branch:** if `git merge-base --is-ancestor <branch> origin/<dest>`, `git branch -D <branch>` (plain `-d` refuses when it compares against a HEAD that lacks the merge). If not, keep it and show `git log --oneline origin/<dest>..<branch>`.
+3. **Local branch:** delete it with `git branch -D <branch>` (plain `-d` refuses when it compares against a HEAD that lacks the merge) when either holds:
+   - `git merge-base --is-ancestor <branch> origin/<dest>` (a merge commit or fast-forward);
+   - `git rev-parse <branch>` starts with the PR's merged head sha (a squash or rebase merge, where the branch's commits never reach `<dest>`).
+
+   Otherwise keep it: it has commits the PR didn't merge. Show `git log --oneline <merged head sha>..<branch>` (or `origin/<dest>..<branch>` when the host gave no head sha).
 4. **Remote branch:** `git ls-remote --heads origin <branch>`. The host usually closed it on merge. If it's still there, report it and offer to delete.
 5. **Per-branch local resources:** test databases, containers or caches created for this ticket or worktree, named the way the repo's CLAUDE.md, test settings or test runner name them (usually after the ticket number or the worktree directory). List them; for databases, drop only those with no open connections, and report the rest.
 6. **Local `<dest>` ref:** if a clean checkout has it checked out, `git -C <that checkout> merge --ff-only origin/<dest>`. If none has it checked out, `git fetch -q origin <dest>:<dest>`.
