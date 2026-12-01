@@ -56,7 +56,7 @@ Done when `git rev-parse HEAD` equals `git rev-parse origin/<branch>`.
 
 ## 5. PR (only with `pr`)
 
-Write the title from the ticket key and summary. The description covers what changed, why, and how it was tested (commands run this session and their results). End it with the PR attribution line from this session's instructions.
+Write the title from the ticket key and summary. The description covers what changed, why, and how it was tested (commands run this session and their results). Use the headings `## Why`, `## What changed` and `## How it was tested`, as `/asdlc:jira-run` does. End it with the PR attribution line from this session's instructions.
 
 **GitHub remote:** `gh pr view <branch>` first. If a PR exists, the push already updated it. Otherwise `gh pr create --base <base> --head <branch> --title ... --body-file <file>`.
 

@@ -35,22 +35,9 @@ if [ "$MCP" = from ]; then asdlc_bb_mcp_take pr_comment >/dev/null || exit 1; ec
 
 # --file: a regular file under plans/, reached without a symlink or a ../ step.
 file_refuse() { echo "--file: $1" >&2; exit 2; }
-read_file_text() {  # <path> -> TEXT
-  local f="$1" top size
-  top="$(pwd -P)"
-  case "$f" in "$top"/*) f="${f#"$top"/}" ;; /*) file_refuse "'$f' is outside plans/" ;; esac
-  case "$f" in plans/*) ;; *) file_refuse "'$f' is outside plans/" ;; esac
-  asdlc_plain_walk "$f" file_refuse   # no '..', '.', '//' or symlink part (review-lib.sh)
-  [ -f "$f" ] || file_refuse "'$f' is not a regular file"
-  # Read once, capped: a swap after a separate size check can't get past the limit.
-  TEXT="$(head -c 32769 < "$f"; printf x)"; TEXT="${TEXT%x}"
-  size="$(printf '%s' "$TEXT" | wc -c | tr -d ' ')"
-  [ "$size" -gt 0 ] || file_refuse "'$f' is empty"
-  [ "$size" -le 32768 ] || file_refuse "'$f' is over the limit of 32768 bytes"
-}
 if [ -n "$FILE" ]; then
   [ "${2:-}" = "" ] || { echo "--file and text are exclusive" >&2; exit 2; }
-  read_file_text "$FILE"
+  asdlc_read_plans_file "$FILE" 32768 file_refuse
 elif [ "${2:-}" != "" ]; then TEXT="$2"; else TEXT="$(cat)"; fi
 
 # The marker rule (D-H5): judged on the first line only, and never echoed back.

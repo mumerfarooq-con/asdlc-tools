@@ -299,4 +299,15 @@ for code in 200 401 503; do
   assert_not_contains "$OUT$ERR" "s3cr3t-value" "token in download ($code)"
 done
 
+t "PR open --description-file: the curl body is JSON that carries the description intact"
+http_sandbox
+mkdir -p plans/PROJ-1; printf 'Why "x" \\ y\nsecond line\n' > plans/PROJ-1/pr-description.md
+: > "$FAKECURL_LOG"
+FAKECURL_BODY='{"id":7,"links":{"html":{"href":"https://bitbucket.org/acme/widgets/pull-requests/7"}}}' \
+  run "$S/bb-open-pr.sh" --description-file plans/PROJ-1/pr-description.md feature/x "Add x"
+assert_eq "$CODE" "0" "exit"
+d="$(after -d "$(argv 1)")"
+assert_eq "$(jq -r '.description' <<<"$d")" "$(printf 'Why "x" \\ y\nsecond line\n')" "description intact in -d"
+assert_eq "$(jq -r '.title' <<<"$d")" "Add x" "title"
+
 finish

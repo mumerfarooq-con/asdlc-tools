@@ -59,7 +59,7 @@ sandbox 'BB_TRANSPORT=mcp'; use_test_profile
 run "$OPEN" --mcp-args feature/x 'Add "x" & {title}'
 assert_eq "$CODE" "0" "exit"
 assert_eq "$(printf '%s' "$OUT" | jq -r '.tool')" "$OT" "tool"
-assert_eq "$(printf '%s' "$OUT" | jq -c '.args')" '{"workspace":"acme","repo_slug":"widgets","title":"Add \"x\" & {title}","source_branch":"feature/x","destination_branch":"main","close_source_branch":true}' "args (a literal brace title is data)"
+assert_eq "$(printf '%s' "$OUT" | jq -c '.args')" '{"workspace":"acme","repo_slug":"widgets","title":"Add \"x\" & {title}","source_branch":"feature/x","destination_branch":"main","description":"","close_source_branch":true}' "args (a literal brace title is data)"
 assert_eq "$(jq -r '[.v, .kind, .op, .server, .tool, .id_path, .url_path] | join(" ")' plans/.mcp/bb/request.json)" "1 bb open_pr $SRV testOpenPullRequest id links.html.href" "request"
 assert_eq "$(jq '.expires_epoch - .created_epoch' plans/.mcp/bb/request.json)" "600" "ten minutes"
 run "$OPEN" --mcp-args feature/x "Add x" release; assert_eq "$(printf '%s' "$OUT" | jq -r '.args.destination_branch')" "release" "dest argument"
@@ -150,5 +150,31 @@ mkdir -p plans/PROJ-1; printf '[asdlc] Reviewer brief — PROJ-1 at abc1234\nlin
 run "$CMT" --mcp-args 7 --file plans/PROJ-1/review-brief.md
 assert_eq "$CODE" "0" "--file"; assert_eq "$(printf '%s' "$OUT" | jq -r '.args.content')" "$(printf '[asdlc] Reviewer brief — PROJ-1 at abc1234\nline2')" "file text in the request"
 ln -s review-brief.md plans/PROJ-1/l.md; run "$CMT" --mcp-args 7 --file plans/PROJ-1/l.md; assert_eq "$CODE" "2" "symlink refused"
+
+t "open_pr over MCP: --description-file in every order puts the file text in args.description"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+mkdir -p plans/PROJ-1; printf 'Line "one" \\ back\nline two\n' > plans/PROJ-1/pr-description.md
+want="$(printf 'Line "one" \\ back\nline two\n')"
+D=plans/PROJ-1/pr-description.md
+run "$OPEN" --description-file $D --mcp-args feature/x "Add x"; A="$OUT"
+assert_eq "$CODE" "0" "flag first"; assert_eq "$(printf '%s' "$A" | jq -r '.args.source_branch')" "feature/x" "source"
+assert_eq "$(printf '%s' "$A" | jq -r '.args.description')" "$want" "description"
+run "$OPEN" --mcp-args --description-file $D feature/x "Add x"; assert_eq "$OUT" "$A" "flag after --mcp-args"
+run "$OPEN" --mcp-args feature/x "Add x" --description-file $D; assert_eq "$OUT" "$A" "flag last"
+run "$OPEN" --from-mcp --description-file $D; assert_eq "$CODE" "2" "--from-mcp with the flag refused"
+run "$OPEN" --mcp-args feature/x "Add x" --description-file; assert_eq "$CODE" "2" "flag without a path"
+
+t "open_pr over MCP: a bad description file is refused before a request opens; a profile without {description} warns"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+mkdir -p plans; : > plans/empty.md
+run "$OPEN" --mcp-args --description-file plans/empty.md feature/x "Add x"; assert_eq "$CODE" "2" "empty refused"
+[ ! -e plans/.mcp ] && ok || nok "no request opened by a refused file"
+printf 'body\n' > plans/d.md
+nodesc="$(mktemp -d)"; cp -R "$ROOT/plugins/asdlc" "$nodesc/asdlc"
+jq 'del(.open_pr.args.description)' "$PROFILE" > "$nodesc/asdlc/jira/mcp/bitbucket-test.json"
+run "$nodesc/asdlc/jira/scripts/bb-open-pr.sh" --mcp-args --description-file plans/d.md feature/x "Add x"
+assert_eq "$CODE" "0" "still opens"; assert_contains "$ERR" "profile has no {description}" "warning"
+assert_eq "$(printf '%s' "$OUT" | jq -r '.args | has("description")')" "false" "no description arg"
+rm -rf "$nodesc"
 
 finish

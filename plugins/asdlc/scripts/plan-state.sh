@@ -36,6 +36,7 @@
 #   plan-state.sh report-id <plan>           # <KEY>, or <KEY>-s<k> on slice k > 1: names plans/pr-review-<id>.md (read-only; 16 = no header)
 #   plan-state.sh find-branch <branch>       # print the one ./plans/*.plan.md whose branch header equals <branch> (read-only; 1 = none, 2 = two claim it or a bad branch)
 #   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits)
+#                                          # from a linked git worktree both also search the main checkout's plans/ and print an absolute path
 # <plan> is a path, or a bare ticket id (no '/', not ending .md) meaning ./plans/<ID>.plan.md.
 #
 # The contract: above the progress line is everything a human signs off on (M2's Critic notes
@@ -93,8 +94,17 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     fb="$((10#$fb))"
   fi
   [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
+  # From a linked worktree the plans may be in the main checkout (plans/ is not in git): search both.
+  fb_dirs=(plans); fb_linked=0
+  . "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
+  if asdlc_linked_worktree; then
+    fb_linked=1
+    [ ! -L "$ASDLC_MAIN_CHECKOUT/plans" ] || die 2 "refusing: the main checkout's plans is a symbolic link"
+    fb_dirs=("$(pwd -P)/plans" "$ASDLC_MAIN_CHECKOUT/plans")
+  fi
   fb_hit=""; fb_n=0
-  for fb_f in plans/*.plan.md; do
+  for fb_d in "${fb_dirs[@]}"; do
+  for fb_f in "$fb_d"/*.plan.md; do
     [ -f "$fb_f" ] && [ ! -L "$fb_f" ] || continue
     has_block "$fb_f" || continue
     if [ "$cmd" = find-branch ]; then
@@ -107,8 +117,12 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     fi
     fb_hit="$fb_f"; fb_n=$((fb_n + 1))
   done
+  done
   [ "$fb_n" -le 1 ] || die 2 "refusing: more than one plan claims $( [ "$cmd" = find-pr ] && echo "PR $fb" || echo "branch $fb")"
-  [ "$fb_n" -eq 1 ] || exit 1
+  if [ "$fb_n" -ne 1 ]; then
+    [ "$fb_linked" -eq 0 ] || exit 3
+    exit 1
+  fi
   printf '%s\n' "$fb_hit"
   exit 0
 fi

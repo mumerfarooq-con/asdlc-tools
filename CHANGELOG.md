@@ -4,6 +4,28 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.8.2] - 2026-12-01
+
+`/asdlc:jira-run` in a git worktree, and descriptions for the PRs it opens.
+
+### Fixed
+
+- **`/asdlc:jira-run` and `/asdlc:jira-setup` stop in a git worktree**, with the reason and where to run them, instead of a misleading "No Jira config". Plans, the run lock and `start-branch` all live in the main checkout, which a session worktree (`claude --worktree`, or the desktop app's worktree isolation) cannot see. The refusal is in the scripts (`run-state.sh lock` and `start-branch`, and all of `jira-setup.sh`), so it holds whatever the model does. A repo kept as a bare clone with only worktrees has no main checkout and is not refused.
+- **A missing config in a worktree now says why.** When the main checkout has `.asdlc/jira.conf` but it isn't committed, so worktrees don't get it, the message says so. `jira-run` relays the message instead of sending you to `jira-setup`.
+- **PRs that `/asdlc:jira-run` opens now have a description**: why, with the ticket link; what changed; how it was tested, from the tester's notes; and where the reviewer brief will be. A script writes it to `plans/<KEY>/pr-description.md` (at most 8 KB, refused when it holds a secret-like string), and the orchestrator never reads it. If it can't be written, the PR opens without one and the run says why.
+
+### Added
+
+- **`bb-open-pr.sh --description-file <path>`**, for REST and MCP (a `{description}` placeholder in the profile). The file rules are the same as `bb-pr-comment.sh --file`. A bad file is refused before any request, so a PR never opens without the description it was given. Without the flag, the request is the same as in 1.8.1.
+- **`jira/scripts/pr-description.sh <plan> <base> <head>`** writes the description above.
+
+### Changed
+
+- **`/asdlc:merged`** never removes the worktree it runs in. From a worktree, it finds the PR's plan in the main checkout. When it can't find one, it doesn't move the ticket, because it can't tell whether more slices remain, and says to run it from the main checkout.
+- **`plan-state.sh find-branch` and `find-pr`** also search the main checkout's `plans/` when run from a worktree. Exit 3 means a worktree with no plan found there.
+- **`/asdlc:ship`** uses the same description headings as `jira-run` (`## Why`, `## What changed`, `## How it was tested`).
+- The file reader and the secret check that `bb-pr-comment.sh` and `review-brief.sh` used are now shared in `review-lib.sh`, with no change in behaviour.
+
 ## [1.8.1] - 2026-12-01
 
 ### Fixed

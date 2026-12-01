@@ -20,7 +20,7 @@ Needs `bash`, `curl`, `jq` and `git`.
 
 ## Set up a repo
 
-Run `/asdlc:jira-setup` from the repo root. It:
+Run `/asdlc:jira-setup` from the repo's main checkout (not a git worktree). Commit the config it writes: a worktree or a fresh clone gets only tracked files, so an untracked config is not there. It:
 - writes `.asdlc/jira.conf` from [the template](templates/jira.conf) — one per project, committed,
   plain `KEY=value` (parsed, never executed). If your shell still has the env vars older in-repo
   versions used (`JIRA_URL`, `JIRA_PROJECT`, `BITBUCKET_*`...), their values are pre-filled;
@@ -212,7 +212,8 @@ choose which server receives your ticket reads). `jira-context.sh transport` pri
 effect. Bitbucket has its own key, `BB_TRANSPORT` (`rest`, the default, or `mcp`). For `mcp` set
 `ASDLC_BB_MCP_SERVER` (and `ASDLC_BB_MCP_PROFILE` if the profile name differs from the server name)
 in your shell. No real Bitbucket profile ships yet, so use `rest` until one does. `BB_TRANSPORT=mcp`
-never falls back to REST.
+never falls back to REST. In a profile, `{description}` (under `open_pr.args`) is optional: it takes the
+text of `bb-open-pr.sh --description-file`, and without it a PR opens with no description.
 
 A plan remembers how its ticket was read (`fingerprint_source: rest` or `mcp`) and is checked the
 same way. A plan built over MCP is checked only over MCP: if the connector is not connected, the
@@ -341,6 +342,8 @@ STALE plan regardless. Each plan runs on its own branch,
 `feature/<KEY>-<slug>`, cut from an up-to-date `TARGET_BRANCH` and recorded in the plan. A new
 plan needs a clean working tree (tracked files). Runs are serialized by a lock
 (`./plans/.jira-run.lock`) that records which run holds it and since when.
+
+**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, the lock and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there.
 
 The plugin pre-approves no commit, push or Bitbucket write. The command tells the agent to show
 each one and wait for your go, and the harness prompts for them unless your own permission
@@ -502,9 +505,10 @@ confirm a merge or empty the review queue.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. Refuses invalid, edited and STALE plans.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.
-- `bb-open-pr.sh`, `bb-pr-comment.sh` — open a PR, comment on it (marker rule, `--file`, `--record`).
+- `bb-open-pr.sh`, `bb-pr-comment.sh` — open a PR (`--description-file <path>`: a file under `plans/`, same rules as `--file`), comment on it (marker rule, `--file`, `--record`).
 - `review-queue.sh` — the review queue (see Human review). `review-record.sh` — `add | last | parse-comment`,
   the human-review record store; no network.
+- `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text. Pass it to `bb-open-pr.sh --description-file`.
 - `review-brief.sh` — `diff | check` for the reviewer brief. `review-report.sh` (shared `scripts/`) —
   `must-read` reads a report's Human must read section.
 - `review-mode.sh` — council vs solo from the PR diff (files/lines/sensitive paths).
