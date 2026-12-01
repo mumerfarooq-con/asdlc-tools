@@ -12,7 +12,7 @@ Two Claude Code plugins in one marketplace. This repository is both their source
 | Plugin | For | Commands |
 |---|---|---|
 | **[Ovo](plugins/ovo/README.md)** | Everyone, in the chat you already use. Zero setup. | `/ovo:impact` |
-| **[ASDLC](#asdlc)** | The full pipeline: approved plans, the Jira leg, a PR review council, a pre-delivery check. | `/asdlc:implement-prd`, `/asdlc:plan`, `/asdlc:jira-run`, `/asdlc:jira-setup`, `/asdlc:review-pr`, `/asdlc:review-tour`, `/asdlc:pdqc` |
+| **[ASDLC](#asdlc)** | The full pipeline: approved plans, the Jira leg, a PR review council, a pre-delivery check. | `/asdlc:implement-prd`, `/asdlc:plan`, `/asdlc:jira-run`, `/asdlc:jira-setup`, `/asdlc:review-pr`, `/asdlc:review-tour`, `/asdlc:ship`, `/asdlc:merged`, `/asdlc:pdqc` |
 
 ### Ovo: for everyone
 
@@ -67,6 +67,8 @@ The rest of this page is about ASDLC.
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
 | `/asdlc:review-pr <pr>` | **PR Review.** A single reviewer by default, or a three-panelist council plus chair with `--council`. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
 | `/asdlc:review-tour <PR id \| PR URL \| KEY>` | **Human review.** Walks you through the riskiest hunks of a PR, one behaviour question each, and records the hunks you answered. Never approves or merges. |
+| `/asdlc:ship [pr]` | **Ship.** Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
+| `/asdlc:merged [PR]` | **After the merge.** Confirms the PR merged, moves its ticket to Testing, and removes the branch's worktree, local branch and test databases. Lists open PRs the merge put in conflict. |
 | `/asdlc:pdqc` | **Pre-Delivery Quality Check.** Five inspectors and a QA chair review the whole codebase for the cross-cutting issues that per-PR review can't see. It produces findings and remediation work items, and never edits code. |
 
 ### Requirements
@@ -75,6 +77,7 @@ The rest of this page is about ASDLC.
 - **All workflows:** `bash` and `git`. [ripgrep](https://github.com/BurntSushi/ripgrep) is optional; the impact scan falls back to `grep` with identical output.
 - **`/asdlc:review-pr`:** the [`gh`](https://cli.github.com/) CLI, signed in, for GitHub PRs. For Bitbucket PRs by URL or number, a Bitbucket MCP server with pull-request tools; the claude.ai Atlassian connector has none. Without these, review the PR's source branch as a local diff: `/asdlc:review-pr <branch> <base>`.
 - **Jira leg:** Jira Cloud and Bitbucket Cloud, `curl` and `jq`. For Jira, either the Atlassian MCP connector (connected in Claude Code, no token needed) or an API token in your shell environment (`JIRA_EMAIL`, `JIRA_TOKEN`); with the connector the token is optional and only adds image downloads, watchers, sprints and status-name checks. For Bitbucket, `BITBUCKET_TOKEN`. Tokens never go in a file. See the [Jira leg guide](plugins/asdlc/jira/README.md).
+- **`/asdlc:ship` and `/asdlc:merged`:** `gh`, signed in, for GitHub; `curl`, `jq` and `BITBUCKET_TOKEN` for Bitbucket. `/asdlc:merged` moves tickets only when the repo has a Jira config.
 - **PDQC calibration (optional):** Python 3.
 
 ### Install
