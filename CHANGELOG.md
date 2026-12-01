@@ -4,6 +4,15 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.8.0] - 2026-12-01
+
+Two commands for the ends of a PR's life: `/asdlc:ship` before review, `/asdlc:merged` after the merge.
+
+### Added
+
+- **`/asdlc:ship [pr] [hint]`** branches, commits and pushes the session's work, and opens the PR with `pr` (GitHub through `gh`, Bitbucket through its API). It stages only the session's files by path, refuses to push when HEAD has moved past the commit it made, and never force-pushes. The base is the repo's documented base, else `TARGET_BRANCH` from `.asdlc/jira.conf`, else the branch that receives the most PR merges. Only you can run it.
+- **`/asdlc:merged [PR ids | keys] [follow-up]`** closes out a merged PR. It confirms the merge with the host first and stops if the PR is still open. With a Jira config it moves each ticket to `STATUS_TESTING` through `jira-transition.sh :testing`, which is a no-op when Jira's automation already moved it; it skips a ticket whose plan has slices left, and a PR without a key. It then removes the branch's worktree (asking first when it holds untracked files), the local branch once it is in the destination, and the branch's local test databases, and fast-forwards the local destination branch. It lists other recent open PRs the merge put in conflict, docs that still call the work unmerged, new migrations and post-deploy checks. Every step checks before it acts, so a second run for the same PR does nothing.
+
 ## [1.7.2] - 2026-11-13
 
 The impact scan's core moves to `shared/`, so the new `ovo` plugin in this marketplace can use the same scan. One behaviour change: `.ovo` is skipped.

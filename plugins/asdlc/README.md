@@ -12,6 +12,8 @@ Agentic SDLC workflows for Claude Code. ASDLC takes a spec or a Jira ticket, wri
 | `/asdlc:jira-setup` | Sets up `/asdlc:jira-run` in a repository. |
 | `/asdlc:review-pr <pr>` | Reviews a GitHub or Bitbucket PR, or a local branch. Add `--council` for a security, correctness and architecture panel with a chair. |
 | `/asdlc:review-tour <PR>` | Walks you through the riskiest hunks of a PR, one question each, and records what you answered. Never approves or merges. |
+| `/asdlc:ship [pr]` | Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
+| `/asdlc:merged [PR]` | After a merge: moves the ticket to Testing and removes the branch's worktree, local branch and test databases. |
 | `/asdlc:pdqc` | Runs a pre-delivery quality check across the whole codebase and produces findings and remediation work items. |
 
 ASDLC is built for Claude Code: the terminal, an IDE, or the desktop app's Code tab. Its workflows run shell scripts and `git` in your repository. In regular chat, commands load only as skills, and the subagents are ignored.
@@ -23,6 +25,7 @@ ASDLC is built for Claude Code: the terminal, an IDE, or the desktop app's Code 
 - Over MCP, a plugin hook captures the response of the Jira (and, if enabled, Bitbucket) tool call into `plans/` and shows the model only a receipt, so ticket text does not enter the orchestrating model's context. The hook does nothing unless a script has opened a request, and it never receives other MCP servers' calls.
 - Planning a Jira ticket downloads its description, comments, parent ticket and linked tickets' titles, and its raster image attachments (png, jpeg, gif, webp, within size caps), into `plans/<KEY>/`. Keep `plans/` out of git; `jira-setup` warns if it isn't ignored.
 - `/asdlc:review-pr` reads PRs through the `gh` CLI or a Bitbucket MCP server with pull-request tools (the claude.ai Atlassian connector has none), or reviews a local branch with `git`.
+- `/asdlc:ship` pushes to your git remote and opens the PR on GitHub (through `gh`) or Bitbucket (through its API). `/asdlc:merged` reads the PR's state from the same host.
 - The plugin sends nothing anywhere else.
 
 Full documentation: https://github.com/mumerfarooq-con/asdlc-tools
