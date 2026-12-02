@@ -6,6 +6,7 @@ Real, unedited output from the two review workflows, run against well-known open
 |---|---|---|
 | [`pdqc-healthchecks.md`](pdqc-healthchecks.md) | `/asdlc:pdqc` — 5 parallel inspectors + QA Chair, triage rubric applied | [healthchecks/healthchecks](https://github.com/healthchecks/healthchecks) @ `2f79af0` |
 | [`pr-review-council-wagtail-14411.md`](pr-review-council-wagtail-14411.md) | `/asdlc:review-pr --council` — 3 lens panelists + Review Chair, GitHub mode | [wagtail/wagtail#14411](https://github.com/wagtail/wagtail/pull/14411) (JPEG-XL support) |
+| [`review-checklist.md`](review-checklist.md) | Sample `docs/review-checklist.md`: project items (P1, P2, ...) that asdlc reviewers check next to the built-in threat checklist | generic sample, not a review report |
 
 ## What these demonstrate
 
