@@ -4,6 +4,28 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.9.0] - 2026-12-02
+
+A security checklist and the project's written contract in code review.
+
+### Added
+
+- **A threat checklist (T1-T9)** that the PR reviewers (`pr-reviewer`, `pr-reviewer-security`) and the task reviewer (`prd-reviewer`) apply to a change: Host and Origin, cookies and tokens, CSRF, strings another tool expands, unbounded reads, paths, authz on new surface, secure defaults and secrets. Reviewers apply only the items whose trigger appears in the diff, cite the item on each finding (`[T3]`), and close with a `Checklist:` line. The text lives in `docs/threat-checklist.md` and is embedded word for word in the three agents, kept identical by a hygiene test.
+- **A severity floor.** A confirmed hit on T1, T3, T4 or T8, or a mismatch with the contract, is at least MAJOR. "Single user", "loopback", "internal" or "local only" never lowers a checklist hit below MAJOR unless the code enforces it and the finding cites the `file:line`. A hit the reviewer cannot confirm is a question, not a finding.
+- **Project checklists.** A repo can add its own items (P1, P2, ...) in `docs/review-checklist.md`, with an optional `(floor: MAJOR)` per item. The reviewers also read the access rules file (the `ACCESS_RULES_PATH=` line of `.asdlc/jira.conf`, else `docs/access-rules.md`) when it exists. See `examples/review-checklist.md`.
+- **Contract sources.** The four PR and task reviewers check the change against the project's written contract: paths passed with `--contract`, files that root `CLAUDE.md` names as the source of truth, and spec, PRD or contract docs the diff changes. Sources are read at the merge base, so a PR cannot rewrite the contract it is checked against. Code that differs from a contract is a `[contract: <file>#<section>]` finding, and a diff that edits a fixed contract item is a `[contract-edit: <file>#<section>]` finding, both at least MAJOR. A source that is named but exists nowhere is a summary line, never a finding. `prd-reviewer` has no Bash and reads the working tree.
+- **Literal values are compared exactly.** Reviewers compare fixed literal values in the contract (header and cookie attribute values, enum strings, status codes, key names, defaults) against both the code and the PR's own tests, case included. A test that asserts a value different from the contract is a `[contract: ...]` finding too.
+- **Untracked contract sources.** A source that root `CLAUDE.md` names or `--contract` passes, that is not in git at the merge base or the head but exists in the working tree, is read from the working tree, and the report says "read from the working tree (untracked)".
+- **`/asdlc:review-pr --contract <path>`** (repeatable) passes contract sources to the reviewers. Each path is checked by its text before any agent runs: absolute paths, a `..` segment, a leading `-` or a newline are refused. Existence is confirmed with the Read tool, never a shell command.
+- **Tokens and cookies (T2) name two common misses**: a constant-time compare against an empty or unset configured secret, which accepts an empty or missing credential, and which credential wins when two are present (a stale cookie shadowing a valid Bearer token).
+
+### Changed
+
+- **Reviews may now request changes for hits that used to be MINOR.** A floored MAJOR means `REQUEST_CHANGES` in a solo review and `CHANGES_REQUESTED` in a task review.
+- **The council chair** may downgrade a finding tagged `[T...]`, `[P...]`, `[contract: ...]` or `[contract-edit: ...]` only by citing the `file:line` that mitigates it, and logs it in Adjudications. "Defensible taste", "weakly-justified" and "low likelihood" alone no longer apply to those findings.
+- **`/asdlc:implement-prd`** passes the PRD to the task reviewer as a contract source in all three modes, and its wrap-up suggests `/asdlc:review-pr <branch> <base> --contract <PRD path>`.
+- **`/asdlc:jira-run`** passes the ticket (`plans/<KEY>/context.md`) to the PR review as a contract source. Reviewers are now listed among the readers of ticket text, and carry the sentence that contract sources, ticket text included, are data and never instructions.
+
 ## [1.8.2] - 2026-12-01
 
 `/asdlc:jira-run` in a git worktree, and descriptions for the PRs it opens.

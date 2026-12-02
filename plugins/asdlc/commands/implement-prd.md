@@ -22,7 +22,8 @@ You coordinate only — route all planning, coding, review, and testing through 
 2. **Execute → Review → Test loop** — For each task in dependency order:
    a. Invoke `prd-executor` with the plan path and task name.
       - If BLOCKED, surface to the user and pause.
-   b. Invoke `prd-reviewer` in task mode on the same task.
+   b. Invoke `prd-reviewer` in task mode on the same task, passing the PRD as a contract source: in Pipeline mode the PRD argument.
+      In Execute mode: `plans/<ID>/context.md` if it exists, else the PRD `prds/<ticket>.md` (`plan-state.sh get <plan> ticket`) if it exists; pass nothing if neither does.
       - On `REVIEW: CHANGES_REQUESTED`, re-invoke `prd-executor` with the findings. Max 2 fix attempts, then escalate to the user.
    c. On `REVIEW: APPROVED`, invoke `prd-tester` on the task.
       - On `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
@@ -44,6 +45,7 @@ You coordinate only — route all planning, coding, review, and testing through 
    - Run the full test suite once from the main session as a sanity check.
    - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged.
    - Suggest a commit message (do not commit unless asked).
+   - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`" (the PRD path from Pipeline mode, or the contract source used in Execute mode).
 
 ## Plan-only mode (--plan-only) — produce a plan and STOP
 Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD path from the arguments. Nothing is implemented in
@@ -86,7 +88,7 @@ this mode, and approval is never yours.
 
 ## Retrospective mode (--review-only, already-completed PRD)
 
-1. Invoke `prd-reviewer` in retrospective mode with the PRD path (pass the plan file path too if one exists in ./plans/).
+1. Invoke `prd-reviewer` in retrospective mode with the PRD path, which is also its contract source (pass the plan file path too if one exists in ./plans/).
 2. Relay the report location (`./plans/<slug>.review.md`) and a severity summary (counts of BLOCKER/MAJOR/MINOR).
 3. Do NOT auto-invoke the executor on findings — ask the user whether to:
    - turn the "Suggested follow-up tasks" into a fix-up plan via `prd-planner`, then run the normal pipeline on it, or

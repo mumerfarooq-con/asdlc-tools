@@ -1,6 +1,6 @@
 ---
 description: Review a PR (GitHub or Bitbucket) — single reviewer by default, or a 3-panelist council with --council
-argument-hint: <pr-number | pr-url | branch> [base-branch] [--council] [--id <name>]
+argument-hint: <pr-number | pr-url | branch> [base-branch] [--council] [--contract <path>]... [--id <name>]
 ---
 
 You are coordinating a PR review for: $ARGUMENTS
@@ -8,6 +8,7 @@ You are coordinating a PR review for: $ARGUMENTS
 Parse arguments:
 - A GitHub URL → **GitHub mode**. A Bitbucket URL → **Bitbucket mode**. A bare number → detect the provider from `git remote get-url origin` (github.com → GitHub mode, bitbucket.org → Bitbucket mode; ask the user if neither). A branch name → **local mode** (second token = base branch, defaulting to the repo's default branch).
 - `--id <name>` (`[A-Za-z0-9._-]+`; refuse anything else) → use `<name>` as the id/slug in every report path below and pass it to each agent. Without it, the id or slug is the PR number or branch slug, as before.
+- `--contract <path>` (repeatable) → a contract source (a spec, PRD or contract doc) for the reviewers. Check every path BEFORE any agent runs, by its text only, and refuse the whole command, naming the path, if it is absolute, contains a `..` segment, starts with `-`, or contains a newline. Confirm that the file exists with the Read tool, never with a shell command. There is no symlink check, because reviewers read sources with `git show <rev>:<path>`, which stays inside the repo. Pass the accepted paths unchanged to every agent you invoke: the solo reviewer, and all three council panelists. The chair gets nothing new: it reads the panelists' reports.
 - `--council` present → **Council mode** (3 panelists + chair). Absent → **Solo mode** (single `pr-reviewer`).
 
 ## Preflight
@@ -16,12 +17,12 @@ Parse arguments:
 - Local mode: `git rev-parse --verify` the branch and base; try `origin/<branch>` after a fetch if missing; ask the user if still missing.
 
 ## Solo mode (default — cheap, for routine PRs)
-1. Invoke `pr-reviewer` with the PR id/URL and provider mode, or branch + base.
+1. Invoke `pr-reviewer` with the PR id/URL and provider mode, or branch + base, plus each `--contract` path.
 2. Relay verdict, severity counts, report path and the risk tier from its `## Human must read` section.
 3. Continue to "Handle verdict".
 
 ## Council mode (--council — for critical / high-risk PRs)
-1. Invoke these THREE panelists IN PARALLEL, each with the same PR id/URL and provider mode, or branch + base:
+1. Invoke these THREE panelists IN PARALLEL, each with the same PR id/URL and provider mode, or branch + base, plus each `--contract` path:
    - `pr-reviewer-security`
    - `pr-reviewer-architecture`
    - `pr-reviewer-correctness`
