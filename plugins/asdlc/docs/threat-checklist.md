@@ -21,8 +21,9 @@ Each item is a question, followed by its typical miss. Apply only the items whos
 - Apply only the items whose trigger appears in the diff. Cite the item on each finding, for example `[T3]`. Do not write a per-item table or "N/A" rows.
 - A hit the reviewer cannot confirm is a question for the author, not a finding.
 - Close the report summary with one line: `Checklist: checked T1, T3, T4; others not touched by this diff.`
-- The floor means a solo or task review returns REQUEST_CHANGES (CHANGES_REQUESTED) on a floored MAJOR. That is intended.
+- The floor means a solo or task review returns REQUEST_CHANGES (CHANGES_REQUESTED) on a floored MAJOR, and the council chair returns REQUEST_CHANGES for a confirmed floored MAJOR. That is intended.
 
 ## Extending it
 - Put project-specific items in `docs/review-checklist.md` at the repo root: numbered P1, P2, and so on, cited the same way (`[P2]`). P items have no floor unless the file sets one per item, as `(floor: MAJOR)`. See `examples/review-checklist.md` in the asdlc-tools repo for a generic sample.
-- The access rules file is read too: the path in the `ACCESS_RULES_PATH=` line of `.asdlc/jira.conf` when that file exists, else `docs/access-rules.md`. Reviewers read it only when it exists.
+- The access rules file is read too: the path in the `ACCESS_RULES_PATH=` line of `.asdlc/jira.conf` when that file exists, else `docs/access-rules.md`. Reviewers read it only when it exists. The value must match `^[A-Za-z0-9._/-]+$`, be relative, have no `..` segment and not start with `-`, or it is ignored.
+- A PR cannot rewrite what it is checked against: reviewers with Bash read the project checklist, `.asdlc/jira.conf` and the access rules file at the merge base (`git show '<merge-base>:<path>'`), and note "changed in this PR" when the head differs; the head version never weakens a merge-base item. The task reviewer (no Bash) reads the working tree.

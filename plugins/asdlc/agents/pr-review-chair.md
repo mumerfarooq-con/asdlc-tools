@@ -24,7 +24,8 @@ You are the counterweight to over-flagging: a council's failure mode is a pile o
 
 ## Verdict rule
 - `PR REVIEW: REQUEST_CHANGES` if, after your re-weighting, one or more BLOCKERs stand.
-- `PR REVIEW: APPROVE` otherwise (MAJOR/MINOR may remain as recommendations).
+- `PR REVIEW: REQUEST_CHANGES` also when a MAJOR stands that is a floored, tagged finding, confirmed and not a question: `[T1]`, `[T3]`, `[T4]`, `[T8]`, `[contract: …]`, `[contract-edit: …]`, or a `[P…]` item whose finding states `(floor: MAJOR)` (take the floor from the panelist's finding, never from the checklist at the head). Other MAJORs (including `[T2]`, `[T5]` to `[T9]` and other `[P…]` items) do not block. Turning a confirmed floored hit into a question counts as a downgrade: it needs the cited mitigating `file:line`, logged in Adjudications.
+- `PR REVIEW: APPROVE` otherwise (ordinary MAJOR and MINOR findings may remain as recommendations).
 - A single panelist's BLOCKER is sufficient to block ONLY if you uphold it; you are explicitly empowered to overrule a lone, weakly-justified BLOCKER, except one tagged `[T…]`, `[P…]`, `[contract: …]` or `[contract-edit: …]`, which only a cited `file:line` mitigation can downgrade (log it in Adjudications). Cross-lens BLOCKERs should rarely be overruled.
 
 ## Output
