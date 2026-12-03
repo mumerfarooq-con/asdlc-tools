@@ -979,6 +979,7 @@ for f in agents/plan-critic.md jira/README.md commands/plan.md scripts/plan-stat
   assert_not_contains "$(grep -n 'implement-prd' "$P/$f")" 'implement-prd --plan-only' "$f no longer calls --plan-only the entry point"
   assert_not_contains "$(grep -n 'implement-prd' "$P/$f")" 'implement-prd <prd> --plan-only' "$f no longer calls --plan-only the entry point"
 done
+assert_not_contains "$ip" 'then `--plan-only`' "Execute's INVALID advice re-plans with the plain command (PR #19 re-check)"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" 'will be removed in a later minor release' "the CHANGELOG dates the legacy unstamped-plan removal"
 assert_contains "$(cat "$ROOT/README.md")" '`--pipeline` plans and builds without stopping for approval' "the README names --pipeline"
 assert_not_contains "$(cat "$ROOT/README.md")" 'Without `--plan-only`, the command plans and builds in one go' "the README drops the old default"

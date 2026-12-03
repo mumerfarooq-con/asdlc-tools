@@ -31,7 +31,7 @@ the command with `--pipeline` themselves.
      say "approve it with `/asdlc:plan approve <ID>`, then run this again". `WAITING` means an earlier slice's PR is still open: after it
      merges, `run-state.sh next-slice <plan>` (or `/asdlc:jira-run`) moves the plan to its next slice. On `INVALID`, relay the problems and say
      the plan was written before 1.3.0 or is incomplete, and must be re-planned (`/asdlc:plan replan <ID>`,
-     then `--plan-only`). Never implement a plan that is not RUNNABLE and VALID.
+     then `/asdlc:implement-prd <prd>`). Never implement a plan that is not RUNNABLE and VALID.
    - If `plan-state.sh get <plan> ticket_fingerprint` prints a value, warn the user, without stopping:
      "this plan records a ticket fingerprint and no stale check ran; use `/asdlc:jira-run` to check
      the ticket first." Then continue.
