@@ -1,19 +1,43 @@
 #!/usr/bin/env bash
 # Decide PR review depth from the ACTUAL diff against the base branch.
-# Prints exactly one word, "council" or "solo", on stdout; a one-line reason on
-# stderr ("review-mode: <mode> — <reason>").
-# Usage: review-mode.sh [base-branch] [head-ref] [issue_type] [labels_csv]
-# base-branch defaults to TARGET_BRANCH. Thresholds come from .asdlc/jira.conf:
+# Prints exactly one word, "council", "security" or "solo", on stdout; a one-line
+# reason on stderr ("review-mode: <mode> — <reason>").
+# Usage: review-mode.sh [--cap security] [base-branch] [head-ref] [issue_type] [labels_csv]
+# base-branch defaults to TARGET_BRANCH. Settings come from .asdlc/jira.conf:
 #   REVIEW_COUNCIL_FILES  (default 10)   files changed >= this  -> council
 #   REVIEW_COUNCIL_LINES  (default 400)  lines changed >= this  -> council
 #   REVIEW_COUNCIL_PATHS  (regex)        any changed path matching -> council
 #                                        (empty = no path rule)
+#   REVIEW_SECURITY_CONTENT (regex)      when no council rule fired: any ADDED line
+#                                        matching (grep -Ei), outside test and doc
+#                                        files -> security (empty = no content rule)
+# The council rules (files, lines, paths, issue type Epic/Story, label "large")
+# come first; the content rule runs only when none of them fired. The reason for
+# "security" names up to 3 hits as "path:line [match]": the match only, at most
+# 40 printable bytes, never the whole line.
+# --cap security (before the refs): any "council", fail-closed included, prints
+# "security" instead, with "(capped from council: <reason>)". No other --cap value.
 # Fails closed: if the diff can't be measured (a ref doesn't resolve, git or
 # grep errors, a bad threshold or regex) the answer is "council" with the
-# reason, never "solo". Exit 2 only when a ref has invalid syntax.
+# reason, never "solo" (or "security" under --cap). Exit 2 only when a ref has
+# invalid syntax or --cap is misused.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
+# asdlc_init has taken --conf/--fixtures from anywhere; --cap must come before the refs.
+CAP=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cap)   [ $# -ge 2 ] || { echo "review-mode: --cap needs a value: security" >&2; exit 2; }
+             CAP="$2"; shift 2 ;;
+    --cap=*) CAP="${1#--cap=}"; shift ;;
+    *)       break ;;
+  esac
+  [ "$CAP" = "security" ] || { echo "review-mode: --cap takes only 'security'" >&2; exit 2; }
+done
+for a in "$@"; do
+  case "$a" in --cap|--cap=*) echo "review-mode: --cap must come before the refs" >&2; exit 2 ;; esac
+done
 BASE="${1:-$TARGET_BRANCH}"
 [ -n "$BASE" ] || asdlc_die "pass a base branch or set TARGET_BRANCH in $ASDLC_CONF_FILE"
 HEAD_REF="${2:-HEAD}"
@@ -22,12 +46,22 @@ ITYPE="${3:-}"; LABELS="${4:-}"
 FILES_MAX="$REVIEW_COUNCIL_FILES"
 LINES_MAX="$REVIEW_COUNCIL_LINES"
 SENSITIVE="$REVIEW_COUNCIL_PATHS"
+CONTENT_RE="$REVIEW_SECURITY_CONTENT"
 
 # Refs, patterns and thresholds come from the config or the caller, so show
 # them printable-only (no terminal escapes in our own message).
 printable() { printf '%s' "$1" | tr -cd '[:print:]'; }
+# Print the mode and its reason and stop. Under --cap security a council becomes security.
+say() {  # <mode> <reason>
+  if [ "$1" = council ] && [ "$CAP" = security ]; then
+    echo "security"; echo "review-mode: security — (capped from council: $2)" >&2
+  else
+    echo "$1"; echo "review-mode: $1 — $2" >&2
+  fi
+  exit 0
+}
 # Can't tell how big or risky the change is: be strict, say why.
-council_because() { echo "council"; echo "review-mode: council — $*" >&2; exit 0; }
+council_because() { say council "$*"; }
 bad_ref() { echo "review-mode: $*" >&2; exit 2; }
 
 # Refs: reject a leading '-' first (check-ref-format would read it as an
@@ -74,6 +108,63 @@ elif [ "$nlines" -ge "$LINES_MAX" ]; then mode="council"; reason="$nlines lines 
 elif printf '%s' "$ITYPE" | grep -qiE '^(epic|story)$'; then mode="council"; reason="issue type $ITYPE"
 elif printf ',%s,' "$LABELS" | grep -qiE ',[[:space:]]*large[[:space:]]*,'; then mode="council"; reason="labelled large"
 fi
+[ "$mode" = solo ] && [ -n "$CONTENT_RE" ] || say "$mode" "$reason"
 
-echo "$mode"
-echo "review-mode: $mode — $reason" >&2
+# Content rule. Only lines the PR adds count, in files that are neither tests nor docs.
+# awk follows the -U0 hunk headers ("@@ -a,b +c,d @@"), so an added line that starts
+# with "++" is still content and never read as a file header. Bytes, not characters
+# (LC_ALL=C) from here on, so grep, awk, sed and cut read any byte the same way.
+export LC_ALL=C
+TMPD="$(mktemp -d 2>/dev/null)" || council_because "no temp dir for the content rule"
+trap 'rm -rf "$TMPD"' EXIT
+# --no-color and the explicit prefixes: a user's color.diff or diff.noprefix can't hide a line.
+git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
+  > "$TMPD/diff" 2>/dev/null \
+  || council_because "git diff failed"
+META="$TMPD/meta" TEXT="$TMPD/text" awk '
+  function excluded(p,  q) {
+    q = "/" p
+    return q ~ /\/(tests?|spec|__tests__)\// || p ~ /_test\./ || p ~ /\.test\./ || p ~ /\.spec\./ ||
+           q ~ /\/test_[^\/]*$/ || p ~ /\.(md|markdown|rst|txt|adoc)$/
+  }
+  BEGIN { meta = ENVIRON["META"]; text = ENVIRON["TEXT"]; old = 0; new = 0; file = "" }
+  old > 0 || new > 0 {                       # inside a hunk: every line is content
+    c = substr($0, 1, 1)
+    if (c == "+") { if (file != "" && !excluded(file)) { print file "\t" ln > meta; print substr($0, 2) > text }
+                    ln++; new-- }
+    else if (c == "-") old--
+    else if (c == " ") { old--; new--; ln++ }
+    next
+  }
+  /^diff --git / { file = ""; next }
+  /^\+\+\+ / {
+    f = substr($0, 5); sub(/\t$/, "", f)
+    if (f ~ /^".*"$/) f = substr(f, 2, length(f) - 2)
+    file = (f ~ /^b\//) ? substr(f, 3) : ""
+    next
+  }
+  /^@@ / {
+    h = $0; sub(/^@@ -/, "", h)
+    o = h; sub(/ .*/, "", o); n = h; sub(/^[^ ]* \+/, "", n); sub(/ .*/, "", n)
+    old = (o ~ /,/) ? substr(o, index(o, ",") + 1) + 0 : 1
+    new = (n ~ /,/) ? substr(n, index(n, ",") + 1) + 0 : 1
+    ln = n + 0
+    next
+  }
+' "$TMPD/diff" || council_because "could not read the diff for REVIEW_SECURITY_CONTENT"
+: >> "$TMPD/meta"; : >> "$TMPD/text"
+
+# grep exits 2 on a bad regex; 1 only means "no match". -a: an odd byte never turns
+# a line into "Binary file matches".
+rc=0; grep -naEi -e "$CONTENT_RE" "$TMPD/text" > "$TMPD/hits" 2>/dev/null || rc=$?
+[ "$rc" -le 1 ] || council_because "REVIEW_SECURITY_CONTENT is not a valid regex: '$(printable "$CONTENT_RE")'"
+[ "$rc" -eq 0 ] || say solo "$reason"
+
+nhits="$(grep -c . "$TMPD/hits" || true)"; shown=""
+for k in $(cut -d: -f1 "$TMPD/hits" | sed -n '1,3p'); do
+  where="$(sed -n "${k}p" "$TMPD/meta")"
+  m="$(sed -n "${k}p" "$TMPD/text" | grep -oaEi -e "$CONTENT_RE" 2>/dev/null | sed -n 1p)" || true
+  m="$(asdlc_trim "$(printf '%s' "$m" | tr -cd '[:print:]')")"   # ASCII only: bytes = chars
+  shown="$shown${shown:+, }$(printable "${where%	*}"):${where##*	} [${m:0:40}]"
+done
+say security "$nhits added line(s) match REVIEW_SECURITY_CONTENT: $shown"

@@ -146,10 +146,13 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh meta <KEY>` prints `<issue_type>`, a tab, then `<labels_csv>` (an empty line
    = nothing saved: use empty strings). Use them as they are; it prints no other ticket text. Then:
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh <TARGET_BRANCH> HEAD "<issue_type>" "<labels_csv>"`
-   → prints `council` or `solo` (council when many files/lines changed, a sensitive path is
-   touched, or the ticket is Epic/Story/large). A non-zero exit, or any other output, means `council`. Run `/asdlc:review-pr <BRANCH> <TARGET_BRANCH> --id <ID> --contract plans/<KEY>/context.md`,
-   appending ` --council` when the mode is `council`. (`--id` names the report `plans/pr-review-<ID>.md`.)
-   - REQUEST_CHANGES → executor fixes on the SAME plan (max 2 cycles), commit, push, re-run the review.
+   → prints `council`, `security` or `solo` (council when many files/lines changed, a sensitive path is
+   touched, or the ticket is Epic/Story/large; security when a line the diff adds matches `REVIEW_SECURITY_CONTENT`).
+   A non-zero exit, or any other output, means `council`. Run `/asdlc:review-pr <BRANCH> <TARGET_BRANCH> --id <ID> --contract plans/<KEY>/context.md`,
+   always appending exactly one depth flag: ` --solo` when the mode is `solo`, ` --security` when it is `security`,
+   ` --council` when it is `council` or anything else. Never run review-pr without a depth flag: its automatic
+   depth would run `review-mode.sh` again without the ticket's type and labels. (`--id` names the report `plans/pr-review-<ID>.md`.)
+   - REQUEST_CHANGES → executor fixes on the SAME plan (max 2 cycles), commit, push, re-run the review with the same depth flag.
    - APPROVE → do *After APPROVE: brief, then AI summary* (below, after step 6), then step 6.
 6. Status: if `<k>` < `<n>`, `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status waiting` (the PR is recorded, and the
    next slice waits for its merge), and do NOT set `done`. Otherwise (the last slice, or no slices)

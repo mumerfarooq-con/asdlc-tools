@@ -972,7 +972,7 @@ assert_eq "$(tabbed "$OUT")" "fixtures|conf,x-y,conf,ok" "leading dashes dropped
 mtype="$(printf '%s' "$OUT" | cut -f1)"; mlabels="$(printf '%s' "$OUT" | cut -f2)"
 git commit -q --allow-empty -m base
 run "$S/review-mode.sh" main HEAD "$mtype" "$mlabels"; assert_eq "$CODE" "0" "review-mode.sh takes meta's output"
-case "$OUT" in council|solo) ok ;; *) nok "review-mode.sh printed '$OUT', not a mode" ;; esac
+case "$OUT" in council|security|solo) ok ;; *) nok "review-mode.sh printed '$OUT', not a mode" ;; esac
 
 t "meta: at most 200 bytes"
 sandbox; mkdir -p plans/PROJ-1/raw

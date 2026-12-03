@@ -20,7 +20,7 @@ NOTIFY_ACCOUNT_IDS TEMPLATE_BUG_TYPES TICKET_CHECK_MODE PIPELINE_COMMENT_MARKER
 LINK_BLOCKER_TYPES LINK_DUPLICATE_TYPES SENSITIVE_TOPICS
 ACCESS_RULES_PATH KNOWN_TRAPS_PATH IMPACT_EXTRA_PATHS IMPACT_EXCLUDE
 MAX_IMAGES MAX_IMAGE_MB REVIEW_COUNCIL_FILES REVIEW_COUNCIL_LINES REVIEW_COUNCIL_PATHS
-REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT"
+REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT"
 
 # Defaults: generic values only. Project values (site, keys, branch) have none.
 asdlc_conf_defaults() {
@@ -38,6 +38,9 @@ asdlc_conf_defaults() {
   JIRA_TRANSPORT="auto"; BB_TRANSPORT="rest"
   REVIEW_COUNCIL_FILES="10"; REVIEW_COUNCIL_LINES="400"; REVIEW_QUEUE_MAX="3"
   REVIEW_COUNCIL_PATHS='(migration|migrations|auth|security|secret|credential|password|payment|billing|Dockerfile|\.github/|\.asdlc/|terraform|helm|k8s|deploy|infra)'
+  # Added lines that put a PR in the security depth (review-mode.sh): a case-insensitive POSIX ERE,
+  # word-bounded with bracket classes, never \b, \< or \| (BSD and GNU grep differ on those).
+  REVIEW_SECURITY_CONTENT='(^|[^[:alnum:]_])(set_cookie|set-cookie|samesite|httponly|csrf[[:alnum:]_]*|allowed_hosts|check_host|trustedhost[[:alnum:]_]*|tmux|websocket|popen|subprocess|child_process|execsync|spawnsync|os\.system|authenticat[[:alnum:]_]*|authoriz[[:alnum:]_]*|permission_classes|login_required|jwt|apirouter|urlpatterns|pickle\.loads?|yaml\.load|openpty|forkpty|pty\.fork|send_file|fileresponse|send_from_directory)([^[:alnum:]_]|$)|@(app|router|bp|blueprint)\.(get|post|put|patch|delete|websocket|route)[[:space:]]*\(|shell[[:space:]]*=[[:space:]]*true|headers(\.get\(|\[|\.)[[:space:]]*["'\'']?(origin|host)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])(eval|exec)[[:space:]]*\('
 }
 
 asdlc_die()  { echo "$*" >&2; exit 1; }
