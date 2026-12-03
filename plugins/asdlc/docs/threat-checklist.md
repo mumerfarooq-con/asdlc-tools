@@ -22,6 +22,7 @@ Each item is a question, followed by its typical miss. Apply only the items whos
 - A hit the reviewer cannot confirm is a question for the author, not a finding.
 - Close the report summary with one line: `Checklist: checked T1, T3, T4; others not touched by this diff.`
 - The floor means a solo or task review returns REQUEST_CHANGES (CHANGES_REQUESTED) on a floored MAJOR, and the council chair returns REQUEST_CHANGES for a confirmed floored MAJOR. That is intended.
+- In the security depth (`/asdlc:review-pr --security`, or picked automatically), `pr-reviewer-security` runs first, alone; `pr-reviewer` then does its own full review, and only after that re-applies the floor to every lens finding, MINORs included, raising a hit rated below MAJOR only because of a deployment or access assumption.
 
 ## Extending it
 - Put project-specific items in `docs/review-checklist.md` at the repo root: numbered P1, P2, and so on, cited the same way (`[P2]`). P items have no floor unless the file sets one per item, as `(floor: MAJOR)`. See `examples/review-checklist.md` in the asdlc-tools repo for a generic sample.

@@ -65,7 +65,7 @@ The rest of this page is about ASDLC.
 | `/asdlc:plan approve\|replan\|validate <ID>` | Approves, re-plans or validates a plan file. Human-only: the model never runs it on its own. |
 | `/asdlc:jira-run` | **Jira leg.** Runs every plan you have approved (implement, open a Bitbucket PR, review, fix), then plans your new tickets and stops for approval. Flags: `--key`, `--sprint`, `--status`, `--plan-only`, `--execute-only`, `--reset-executing`. |
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
-| `/asdlc:review-pr <pr>` | **PR Review.** A single reviewer by default, or a three-panelist council plus chair with `--council`. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
+| `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
 | `/asdlc:review-tour <PR id \| PR URL \| KEY>` | **Human review.** Walks you through the riskiest hunks of a PR, one behaviour question each, and records the hunks you answered. Never approves or merges. |
 | `/asdlc:ship [pr]` | **Ship.** Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
 | `/asdlc:merged [PR]` | **After the merge.** Confirms the PR merged, moves its ticket to Testing, and removes the branch's worktree, local branch and test databases. Lists open PRs the merge put in conflict. |
@@ -153,10 +153,24 @@ Each approved ticket gets its own `feature/<KEY>-<slug>` branch, a Bitbucket PR 
 #### Review a pull request
 
 ```
-/asdlc:review-pr 128                  # single reviewer
+/asdlc:review-pr 128                  # depth picked from the diff: solo or security
+/asdlc:review-pr 128 --solo           # single reviewer, the old default
+/asdlc:review-pr 128 --security       # security lens first, then the reviewer
 /asdlc:review-pr 128 --council        # security, correctness and architecture panel, plus a chair
 /asdlc:review-pr feature/x main       # local branch against a base
+/asdlc:review-pr feature/x main --contract docs/spec.md   # also check it against your spec
 ```
+
+| Depth | Flag | What runs | Cost | Verdict |
+|---|---|---|---|---|
+| solo | `--solo` | `pr-reviewer` | 1x | `REQUEST_CHANGES` on any BLOCKER or MAJOR |
+| security | `--security` | `pr-reviewer-security` first, then `pr-reviewer`, which carries the lens's BLOCKERs and MAJORs into one report | ~2x | as solo, so stricter than the council |
+| council | `--council` | three panelists in parallel, then a chair | ~4x | `REQUEST_CHANGES` on a standing BLOCKER or a floored MAJOR |
+| automatic | none | `review-mode.sh --cap security` reads the diff and picks solo or security, never the council | 1x or ~2x | that depth's |
+
+With no flag, the review resolves the PR's head to a commit and picks **security** when a line the PR adds, outside tests and docs, matches `REVIEW_SECURITY_CONTENT` (cookies, CSRF and host checks, subprocess and shell calls, auth and route declarations, and the like), or when a council rule fires (many files or lines, a sensitive path), since the automatic depth never runs the council; otherwise **solo**. It says which depth it picked and why before it starts. It works without a Jira config; to change the pattern, set the key in `.asdlc/jira.conf` (see the [Jira leg guide](plugins/asdlc/jira/README.md#tune)). `/asdlc:jira-run` picks its own depth and always passes a flag.
+
+The reviewer and the security lens (and `prd-reviewer` in `/asdlc:implement-prd`) check the change against a generic [threat checklist](plugins/asdlc/docs/threat-checklist.md) (T1–T9; a confirmed hit on T1, T3, T4 or T8, or a contract mismatch, is at least MAJOR) and against your project's own items in `docs/review-checklist.md`, if you add one ([sample](examples/review-checklist.md)). The reviewers also check it against your written contract: name your spec's file in root CLAUDE.md, or pass `--contract`.
 
 Reports are written to `plans/pr-review-<id>*.md`. Nothing is posted to the PR unless you ask.
 

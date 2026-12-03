@@ -69,4 +69,23 @@ sandbox
 run "$S/jira-mine.sh" --fixtures "$SB/nope"
 assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "fixtures directory not found"
 
+t "REVIEW_SECURITY_CONTENT round-trips byte-identical: the default, the template's line, a custom value"
+# The D-S7 default, written out once here: lib.sh, the template and this copy must agree.
+IFS= read -r want <<'EOF'
+(^|[^[:alnum:]_])(set_cookie|set-cookie|samesite|httponly|csrf[[:alnum:]_]*|allowed_hosts|check_host|trustedhost[[:alnum:]_]*|tmux|websocket|popen|subprocess|child_process|execsync|spawnsync|os\.system|authenticat[[:alnum:]_]*|authoriz[[:alnum:]_]*|permission_classes|login_required|jwt|apirouter|urlpatterns|pickle\.loads?|yaml\.load|openpty|forkpty|pty\.fork|send_file|fileresponse|send_from_directory)([^[:alnum:]_]|$)|@(app|router|bp|blueprint)\.(get|post|put|patch|delete|websocket|route)[[:space:]]*\(|shell[[:space:]]*=[[:space:]]*true|headers(\.get\(|\[|\.)[[:space:]]*["']?(origin|host)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])(eval|exec)[[:space:]]*\(
+EOF
+sandbox
+run "$S/jira-conf.sh" REVIEW_SECURITY_CONTENT; assert_eq "$OUT" "$want" "default from lib.sh"
+for c in '|' '[' '"' "'"; do assert_contains "$OUT" "$c" "default has $c"; done
+TPL="$ROOT/plugins/asdlc/jira/templates/jira.conf"
+assert_eq "$(grep -c '^REVIEW_SECURITY_CONTENT=' "$TPL")" "1" "the template sets it once"
+assert_eq "$(grep -c "^REVIEW_SECURITY_CONTENT='.*'\$" "$TPL")" "1" "single-quoted in the template"
+grep '^REVIEW_SECURITY_CONTENT=' "$TPL" >> .asdlc/jira.conf
+run "$S/jira-conf.sh" REVIEW_SECURITY_CONTENT; assert_eq "$OUT" "$want" "template line"
+assert_eq "$ERR" "" "no parse warnings"
+cat >> .asdlc/jira.conf <<'EOF'
+REVIEW_SECURITY_CONTENT='a|[b]"c'd'
+EOF
+run "$S/jira-conf.sh" REVIEW_SECURITY_CONTENT; assert_eq "$OUT" "a|[b]\"c'd" "custom value with | [ \" '"
+
 finish

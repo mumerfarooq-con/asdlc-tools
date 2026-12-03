@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# review-mode.sh: council vs solo from the real diff, thresholds from the config.
+# review-mode.sh: council, security or solo from the real diff, thresholds from the config.
 . "$(dirname "$0")/helpers.sh"
 
 # Sandbox repo with one commit on main and a feature branch checked out.
@@ -105,5 +105,205 @@ repo; commit_file .asdlc/jira.conf 'TARGET_BRANCH=main'
 run "$S/review-mode.sh"; assert_eq "$OUT" "council"; assert_contains "$ERR" "sensitive paths: .asdlc/jira.conf"
 repo; commit_file plugins/asdlc/readme.md
 run "$S/review-mode.sh"; assert_eq "$OUT" "solo" "plugins/asdlc/ is not .asdlc/"
+
+# --- The content rule (REVIEW_SECURITY_CONTENT) and the security depth ---
+mode_is() {  # <expected mode> <what>: OUT and exit 0
+  assert_eq "$CODE/$OUT" "0/$1" "$2"
+}
+
+t "content: an added security-relevant line -> security, the reason names path:line [match]"
+repo; commit_file app.py "$(printf 'def f(resp):\n    resp.set_cookie("sid", "x")')"
+run "$S/review-mode.sh"; mode_is security "set_cookie"
+assert_contains "$ERR" "review-mode: security — 1 added line(s) match REVIEW_SECURITY_CONTENT: app.py:2 [.set_cookie(]"
+repo; commit_file svc/api.py '@router.post("/x")'
+run "$S/review-mode.sh"; mode_is security "decorator"; assert_contains "$ERR" "svc/api.py:1 [@router.post(]"
+repo; commit_file run.py 'out = subprocess.run(["ls"])'
+run "$S/review-mode.sh"; mode_is security "subprocess"; assert_contains "$ERR" "run.py:1 [subprocess.]"
+repo; commit_file bin/attach.sh 'tmux new-session -d -s "$name"'
+run "$S/review-mode.sh"; mode_is security "tmux"; assert_contains "$ERR" "bin/attach.sh:1 [tmux]"
+repo; commit_file guard.py 'origin = request.headers.get("Origin")'
+run "$S/review-mode.sh"; mode_is security "Origin header"; assert_contains "$ERR" 'guard.py:1 [headers.get("Origin"]'
+
+t "content: line numbers follow the hunk, in a file that already existed"
+repo; git checkout -q main; commit_file app.py "$(printf 'a\nb\nc')"; git checkout -q feature; git merge -q main
+printf 'jwt_decode = 1\njwt.decode(t)\n' >> app.py; git add -A; git commit -qm more
+run "$S/review-mode.sh"; mode_is security "appended"; assert_contains "$ERR" "app.py:5 [jwt.]"
+assert_not_contains "$ERR" "app.py:4" "jwt_decode is not a word hit"
+
+t "content: near misses stay solo"
+for line in 'empty = []' 'pretty_print(x)' 'original = y' 'db.session.add(x)' 'model.eval()'; do
+  repo; commit_file app.py "$line"
+  run "$S/review-mode.sh"; mode_is solo "$line"
+done
+repo; commit_file web/main.js "import x from '../y'"
+run "$S/review-mode.sh"; mode_is solo "relative import"
+repo; commit_file sync.sh 'git fetch origin main'
+run "$S/review-mode.sh"; mode_is solo "git remote named origin"
+assert_eq "$ERR" "review-mode: solo — 1 files / 1 lines — within thresholds" "solo reason unchanged"
+
+t "content: tests and docs never count; a near-miss path still does"
+for path in README.md docs/guide.rst notes.txt manual.adoc intro.markdown; do
+  repo; commit_file "$path" 'Run it inside tmux.'
+  run "$S/review-mode.sh"; mode_is solo "doc $path"
+done
+for path in tests/test_app.py test/app.py app/tests/views.py spec/app.rb web/__tests__/a.js \
+            test_app.py app/test_views.py app_test.go web/app.test.js web/app.spec.ts; do
+  repo; commit_file "$path" 'resp.set_cookie("sid", "x")'
+  run "$S/review-mode.sh"; mode_is solo "test $path"
+done
+repo; commit_file contests/app.py 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh"; mode_is security "contests/ is not tests/"
+repo; commit_file 'my app.py' 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh"; mode_is security "a path with a space"; assert_contains "$ERR" "my app.py:1 [.set_cookie(]"
+
+t "content: a user's color.diff=always or diff.noprefix doesn't hide a line"
+repo; git config color.ui always; git config diff.noprefix true; commit_file app.py 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh"; mode_is security "color and noprefix"; assert_contains "$ERR" "app.py:1 [.set_cookie(]"
+
+t "content: removed lines never count, only added ones"
+repo; commit_file app.py 'resp.set_cookie("sid", "x")'; git branch mid; commit_file app.py 'resp.ok()'
+run "$S/review-mode.sh" mid; mode_is solo "set_cookie removed"
+assert_contains "$ERR" "2 lines — within thresholds"
+
+t "content: an added line starting with ++ is content, never a file header"
+repo; commit_file app.py "$(printf '++ b/tests/evil.py\nresp.set_cookie("sid", "x")')"
+run "$S/review-mode.sh"; mode_is security "fake +++ header"; assert_contains "$ERR" "app.py:2 [.set_cookie(]"
+
+t "content: at most 3 hits named, the match only, at most 40 printable bytes"
+repo; commit_file app.py "$(printf 'jwt.a()\njwt.b()\njwt.c()\njwt.d()\njwt.e()')"
+run "$S/review-mode.sh"; mode_is security "5 hits"
+assert_contains "$ERR" "5 added line(s) match REVIEW_SECURITY_CONTENT: app.py:1 [jwt.], app.py:2 [jwt.], app.py:3 [jwt.]"
+assert_not_contains "$ERR" "app.py:4" "fourth hit"
+repo; commit_file app.py '    resp.set_cookie("sid", "FAKE-SECRET-0000-not-real")'
+run "$S/review-mode.sh"; mode_is security "fake secret"
+assert_contains "$ERR" "app.py:1 [.set_cookie(]"; assert_not_contains "$ERR" "FAKE-SECRET" "the rest of the line"
+repo 'REVIEW_SECURITY_CONTENT=zz[a-z]*'; commit_file app.py "zz$(printf 'a%.0s' $(seq 1 60)) tail"
+run "$S/review-mode.sh"; mode_is security "long match"
+assert_contains "$ERR" "app.py:1 [zz$(printf 'a%.0s' $(seq 1 38))]" "cut at 40 bytes"
+repo; commit_file app.py "$(printf 'x = 1; jwt\033[31m.decode(t) \377\376')"
+run "$S/review-mode.sh"; mode_is security "escape and non-UTF-8 bytes"
+assert_contains "$ERR" "app.py:1 [jwt]"
+assert_eq "$(printf '%s' "$ERR" | LC_ALL=C tr -d '[:print:]' | LC_ALL=C sed 's/\xe2\x80\x94//g' | wc -c | tr -d ' ')" "0" "printable reason"
+
+t "content: a binary file is read as text, never crashes the rule, and has no hit without a keyword"
+allbytes=""; for i in $(seq 0 255); do allbytes="$allbytes\\$(printf '%03o' "$i")"; done
+repo; printf "$allbytes$allbytes$allbytes$allbytes" > blob.bin; git add -A; git commit -qm blob
+assert_eq "$(wc -c < blob.bin | tr -d ' ')" "1024" "blob.bin holds every byte value 4 times"
+run "$S/review-mode.sh"; mode_is solo "binary only, no keyword"
+commit_file app.py 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh"; mode_is security "binary plus a hit"; assert_contains "$ERR" "app.py:1"
+assert_not_contains "$ERR" "blob.bin" "the binary has no hit"
+repo; printf 'set_cookie(\000\001\002' > blob.bin; git add -A; git commit -qm blob
+run "$S/review-mode.sh"; mode_is security "a binary holding a keyword errs toward review"
+assert_contains "$ERR" "blob.bin:1 [set_cookie(]"
+
+t "content: a -diff or binary attribute, a NUL byte or UTF-16 can't hide an added line (--text)"
+for attr in '*.py -diff' '*.py binary' 'app.py -text -diff'; do
+  repo; printf '%s\n' "$attr" > .gitattributes; commit_file app.py "$(printf 'x = 1\njwt.decode(t)')"
+  run "$S/review-mode.sh"; mode_is security ".gitattributes [$attr]"; assert_contains "$ERR" "app.py:2 [jwt.]"
+done
+repo; printf 'x = "\000"\njwt.decode(t)\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is security "a NUL byte, keyword on the next line"; assert_contains "$ERR" "app.py:2 [jwt.]"
+repo; printf 'x\000jwt.decode(t)\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is security "a NUL byte before the keyword, same line"; assert_contains "$ERR" "app.py:1 [jwt.]"
+repo; printf '\377\376j\000w\000t\000.\000x\000\n\000' > app.py; git add -A; git commit -qm utf16
+run "$S/review-mode.sh"; mode_is solo "UTF-16 is read as bytes: no crash"
+repo; printf 'x\000y\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is solo "a NUL byte and no keyword"
+
+t "content: a moved file is scanned as added lines, whatever diff.renames says (--no-renames)"
+repo; git checkout -q main; commit_file tests/y.py 'jwt.decode(t)'; git checkout -q feature; git merge -q main
+mkdir -p src; git mv tests/y.py src/y.py; git commit -qm move
+run "$S/review-mode.sh"; mode_is security "git mv tests/y.py src/y.py"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+git config diff.renames copies
+run "$S/review-mode.sh"; mode_is security "diff.renames copies"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+git config diff.renames false
+run "$S/review-mode.sh"; mode_is security "diff.renames false"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+
+t "content: the hit path in the reason is cut to 80 printable bytes"
+long="$(printf 'd%.0s' $(seq 1 99))/$(printf 'f%.0s' $(seq 1 97)).py"
+assert_eq "${#long}" "200" "a 200-char path"
+repo; commit_file "$long" 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a 200-char path"
+shownp="$(printf '%s' "$ERR" | sed -n 's/.*REVIEW_SECURITY_CONTENT: \(.*\):1 \[jwt\.\]$/\1/p')"
+assert_eq "$([ -n "$shownp" ] && [ "${#shownp}" -le 80 ] && echo capped || echo "${#shownp} bytes")" "capped" "the path part is at most 80 bytes"
+assert_contains "$ERR" "REVIEW_SECURITY_CONTENT: $(printf 'd%.0s' $(seq 1 77))...:1 [jwt.]" "cut with a marker"
+assert_not_contains "$ERR" "fffff" "the rest of the path"
+
+t "content: hunk parsing edge cases (regressions)"
+repo; git checkout -q main; commit_file old.py 'resp.set_cookie("sid", "x")'; git checkout -q feature; git merge -q main
+git rm -q old.py; git commit -qm del
+run "$S/review-mode.sh"; mode_is solo "a deleted file has no hit"
+commit_file p.py "$(printf 'x = 1\njwt.decode(t)')"
+run "$S/review-mode.sh"; mode_is security "a deleted file next to an added one"
+assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: p.py:2 [jwt.]"; assert_not_contains "$ERR" "old.py"
+repo; printf 'a\njwt.decode(t)' > app.py; git add -A; git commit -qm nonl
+assert_contains "$(git diff -U0 main HEAD)" '\ No newline at end of file' "the fixture has the marker"
+run "$S/review-mode.sh"; mode_is security "a new file with no final newline"; assert_contains "$ERR" "app.py:2 [jwt.]"
+repo; git checkout -q main; printf 'a\nb' > app.py; git add -A; git commit -qm nonl; git checkout -q feature; git merge -q main
+printf 'a\nb\njwt.decode(t)\nc\n' > app.py; git add -A; git commit -qm more
+assert_contains "$(git diff -U0 main HEAD)" '\ No newline at end of file' "the marker inside the hunk"
+run "$S/review-mode.sh"; mode_is security "the marker mid-hunk"; assert_contains "$ERR" "app.py:3 [jwt.]"
+assert_eq "$(printf '%s' "$ERR" | grep -c 'app.py:4' || true)" "0" "the line after it is not shifted"
+repo; printf 'a\r\nb\r\njwt.decode(t)\r\n' > app.py; git add -A; git commit -qm crlf
+run "$S/review-mode.sh"; mode_is security "CRLF lines"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: app.py:3 [jwt.]"
+repo; commit_file "$(printf 'caf\303\251.py')" 'jwt.decode(t)'
+assert_contains "$(git diff --no-renames main HEAD | grep '^+++ ')" '"b/caf\303\251.py"' "git quotes the path"
+run "$S/review-mode.sh"; mode_is security "a non-ASCII path"; assert_contains "$ERR" 'caf\303\251.py:1 [jwt.]'
+repo; commit_file 'a"b.py' 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a path with a double quote"; assert_contains "$ERR" 'a\"b.py:1 [jwt.]'
+repo; commit_file "$(printf 'tests/caf\303\251.py')" 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is solo "a quoted path under tests/ is still a test"
+repo; git checkout -q main; commit_file app.py "$(printf '1\n2\n3\n4\n5\n6\n7\n8')"; git checkout -q feature; git merge -q main
+printf '1\n2\n3\n4\n5\nx = 0\njwt.decode(t)\n6\n7\n8\n' > app.py; git add -A; git commit -qm insert
+assert_contains "$(git diff -U0 main HEAD)" '@@ -5,0 +6,2 @@' "a count-0 hunk"
+run "$S/review-mode.sh"; mode_is security "@@ -5,0 +6,2 @@"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: app.py:7 [jwt.]"
+repo; commit_file tests/t.py 'jwt.x'; commit_file web/p.py "$(printf 'x = 1\njwt.decode(t)')"
+run "$S/review-mode.sh"; mode_is security "an excluded test hit listed before a production hit"
+assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: web/p.py:2 [jwt.]"; assert_not_contains "$ERR" "tests/t.py"
+repo; commit_file b/app.py 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a directory named b/"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: b/app.py:1 [jwt.]"
+
+t "content: an empty key turns the rule off; a bad regex fails closed"
+repo 'REVIEW_SECURITY_CONTENT='; commit_file app.py 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh"; mode_is solo "empty key"
+repo 'REVIEW_SECURITY_CONTENT=('; commit_file app.py 'x = 1'
+run "$S/review-mode.sh"; mode_is council "bad regex"
+assert_contains "$ERR" "review-mode: council — REVIEW_SECURITY_CONTENT is not a valid regex: '('"
+run "$S/review-mode.sh" --cap security; mode_is security "bad regex, capped"
+assert_contains "$ERR" "review-mode: security — (capped from council: REVIEW_SECURITY_CONTENT is not a valid regex"
+
+t "content: the council rules come first"
+repo; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do commit_file "mod$i.py" "subprocess.run(['x$i'])"; done
+run "$S/review-mode.sh"; mode_is council "12 files with hits"
+assert_contains "$ERR" "review-mode: council — 12 files changed (>= 10)"
+
+t "--cap security: council becomes security, with the reason; nothing else changes"
+run "$S/review-mode.sh" --cap security; mode_is security "12 files, capped"
+assert_contains "$ERR" "review-mode: security — (capped from council: 12 files changed (>= 10))"
+run "$S/review-mode.sh" --cap security main no-such-head; mode_is security "unresolvable head, capped"
+assert_contains "$ERR" "(capped from council: head 'no-such-head' not found)"
+run "$S/review-mode.sh" --cap=security main HEAD Story; mode_is security "--cap=security, Story"
+run "$S/review-mode.sh" --conf .asdlc/jira.conf --cap security --conf .asdlc/jira.conf main no-such-head
+mode_is security "--cap alongside --conf"
+repo; commit_file a.py
+run "$S/review-mode.sh" --cap security; mode_is solo "solo stays solo"
+commit_file app.py 'resp.set_cookie("sid", "x")'
+run "$S/review-mode.sh" --cap security; mode_is security "content hit"
+assert_not_contains "$ERR" "capped" "a content hit is not a capped council"
+
+t "--cap: any other value or place is refused (exit 2), nothing on stdout"
+run "$S/review-mode.sh" --cap council; assert_eq "$CODE/$OUT" "2/" "--cap council"
+assert_contains "$ERR" "--cap takes only 'security'"
+run "$S/review-mode.sh" --cap=solo; assert_eq "$CODE/$OUT" "2/" "--cap=solo"
+run "$S/review-mode.sh" --cap; assert_eq "$CODE/$OUT" "2/" "--cap with no value"
+assert_contains "$ERR" "--cap needs a value"
+run "$S/review-mode.sh" main HEAD --cap security; assert_eq "$CODE/$OUT" "2/" "--cap after the refs"
+assert_contains "$ERR" "--cap must come before the refs"
+
+t "the default pattern is portable: bracket classes, never \\b, \\< or \\|"
+repo; pat="$("$S/jira-conf.sh" REVIEW_SECURITY_CONTENT)"
+assert_contains "$pat" '(^|[^[:alnum:]_])(set_cookie|'
+for bad in '\b' '\<' '\>' '\|'; do assert_not_contains "$pat" "$bad" "default pattern"; done
 
 finish

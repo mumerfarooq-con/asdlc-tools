@@ -4,6 +4,27 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.10.0] - 2026-12-03
+
+A security review depth that `/asdlc:review-pr` picks by itself when a change touches security-relevant code.
+
+### Added
+
+- **The `security` review depth** (`/asdlc:review-pr --security`): `pr-reviewer-security` runs first, alone, and writes `plans/pr-review-<id>.security.md`; then `pr-reviewer`, given only the lens report's path, does its own full review, opens the lens report only after that (a lens that found nothing never replaces its own check), and writes the canonical report. It carries every BLOCKER and MAJOR from the lens, tagged `(security lens)`, and may downgrade one only by citing the `file:line` that mitigates it, in a `## Security lens adjudications` section. It re-applies the severity floor to every lens finding, MINORs included: a checklist hit the lens rated below MAJOR only because the tool is local, internal or behind a login is raised to MAJOR unless the code enforces that and the report cites the `file:line`. It merges the lens's must-read candidates with its own (at most 5 rows, tier by the existing rule). The verdict follows the solo rule, `REQUEST_CHANGES` on any BLOCKER or MAJOR, which is stricter than the council. It costs about 2x a solo review, with no chair. The report format is unchanged, so `review-report.sh`, `review-queue.sh`, `/asdlc:review-tour` and the review brief work as before.
+- **`--solo`** runs the single reviewer, as a plain `/asdlc:review-pr` did up to 1.9.0. At most one of `--solo`, `--security` and `--council` is accepted.
+- **A content trigger in `review-mode.sh`**, set by the new `REVIEW_SECURITY_CONTENT` key: a case-insensitive extended regex matched against the lines a change adds, outside tests and docs. The default covers cookies, CSRF, host checks, subprocess and shell calls, tmux, WebSockets, auth decorators and route definitions, `eval`/`exec`, unsafe loaders and file responses. `review-mode.sh` now prints `council`, `security` or `solo`, and its reason names up to 3 hits as `path:line [match]` (the match only, never the line). An empty value turns the rule off; an invalid regex counts as council.
+- **`review-mode.sh --cap security`** turns any council answer, fail-closed included, into `security`, with the council reason in the message.
+
+### Changed
+
+- **`/asdlc:review-pr` with no depth flag picks the depth from the diff**: it resolves the head to a commit SHA and runs `review-mode.sh --cap security <base> <head-sha>`, then runs solo or the security depth and says which and why before it starts. Anything it can't decide counts as security. A plain review may now cost about 2x; `--solo` gives the old behaviour.
+- **The reviewers read the head by commit SHA.** In every depth, review-pr resolves the head to a SHA (local: `git rev-parse`; GitHub: `headRefOid` after fetching `pull/<n>/head`, so fork PRs work; Bitbucket: the source commit) and passes it with the base. The reviewers use only commit SHAs in `git show '<rev>:<path>'`, never a branch name the PR's author chose.
+- **`/asdlc:jira-run`** always passes a depth flag to review-pr (`--solo`, `--security` or `--council`, from `review-mode.sh`), so its depth stays its own and the automatic depth never runs inside it.
+- **`pr-reviewer-security`** also runs first, alone, in the security depth.
+- **Approving a contract edit:** a contract source the caller passes can approve an edit to a fixed contract item even when the PR's own diff adds it (the PRD the PR implements), and only for a change it states. Any other plan added or changed in the PR still cannot.
+- **READMEs** describe the three depths and the automatic default, the threat checklist and `docs/review-checklist.md`, `REVIEW_SECURITY_CONTENT`, and the contract convention: name your spec's file in root `CLAUDE.md`, or pass `--contract`.
+- **The content rule reads every file as text and a moved file as added lines** (`git diff --text --no-renames`), so a `-diff` or `binary` attribute in the PR's own `.gitattributes`, a NUL byte or a rename can't hide an added line from it, whatever the user's `diff.renames` says. Its documented limits: it never scans removed lines, test and doc paths or mode-only changes, so `solo` means no added line matched, not that the change has nothing security-relevant (`--security` forces the depth). The hit path in its reason is cut to 80 printable bytes, and review-pr passes `review-mode.sh` exactly `--cap security '<base>' '<head-sha>'`, never `--conf` or `--fixtures`.
+
 ## [1.9.0] - 2026-12-02
 
 A security checklist and the project's written contract in code review.

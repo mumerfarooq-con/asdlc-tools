@@ -438,6 +438,30 @@ since the last reviewed commit.
 `review-pr --id <name>` names the report `plans/pr-review-<name>*.md`. jira-run passes `--id <KEY>`
 (`<KEY>-s<n>` for slice n above 1), which is how the queue, the brief and the tour find the report.
 
+### Review depth
+jira-run decides the depth with `review-mode.sh` (the diff, plus the ticket's type and labels) and
+always passes it to `review-pr` as a flag, so a review never runs `review-mode.sh` a second time:
+
+| `review-mode.sh` prints | jira-run passes | What runs | Cost |
+|---|---|---|---|
+| `solo` | `--solo` | `pr-reviewer` | 1x |
+| `security` | `--security` | `pr-reviewer-security` first, then `pr-reviewer`, which carries the lens's BLOCKERs and MAJORs (tagged `(security lens)`) and merges its must-read rows into one canonical report | ~2x |
+| `council`, a non-zero exit or anything else | `--council` | three panelists, then the chair | ~4x |
+
+The security depth's verdict follows the solo rule (`REQUEST_CHANGES` on any BLOCKER or MAJOR), so it
+is stricter than the council's, which approves with ordinary MAJORs. Its report has the same format,
+so the queue, the brief, the tour and `review-report.sh` read it unchanged.
+
+Run by hand with no depth flag, `/asdlc:review-pr` picks the depth itself: it resolves the PR's head to
+a commit SHA and runs `review-mode.sh --cap security <base> <head-sha>`, so it picks solo or security,
+never the council. `--solo` gives the single reviewer, the old default.
+
+What the reviewers check: the generic threat checklist (`docs/threat-checklist.md` in the plugin, T1–T9;
+a confirmed T1, T3, T4 or T8 hit is at least MAJOR), your project's own items in
+`docs/review-checklist.md` at your repo root if it exists, and your written contract. jira-run passes
+the ticket as `--contract plans/<KEY>/context.md`. Outside jira-run, name your spec's file in root
+CLAUDE.md, or pass `--contract`.
+
 ### Comment markers
 Every PR comment the plugin posts starts with `[asdlc] `, and `bb-pr-comment.sh` refuses (exit 2)
 text whose first line does not. The markers:
@@ -511,7 +535,10 @@ confirm a merge or empty the review queue.
 - `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text, so over REST the orchestrator never reads the description. (The MCP form, `bb-open-pr.sh --mcp-args`, prints the call with the description text, which reaches the session; `jira-run` never uses Bitbucket MCP, so that path is only for a manual run.) Pass it to `bb-open-pr.sh --description-file`.
 - `review-brief.sh` — `diff | check` for the reviewer brief. `review-report.sh` (shared `scripts/`) —
   `must-read` reads a report's Human must read section.
-- `review-mode.sh` — council vs solo from the PR diff (files/lines/sensitive paths).
+- `review-mode.sh` — `council`, `security` or `solo` from the PR diff: council on files/lines/sensitive
+  paths (and Epic/Story or `large`); otherwise `security` when an added line matches
+  `REVIEW_SECURITY_CONTENT`; otherwise `solo`. `--cap security`, before the refs, prints `security`
+  instead of any `council`, fail-closed included.
 - `jira-transition.sh` — move a ticket by status name, or `:todo :in-progress :testing :needs-info`.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
@@ -529,5 +556,20 @@ KEY, not its display name — JQL accepts either.
 - Council review is ~4x solo. It's chosen by `review-mode.sh` from the actual diff — tune with
   `REVIEW_COUNCIL_FILES` (default 10), `REVIEW_COUNCIL_LINES` (default 400), and
   `REVIEW_COUNCIL_PATHS` (regex of paths that always force council).
+- `REVIEW_SECURITY_CONTENT` is a case-insensitive POSIX ERE (`grep -Ei`) run on the lines a PR adds,
+  outside test and doc files (`tests/`, `spec/`, `__tests__/`, `test_*`, `*_test.*`, `*.test.*`,
+  `*.spec.*`, `.md`, `.markdown`, `.rst`, `.txt`, `.adoc`), only when no council rule fired. A hit makes
+  `review-mode.sh` print `security`; its reason names up to 3 hits as `path:line [match]`, the match
+  only. The default matches cookie, CSRF and host-check settings, subprocess, shell, tmux and pty
+  calls, auth and route declarations, unsafe loaders and file responses. Keep the value single-quoted
+  (it holds both quote characters). Empty turns the rule off; an invalid regex counts as council.
+  The rule never scans removed lines (deleting a guard adds none), files on the test and doc paths
+  above, or mode-only changes. Files git treats as binary are read as text (a UTF-16 file byte by
+  byte, so its words don't match), and a moved file counts as all added lines. So `solo` means no
+  added line matched; it does not mean the PR has no security-relevant change. A solo review still
+  reads the whole diff against the threat checklist, removals included, and `--security` forces the
+  security depth. The hit path in the reason is cut to 80 printable bytes.
+  The security depth costs ~2x solo. A plain `/asdlc:review-pr` reads this key too (from
+  `.asdlc/jira.conf` when the repo has one, else the default), so it tunes the automatic depth as well.
 - `REVIEW_QUEUE_MAX` (default 3, `0` = off) caps how many of the plugin's own PRs may wait for a human
   review before a run stops executing (exit 18 from `review-queue.sh`; see Human review).
