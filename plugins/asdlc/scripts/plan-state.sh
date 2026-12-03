@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic state + hashing for plan files (/asdlc:implement-prd --plan-only and
+# Deterministic state + hashing for plan files (/asdlc:implement-prd plan-only, --pipeline and
 # --execute, /asdlc:jira-run). Header block (HTML comment) at the TOP of ./plans/<ID>.plan.md:
 #   <!-- asdlc
 #   ticket: PROJ-142

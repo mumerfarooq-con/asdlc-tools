@@ -59,8 +59,8 @@ the command with `--pipeline` themselves.
 Only the user's own `--pipeline` runs this mode; never choose it yourself. The plan is stamped and logged like an
 approved one, but nobody approved it: its status stays `pending`, and nothing in this mode sets it.
 1. **Plan:**
-   - The arg is a PRD: read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow its steps 1 to 8 with the PRD path
-     (step 1 stops when the plan already exists). Skip step 9: do not stop for approval. Where a step says STOP, stop here too.
+   - The arg is a PRD: read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow every step before its *Approval stop*
+     with the PRD path (it stops when the plan already exists). Skip the *Approval stop*: do not stop for approval. Where an earlier step says STOP, stop here too.
      The plan is `./plans/<ID>.plan.md`, stamped `pending`.
    - The arg ends in `.plan.md` (resuming a run): skip planning. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check <plan>`.
      `PENDING` → go on. `RUNNABLE` → say "this plan is approved: run it with `--execute`" and STOP. `MISSING` → the plan has
@@ -112,7 +112,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
 1. Invoke `prd-reviewer` in retrospective mode with the PRD path, which is also its contract source (pass the plan file path too if one exists in ./plans/).
 2. Relay the report location (`./plans/<slug>.review.md`) and a severity summary (counts of BLOCKER/MAJOR/MINOR).
 3. Do NOT auto-invoke the executor on findings — ask the user whether to:
-   - plan the "Suggested follow-up tasks": `/asdlc:implement-prd ./plans/<slug>.review.md` plans them from the review file and stops for approval (with `--pipeline` it also builds them, but only if the user asks for that), or
+   - plan the "Suggested follow-up tasks": `/asdlc:implement-prd ./plans/<slug>.review.md` plans them from the review file as `./plans/<slug>.review.plan.md` and stops for approval (with `--pipeline` it also builds them, but only if the user asks for that), or
    - stop here.
 
 ## Rules

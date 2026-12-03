@@ -59,7 +59,7 @@ in `.asdlc/jira.conf` only produces an "unknown key" warning. `jira-setup.sh che
 it signed in to.
 
 ## Planning and approving a plan
-Planning (`/asdlc:jira-run` Phase B, or `/asdlc:implement-prd <prd> --plan-only`) runs a fixed flow:
+Planning (`/asdlc:jira-run` Phase B, or `/asdlc:implement-prd <prd>`) runs a fixed flow:
 the planner lists the terms the change touches (`./plans/<ID>/terms.txt`), `impact-scan.sh` searches
 the repo for them (`./plans/<ID>/impact.md`, at most two passes), the planner writes the plan from
 [the plan template](../templates/plan.md), the `plan-critic` agent (fresh context, read-only) adds

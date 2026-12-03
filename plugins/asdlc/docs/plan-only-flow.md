@@ -1,19 +1,25 @@
 # Plan-only flow
 
-`/asdlc:implement-prd --plan-only` and `/asdlc:jira-run` Phase B both read this file and follow it.
+`/asdlc:implement-prd` (Plan-only mode, its default, and Pipeline mode up to the *Approval stop*) and
+`/asdlc:jira-run` Phase B read this file and follow it.
 The caller passes the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`). Where a step says STOP,
 the flow ends there and the caller carries on.
 
-## Plan-only mode (--plan-only) — produce a plan and STOP
+## Plan-only mode (the default, or --plan-only) — produce a plan and STOP
 Nothing is implemented in this mode. Approval is never yours and never interactive: the user answers
 the open questions in the plan file, then approves with `/asdlc:plan approve <ID>`.
 You write files only where a step says so. Never edit the plan except to insert the critic's rows
 in step 5; every other change to it is the planner's.
 1. Pick the plan id `<ID>`: for a PRD at `./plans/<KEY>/context.md` it is `<KEY>`; otherwise the
-   ticket key in the PRD's title if it has one (e.g. `PROJ-142`), else the PRD file's basename. The
+   ticket key in the PRD's title if it has one (e.g. `PROJ-142`), else the PRD file's basename. A
+   review file `./plans/<slug>.review.md` (from `--review-only`) always uses its basename, `<slug>.review`,
+   so its plan never takes the reviewed plan's id. The
    plan path is `./plans/<ID>.plan.md`. If that plan already exists, never write over it, whatever its
-   state: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check ./plans/<ID>.plan.md`, report the word it prints, say
-   "to re-plan it, run `/asdlc:plan replan <ID>` first", and STOP. If `./plans/<ID>.plan.prev.md` exists, this is a re-plan:
+   state: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check ./plans/<ID>.plan.md` and report the word it prints.
+   If it is `PENDING`, the plan is waiting for approval: say "answer its open questions, then
+   `/asdlc:plan approve <ID>` and `/asdlc:implement-prd ./plans/<ID>.plan.md`; or build it unapproved with
+   `/asdlc:implement-prd ./plans/<ID>.plan.md --pipeline`". In every case also say "to re-plan it instead, run
+   `/asdlc:plan replan <ID>` first", and STOP. If `./plans/<ID>.plan.prev.md` exists, this is a re-plan:
    pass that path to the planner as earlier context (its answered questions are reused). If
    `./plans/<ID>/changes.md` also exists (the ticket changed), pass it with the `.prev` path.
 2. Invoke `prd-planner` with step `terms`, the PRD path, `<ID>`, and the `.prev` path if there is one.
@@ -41,7 +47,7 @@ in step 5; every other change to it is the planner's.
    section after a `<!-- asdlc:progress -->` line. The hash covers only what's above that line, so
    what a run logs there never voids the approval. Stamp adds that line itself and refuses a plan
    that already contains one, so the plan must not have it).
-9. Tell the user the plan is written and awaiting their approval, and what to do:
+9. **Approval stop:** tell the user the plan is written and awaiting their approval, and what to do:
    - read the plan;
    - answer each open question in the file: `- [x] <question> -> Answer: <answer>`;
    - for any critic blocker the planner disagreed with, add `human accepted: <reason>` to its

@@ -3,7 +3,7 @@ name: plan-critic
 description: >
   Fresh-context critic of an implementation plan. Finds what the plan breaks or forgets
   and returns findings as table rows. Read-only: it never edits the plan, and the caller
-  inserts its rows. Invoked by /asdlc:implement-prd --plan-only after the plan is written.
+  inserts its rows. Invoked by the plan-only flow (/asdlc:implement-prd, /asdlc:jira-run) after the plan is written.
 tools: Read, Glob, Grep
 model: opus
 ---
