@@ -23,6 +23,7 @@ A security review depth that `/asdlc:review-pr` picks by itself when a change to
 - **`pr-reviewer-security`** also runs first, alone, in the security depth.
 - **Approving a contract edit:** a contract source the caller passes can approve an edit to a fixed contract item even when the PR's own diff adds it (the PRD the PR implements), and only for a change it states. Any other plan added or changed in the PR still cannot.
 - **READMEs** describe the three depths and the automatic default, the threat checklist and `docs/review-checklist.md`, `REVIEW_SECURITY_CONTENT`, and the contract convention: name your spec's file in root `CLAUDE.md`, or pass `--contract`.
+- **The content rule reads every file as text and a moved file as added lines** (`git diff --text --no-renames`), so a `-diff` or `binary` attribute in the PR's own `.gitattributes`, a NUL byte or a rename can't hide an added line from it, whatever the user's `diff.renames` says. Its documented limits: it never scans removed lines, test and doc paths or mode-only changes, so `solo` means no added line matched, not that the change has nothing security-relevant (`--security` forces the depth). The hit path in its reason is cut to 80 printable bytes, and review-pr passes `review-mode.sh` exactly `--cap security '<base>' '<head-sha>'`, never `--conf` or `--fixtures`.
 
 ## [1.9.0] - 2026-12-02
 

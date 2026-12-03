@@ -563,6 +563,12 @@ KEY, not its display name — JQL accepts either.
   only. The default matches cookie, CSRF and host-check settings, subprocess, shell, tmux and pty
   calls, auth and route declarations, unsafe loaders and file responses. Keep the value single-quoted
   (it holds both quote characters). Empty turns the rule off; an invalid regex counts as council.
+  The rule never scans removed lines (deleting a guard adds none), files on the test and doc paths
+  above, or mode-only changes. Files git treats as binary are read as text (a UTF-16 file byte by
+  byte, so its words don't match), and a moved file counts as all added lines. So `solo` means no
+  added line matched; it does not mean the PR has no security-relevant change. A solo review still
+  reads the whole diff against the threat checklist, removals included, and `--security` forces the
+  security depth. The hit path in the reason is cut to 80 printable bytes.
   The security depth costs ~2x solo. A plain `/asdlc:review-pr` reads this key too (from
   `.asdlc/jira.conf` when the repo has one, else the default), so it tunes the automatic depth as well.
 - `REVIEW_QUEUE_MAX` (default 3, `0` = off) caps how many of the plugin's own PRs may wait for a human

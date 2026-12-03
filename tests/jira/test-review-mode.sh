@@ -185,11 +185,84 @@ run "$S/review-mode.sh"; mode_is security "escape and non-UTF-8 bytes"
 assert_contains "$ERR" "app.py:1 [jwt]"
 assert_eq "$(printf '%s' "$ERR" | LC_ALL=C tr -d '[:print:]' | LC_ALL=C sed 's/\xe2\x80\x94//g' | wc -c | tr -d ' ')" "0" "printable reason"
 
-t "content: a binary file never crashes the rule"
-repo; printf 'set_cookie(\000\001\002' > blob.bin; git add -A; git commit -qm blob
-run "$S/review-mode.sh"; mode_is solo "binary only"
+t "content: a binary file is read as text, never crashes the rule, and has no hit without a keyword"
+allbytes=""; for i in $(seq 0 255); do allbytes="$allbytes\\$(printf '%03o' "$i")"; done
+repo; printf "$allbytes$allbytes$allbytes$allbytes" > blob.bin; git add -A; git commit -qm blob
+assert_eq "$(wc -c < blob.bin | tr -d ' ')" "1024" "blob.bin holds every byte value 4 times"
+run "$S/review-mode.sh"; mode_is solo "binary only, no keyword"
 commit_file app.py 'resp.set_cookie("sid", "x")'
 run "$S/review-mode.sh"; mode_is security "binary plus a hit"; assert_contains "$ERR" "app.py:1"
+assert_not_contains "$ERR" "blob.bin" "the binary has no hit"
+repo; printf 'set_cookie(\000\001\002' > blob.bin; git add -A; git commit -qm blob
+run "$S/review-mode.sh"; mode_is security "a binary holding a keyword errs toward review"
+assert_contains "$ERR" "blob.bin:1 [set_cookie(]"
+
+t "content: a -diff or binary attribute, a NUL byte or UTF-16 can't hide an added line (--text)"
+for attr in '*.py -diff' '*.py binary' 'app.py -text -diff'; do
+  repo; printf '%s\n' "$attr" > .gitattributes; commit_file app.py "$(printf 'x = 1\njwt.decode(t)')"
+  run "$S/review-mode.sh"; mode_is security ".gitattributes [$attr]"; assert_contains "$ERR" "app.py:2 [jwt.]"
+done
+repo; printf 'x = "\000"\njwt.decode(t)\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is security "a NUL byte, keyword on the next line"; assert_contains "$ERR" "app.py:2 [jwt.]"
+repo; printf 'x\000jwt.decode(t)\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is security "a NUL byte before the keyword, same line"; assert_contains "$ERR" "app.py:1 [jwt.]"
+repo; printf '\377\376j\000w\000t\000.\000x\000\n\000' > app.py; git add -A; git commit -qm utf16
+run "$S/review-mode.sh"; mode_is solo "UTF-16 is read as bytes: no crash"
+repo; printf 'x\000y\n' > app.py; git add -A; git commit -qm nul
+run "$S/review-mode.sh"; mode_is solo "a NUL byte and no keyword"
+
+t "content: a moved file is scanned as added lines, whatever diff.renames says (--no-renames)"
+repo; git checkout -q main; commit_file tests/y.py 'jwt.decode(t)'; git checkout -q feature; git merge -q main
+mkdir -p src; git mv tests/y.py src/y.py; git commit -qm move
+run "$S/review-mode.sh"; mode_is security "git mv tests/y.py src/y.py"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+git config diff.renames copies
+run "$S/review-mode.sh"; mode_is security "diff.renames copies"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+git config diff.renames false
+run "$S/review-mode.sh"; mode_is security "diff.renames false"; assert_contains "$ERR" "src/y.py:1 [jwt.]"
+
+t "content: the hit path in the reason is cut to 80 printable bytes"
+long="$(printf 'd%.0s' $(seq 1 99))/$(printf 'f%.0s' $(seq 1 97)).py"
+assert_eq "${#long}" "200" "a 200-char path"
+repo; commit_file "$long" 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a 200-char path"
+shownp="$(printf '%s' "$ERR" | sed -n 's/.*REVIEW_SECURITY_CONTENT: \(.*\):1 \[jwt\.\]$/\1/p')"
+assert_eq "$([ -n "$shownp" ] && [ "${#shownp}" -le 80 ] && echo capped || echo "${#shownp} bytes")" "capped" "the path part is at most 80 bytes"
+assert_contains "$ERR" "REVIEW_SECURITY_CONTENT: $(printf 'd%.0s' $(seq 1 77))...:1 [jwt.]" "cut with a marker"
+assert_not_contains "$ERR" "fffff" "the rest of the path"
+
+t "content: hunk parsing edge cases (regressions)"
+repo; git checkout -q main; commit_file old.py 'resp.set_cookie("sid", "x")'; git checkout -q feature; git merge -q main
+git rm -q old.py; git commit -qm del
+run "$S/review-mode.sh"; mode_is solo "a deleted file has no hit"
+commit_file p.py "$(printf 'x = 1\njwt.decode(t)')"
+run "$S/review-mode.sh"; mode_is security "a deleted file next to an added one"
+assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: p.py:2 [jwt.]"; assert_not_contains "$ERR" "old.py"
+repo; printf 'a\njwt.decode(t)' > app.py; git add -A; git commit -qm nonl
+assert_contains "$(git diff -U0 main HEAD)" '\ No newline at end of file' "the fixture has the marker"
+run "$S/review-mode.sh"; mode_is security "a new file with no final newline"; assert_contains "$ERR" "app.py:2 [jwt.]"
+repo; git checkout -q main; printf 'a\nb' > app.py; git add -A; git commit -qm nonl; git checkout -q feature; git merge -q main
+printf 'a\nb\njwt.decode(t)\nc\n' > app.py; git add -A; git commit -qm more
+assert_contains "$(git diff -U0 main HEAD)" '\ No newline at end of file' "the marker inside the hunk"
+run "$S/review-mode.sh"; mode_is security "the marker mid-hunk"; assert_contains "$ERR" "app.py:3 [jwt.]"
+assert_eq "$(printf '%s' "$ERR" | grep -c 'app.py:4' || true)" "0" "the line after it is not shifted"
+repo; printf 'a\r\nb\r\njwt.decode(t)\r\n' > app.py; git add -A; git commit -qm crlf
+run "$S/review-mode.sh"; mode_is security "CRLF lines"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: app.py:3 [jwt.]"
+repo; commit_file "$(printf 'caf\303\251.py')" 'jwt.decode(t)'
+assert_contains "$(git diff --no-renames main HEAD | grep '^+++ ')" '"b/caf\303\251.py"' "git quotes the path"
+run "$S/review-mode.sh"; mode_is security "a non-ASCII path"; assert_contains "$ERR" 'caf\303\251.py:1 [jwt.]'
+repo; commit_file 'a"b.py' 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a path with a double quote"; assert_contains "$ERR" 'a\"b.py:1 [jwt.]'
+repo; commit_file "$(printf 'tests/caf\303\251.py')" 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is solo "a quoted path under tests/ is still a test"
+repo; git checkout -q main; commit_file app.py "$(printf '1\n2\n3\n4\n5\n6\n7\n8')"; git checkout -q feature; git merge -q main
+printf '1\n2\n3\n4\n5\nx = 0\njwt.decode(t)\n6\n7\n8\n' > app.py; git add -A; git commit -qm insert
+assert_contains "$(git diff -U0 main HEAD)" '@@ -5,0 +6,2 @@' "a count-0 hunk"
+run "$S/review-mode.sh"; mode_is security "@@ -5,0 +6,2 @@"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: app.py:7 [jwt.]"
+repo; commit_file tests/t.py 'jwt.x'; commit_file web/p.py "$(printf 'x = 1\njwt.decode(t)')"
+run "$S/review-mode.sh"; mode_is security "an excluded test hit listed before a production hit"
+assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: web/p.py:2 [jwt.]"; assert_not_contains "$ERR" "tests/t.py"
+repo; commit_file b/app.py 'jwt.decode(t)'
+run "$S/review-mode.sh"; mode_is security "a directory named b/"; assert_contains "$ERR" "1 added line(s) match REVIEW_SECURITY_CONTENT: b/app.py:1 [jwt.]"
 
 t "content: an empty key turns the rule off; a bad regex fails closed"
 repo 'REVIEW_SECURITY_CONTENT='; commit_file app.py 'resp.set_cookie("sid", "x")'

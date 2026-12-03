@@ -14,7 +14,14 @@
 # The council rules (files, lines, paths, issue type Epic/Story, label "large")
 # come first; the content rule runs only when none of them fired. The reason for
 # "security" names up to 3 hits as "path:line [match]": the match only, at most
-# 40 printable bytes, never the whole line.
+# 40 printable bytes, never the whole line; the path printable, at most 80 bytes.
+# What the content rule never scans: removed lines (deleting a guard adds none),
+# files on the test and doc paths, and mode-only changes. Files git treats as
+# binary are read as text (--text; UTF-16 byte by byte, so its words don't match)
+# and a moved file as all added lines (--no-renames).
+# So "solo" means no added line matched, not "no security-relevant change": a
+# solo review still reads the whole diff against the threat checklist, and
+# review-pr --security forces the security depth.
 # --cap security (before the refs): any "council", fail-closed included, prints
 # "security" instead, with "(capped from council: <reason>)". No other --cap value.
 # Fails closed: if the diff can't be measured (a ref doesn't resolve, git or
@@ -118,8 +125,12 @@ export LC_ALL=C
 TMPD="$(mktemp -d 2>/dev/null)" || council_because "no temp dir for the content rule"
 trap 'rm -rf "$TMPD"' EXIT
 # --no-color and the explicit prefixes: a user's color.diff or diff.noprefix can't hide a line.
-git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
-  > "$TMPD/diff" 2>/dev/null \
+# --text: a -diff or binary attribute (the PR's own .gitattributes), a NUL byte or UTF-16
+# can't turn added lines into "Binary files differ". --no-renames: a moved file is all
+# added lines, whatever the user's diff.renames says. tr: a NUL becomes a space, because
+# some awks (BSD) end a line at a NUL and would drop the rest of it.
+git diff --no-ext-diff --no-textconv --no-color --text --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
+  2>/dev/null | tr '\000' ' ' > "$TMPD/diff" \
   || council_because "git diff failed"
 META="$TMPD/meta" TEXT="$TMPD/text" awk '
   function excluded(p,  q) {
@@ -165,6 +176,8 @@ for k in $(cut -d: -f1 "$TMPD/hits" | sed -n '1,3p'); do
   where="$(sed -n "${k}p" "$TMPD/meta")"
   m="$(sed -n "${k}p" "$TMPD/text" | grep -oaEi -e "$CONTENT_RE" 2>/dev/null | sed -n 1p)" || true
   m="$(asdlc_trim "$(printf '%s' "$m" | tr -cd '[:print:]')")"   # ASCII only: bytes = chars
-  shown="$shown${shown:+, }$(printable "${where%	*}"):${where##*	} [${m:0:40}]"
+  p="$(printable "${where%	*}")"                  # the author picks the path: cap it too
+  [ "${#p}" -le 80 ] || p="${p:0:77}..."
+  shown="$shown${shown:+, }$p:${where##*	} [${m:0:40}]"
 done
 say security "$nhits added line(s) match REVIEW_SECURITY_CONTENT: $shown"
