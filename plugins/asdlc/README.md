@@ -6,7 +6,7 @@ Agentic SDLC workflows for Claude Code. ASDLC takes a spec or a Jira ticket, wri
 
 | Command | What it does |
 |---|---|
-| `/asdlc:implement-prd <prd>` | Plans, builds, reviews and tests a spec. `--plan-only` stops for your approval; given a plan file, `--execute` runs it once approved. |
+| `/asdlc:implement-prd <prd>` | Plans, builds, reviews and tests a spec. On its own it stops for your approval after planning; given a plan file, it runs it once approved. `--pipeline` builds without stopping for approval. |
 | `/asdlc:plan approve <ID>` | Approves a plan, after checking that it is complete. Only you can run it. `replan` and `validate` are also available. |
 | `/asdlc:jira-run` | Builds the Jira tickets whose plans you approved, opens a Bitbucket PR for each and reviews it, then plans your new tickets. |
 | `/asdlc:jira-setup` | Sets up `/asdlc:jira-run` in a repository. |

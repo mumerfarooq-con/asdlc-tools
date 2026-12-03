@@ -61,7 +61,7 @@ The rest of this page is about ASDLC.
 
 | Command | What it does |
 |---|---|
-| `/asdlc:implement-prd <prd>` | **PRD Implementor.** Plans, builds, reviews and tests a spec, one task at a time. `--plan-only` writes a plan and stops for your approval; given a plan file, `--execute` runs it once approved; `--review-only` reviews work that is already done. |
+| `/asdlc:implement-prd <prd>` | **PRD Implementor.** Plans, builds, reviews and tests a spec, one task at a time. On its own it writes a plan and stops for your approval; given a plan file, it runs it once approved (`--execute`). `--pipeline` plans and builds without stopping for approval; `--review-only` reviews work that is already done. |
 | `/asdlc:plan approve\|replan\|validate <ID>` | Approves, re-plans or validates a plan file. Human-only: the model never runs it on its own. |
 | `/asdlc:jira-run` | **Jira leg.** Runs every plan you have approved (implement, open a Bitbucket PR, review, fix), then plans your new tickets and stops for approval. Flags: `--key`, `--sprint`, `--status`, `--plan-only`, `--execute-only`, `--reset-executing`. |
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
@@ -129,15 +129,15 @@ A plugin added this way is saved to your claude.ai account and also reaches Clau
 #### Build from a spec
 
 ```
-/asdlc:implement-prd prds/checkout-v2.md --plan-only
+/asdlc:implement-prd prds/checkout-v2.md
 ```
 
 1. The plan lands in `plans/<ID>.plan.md`, with an impact scan, a "Must still work" list and the critic's notes.
 2. Read it and answer each open question in the file.
 3. Approve it: `/asdlc:plan approve <ID>`.
-4. Build it: `/asdlc:implement-prd plans/<ID>.plan.md --execute`.
+4. Build it: `/asdlc:implement-prd plans/<ID>.plan.md`.
 
-Every task goes through executor, reviewer and tester before the next one starts. Without `--plan-only`, the command plans and builds in one go, with no approval stop.
+Every task goes through executor, reviewer and tester before the next one starts, and each verdict is logged in the plan, so a run that stops can be resumed. To plan and build in one go with no approval stop, add `--pipeline`; the plan stays unapproved, and `--pipeline` on the plan file resumes the run. Up to 1.10.0, a plain `/asdlc:implement-prd <prd>` did this.
 
 #### Drive it from Jira
 

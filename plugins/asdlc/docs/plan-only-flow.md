@@ -11,7 +11,9 @@ You write files only where a step says so. Never edit the plan except to insert 
 in step 5; every other change to it is the planner's.
 1. Pick the plan id `<ID>`: for a PRD at `./plans/<KEY>/context.md` it is `<KEY>`; otherwise the
    ticket key in the PRD's title if it has one (e.g. `PROJ-142`), else the PRD file's basename. The
-   plan path is `./plans/<ID>.plan.md`. If `./plans/<ID>.plan.prev.md` exists, this is a re-plan:
+   plan path is `./plans/<ID>.plan.md`. If that plan already exists, never write over it, whatever its
+   state: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check ./plans/<ID>.plan.md`, report the word it prints, say
+   "to re-plan it, run `/asdlc:plan replan <ID>` first", and STOP. If `./plans/<ID>.plan.prev.md` exists, this is a re-plan:
    pass that path to the planner as earlier context (its answered questions are reused). If
    `./plans/<ID>/changes.md` also exists (the ticket changed), pass it with the `.prev` path.
 2. Invoke `prd-planner` with step `terms`, the PRD path, `<ID>`, and the `.prev` path if there is one.

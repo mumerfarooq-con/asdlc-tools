@@ -1,8 +1,9 @@
 ---
 name: prd-executor
 description: >
-  Implements one task at a time from an approved plan in ./plans/: a Pipeline-mode plan
-  with STATUS: READY_FOR_BUILD, or a stamped plan the human approved. Writes code and
+  Implements one task at a time from a plan in ./plans/: a stamped plan the human approved,
+  one the user chose to build unapproved with --pipeline, or a plan from before 1.11.0
+  with STATUS: READY_FOR_BUILD. Writes code and
   runs it locally to self-validate. Returns a verdict line; it marks the task done in the
   plan only when the plan is not stamped. Does not own final test sign-off.
 tools: Read, Glob, Grep, Write, Edit, Bash
