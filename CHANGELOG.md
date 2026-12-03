@@ -4,7 +4,7 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.10.0] - 2026-12-02
+## [1.10.0] - 2026-12-03
 
 A security review depth that `/asdlc:review-pr` picks by itself when a change touches security-relevant code.
 
