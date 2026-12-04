@@ -4,7 +4,7 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.11.0] - 2026-12-03
+## [1.11.0] - 2026-12-04
 
 `/asdlc:implement-prd` stops for your approval by default.
 
