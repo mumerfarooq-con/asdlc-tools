@@ -866,4 +866,15 @@ approve "$P"
 assert_eq "$("$PS" check "$P" 2>/dev/null)" "RUNNABLE" "approving it later: the log does not void the approval"
 assert_contains "$("$PS" progress "$P")" "Task 1: TEST PASS" "and --execute resumes from the same log"
 
+t "environment stop (P-3): an environment: TEST FAIL logs as is, and reset-executing keeps the log for the resume"
+sandbox; mkdir plans; tplan EN; P=plans/EN.plan.md; approve "$P"
+"$PS" set "$P" status executing >/dev/null
+"$PS" log "$P" 1 TEST PASS "12 passed, 0 failed, 0 skipped (baseline 10/0/0)" >/dev/null
+run "$PS" log "$P" 2 TEST FAIL "environment: fakebin missing (3 skipped)"; assert_eq "$CODE" "0" "no new verdict word: TEST FAIL with an environment: note"
+assert_contains "$(cat "$P")" "- Task 2: TEST FAIL — environment: fakebin missing (3 skipped)" "the note is kept verbatim"
+run "$PS" reset-executing "$P"; assert_eq "$CODE" "0" "implement-prd puts the plan back to approved"
+assert_eq "$("$PS" check "$P" 2>/dev/null)" "RUNNABLE" "the plan runs again after the fix"
+assert_eq "$("$PS" progress "$P")" "Task 1: TEST PASS
+Task 2: TEST FAIL" "the resume skips task 1 and restarts task 2"
+
 finish

@@ -4,6 +4,33 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.12.0] - 2026-12-04
+
+A build's test results are compared with a baseline, a missing tool stops the run, UI tasks get screenshots, and every reviewer says what it ran.
+
+### Added
+
+- **Test baseline.** Before the first task of an `/asdlc:implement-prd` run (Execute or `--pipeline`), `prd-tester` runs once in a new baseline mode and writes `plans/<ID>/test-baseline.md`: the commands, the commit, the passed, failed, skipped and errored counts, the failing tests and the skips by reason. A resumed run keeps the file.
+- **The tester compares each task with the baseline.** A test that fails now and did not before, more skips, fewer tests run, or a missing tool fails the task. Tests that already failed at baseline are listed as pre-existing and don't fail it. Every `TEST` note starts with the counts and the baseline's, so they are in the progress log.
+- **Accepted skips:** a `## Test environment` section in root `CLAUDE.md` with `- Expected skip: <reason>` lines. A skip whose reason contains one is counted and reported, but never fails a task.
+- **UI screenshot check.** For a task that changes pages, templates or styles, the tester takes screenshots at 1280×800 and 390×844 (with the project's Playwright, or else a headless Chrome or Chromium), checks the task's layout criteria, and saves them in `plans/<ID>/screens/`. The wrap-up lists them under "Look at these yourself". The planner writes a UI task's layout as checks a screenshot can confirm.
+- **`Test signal:`** at the end of every build: the wrap-up's counts against the baseline, pre-existing failures and accepted skips, and that the reviews were code-reading only.
+
+### Changed
+
+- **A missing tool stops the run instead of retrying.** A missing tool at baseline (`BASELINE ENVIRONMENT`) stops before anything is built, and the plan stays approved. A `TEST FAIL` whose note starts with `environment:` (a missing tool or browser, or a denied command) is never sent back to the executor: the run stops and says how to fix it, and in Execute mode the plan is put back to approved (`plan-state.sh reset-executing`), so running the same command again resumes it. `/asdlc:jira-run` reports either one and goes on to the next plan; it never marks the plan `failed`.
+- **Reviewers say what they ran.** `prd-reviewer`'s notes start with `code read only, no tests run;`, and its retrospective report says `Tests run: none (code-reading only)`. Every `/asdlc:review-pr` report has a `Tests run:` line: the correctness lens lists the commands it ran and their counts, the other reviewers say `none (code-reading only)`, and the chair copies the correctness line.
+- `implement-prd` and `jira-run` pre-approve `plan-state.sh reset-executing`.
+- **Each plugin script command runs on its own.** `implement-prd` and the plan-only flow run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command as one plain command with literal arguments (no `;`, `&&`, pipes, `echo $?` or shell variables). A pre-approval matches only that, and a headless session denied the combined forms, so the impact scan or the environment reset never ran.
+- The orchestrator makes every logged `REVIEW` note start with `code read only, no tests run;`, adding it when `prd-reviewer` leaves it out.
+- An `Expected skip:` line never covers the UI screenshot check. The tester checks each screenshot's width, since some headless Chrome builds won't make a window narrower than about 500 px, and checks the narrow layout another way when it can't.
+
+### Upgrading
+
+- A build now runs your test suite once more, before the first task.
+- If a test skips on your machine on purpose (a service you don't run locally), add `- Expected skip: <reason>` under `## Test environment` in root `CLAUDE.md`, or the first build stops at the baseline.
+- UI tasks need Playwright in the project or a Chrome or Chromium on `PATH`. In a run that can't ask for permission, allow the browser command in `.claude/settings.json`.
+
 ## [1.11.0] - 2026-12-04
 
 `/asdlc:implement-prd` stops for your approval by default.

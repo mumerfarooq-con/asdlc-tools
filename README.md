@@ -139,6 +139,16 @@ A plugin added this way is saved to your claude.ai account and also reaches Clau
 
 Every task goes through executor, reviewer and tester before the next one starts, and each verdict is logged in the plan, so a run that stops can be resumed. To plan and build in one go with no approval stop, add `--pipeline`; the plan stays unapproved, and `--pipeline` on the plan file resumes the run. Up to 1.10.0, a plain `/asdlc:implement-prd <prd>` did this.
 
+Before the first task, the tester runs your test suite once and records its counts in `plans/<ID>/test-baseline.md`. After each task it compares: a new failure, more skipped tests, fewer tests run, or a missing tool fails the task.
+- **A missing tool stops the run** and tells you, without asking the executor to fix it. Install the tool, or, if the skip is expected on your machine, add a line to root `CLAUDE.md`:
+  ```
+  ## Test environment
+  - Expected skip: needs postgres
+  ```
+  A skip whose reason contains that text is counted and reported, but never fails a task. After the fix, run the same command again: the run resumes and skips the tasks that passed.
+- **UI tasks get a screenshot check.** The tester takes screenshots at 1280×800 and 390×844 (with the project's Playwright, or else a headless Chrome or Chromium), checks the task's layout criteria, and saves them in `plans/<ID>/screens/`. The summary lists them under "Look at these yourself". With no browser, the task fails. In a run that can't ask for permission, allow the browser command in `.claude/settings.json`.
+- **Reviewers say what they ran.** `prd-reviewer` has no shell, so its notes start "code read only, no tests run". Each `/asdlc:review-pr` report has a `Tests run:` line. The summary ends with `Test signal:`, the final counts against the baseline.
+
 #### Drive it from Jira
 
 ```

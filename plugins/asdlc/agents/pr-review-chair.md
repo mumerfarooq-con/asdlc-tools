@@ -30,7 +30,7 @@ You are the counterweight to over-flagging: a council's failure mode is a pile o
 
 ## Output
 Write the consolidated report `./plans/pr-review-<id-or-slug>.md` (this is the canonical one):
-1. Authoritative verdict + one-paragraph rationale.
+1. Authoritative verdict + one-paragraph rationale, then the `Tests run:` lines copied from the correctness report (the line `Tests run: none (code-reading only)` if it has none or is missing): the other lenses run no tests.
 2. **Must-fix (BLOCKER)** — deduped, each tagged with originating lens(es), paste-ready as a PR comment.
 3. **Should-fix (MAJOR)** and **Nits (MINOR)** — likewise.
 4. **Adjudications** — conflicts resolved and severities you changed, with reasons (keeps the council honest).
