@@ -30,5 +30,5 @@ every problem line it prints, word for word. Nothing else.
 ## replan
 Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh replan <ID>`. It moves the plan to
 `./plans/<ID>.plan.prev.md`. Relay its output, then say: the next `/asdlc:jira-run` or
-`/asdlc:implement-prd <prd> --plan-only` re-plans this one, reusing the answers kept in `.prev`.
+`/asdlc:implement-prd <prd>` re-plans this one, reusing the answers kept in `.prev`.
 It refuses while the plan is executing; relay that if so.

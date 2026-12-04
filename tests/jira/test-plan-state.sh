@@ -851,4 +851,19 @@ tplan F; h1="$("$PS" get F plan_hash)"; st1="$("$PS" get F status)"
 "$PS" log F 1 EXECUTOR DONE "x" >/dev/null
 assert_eq "$("$PS" get F plan_hash)/$("$PS" get F status)" "$h1/$st1" "header fields unchanged"
 
+t "log on a pending plan (implement-prd --pipeline): it logs, the plan stays PENDING, and progress resumes from it"
+sandbox; mkdir plans; tplan PL; P=plans/PL.plan.md
+h0="$("$PS" get "$P" plan_hash)"
+run "$PS" log "$P" 1 EXECUTOR DONE "a"; assert_eq "$CODE" "0" "log on a pending plan"
+"$PS" log "$P" 1 REVIEW APPROVED "b" >/dev/null; "$PS" log "$P" 1 TEST PASS "c" >/dev/null
+"$PS" log "$P" 2 EXECUTOR DONE "d" >/dev/null
+assert_eq "$("$PS" check "$P" 2>/dev/null)" "PENDING" "still PENDING: logging never approves"
+assert_eq "$("$PS" get "$P" status)/$("$PS" get "$P" plan_hash)" "pending/$h0" "status and hash unchanged"
+assert_eq "$("$PS" progress "$P")" "Task 1: TEST PASS
+Task 2: EXECUTOR DONE" "a resumed run skips task 1 and restarts task 2"
+run "$PS" set "$P" status executing; assert_eq "$CODE" "2" "a pending plan cannot be set executing"
+approve "$P"
+assert_eq "$("$PS" check "$P" 2>/dev/null)" "RUNNABLE" "approving it later: the log does not void the approval"
+assert_contains "$("$PS" progress "$P")" "Task 1: TEST PASS" "and --execute resumes from the same log"
+
 finish

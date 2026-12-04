@@ -4,6 +4,37 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.11.0] - 2026-12-04
+
+`/asdlc:implement-prd` stops for your approval by default.
+
+### Changed
+
+- **A plain `/asdlc:implement-prd <prd>` plans and stops**, as `--plan-only` does: it writes and stamps `plans/<ID>.plan.md` and waits for `/asdlc:plan approve <ID>`. Up to 1.10.0 it planned and built in one go from a plan nobody approved. `--plan-only` is still accepted and means the same.
+- **A plan file with no flag runs Execute mode**: `/asdlc:implement-prd plans/<ID>.plan.md` is `--execute`, and its gate still refuses a plan that is not approved (`PENDING` now says how to approve it).
+- **At most one mode flag** (`--plan-only`, `--execute`, `--pipeline`, `--review-only`) is accepted.
+- **Planning never writes over an existing plan.** If `plans/<ID>.plan.md` exists, in any state, the plan-only flow reports its state and stops. For a `PENDING` plan it says how to approve and run it, or build it with `--pipeline` on the plan file; to re-plan, run `/asdlc:plan replan <ID>` first. Before, `--plan-only` replaced it, an approved plan included. `/asdlc:jira-run` already planned only tickets with no plan, so it is unaffected.
+- **`--review-only` follow-ups** are planned with `/asdlc:implement-prd ./plans/<slug>.review.md`, which stops for approval, instead of a planner call and the old pipeline. A review file's plan id is always its basename, so the plan is `plans/<slug>.review.plan.md` and never the reviewed plan.
+- **`prd-reviewer` never lets a plan whose header says `status: pending` approve a contract edit**, whatever the caller says.
+- **The plan-only flow names its last step, the *Approval stop*.** `--pipeline` runs every step before it, so renumbering the flow cannot change what `--pipeline` runs.
+
+### Added
+
+- **`--pipeline`** plans and builds without stopping for approval, as a plain `/asdlc:implement-prd <prd>` did up to 1.10.0, with three differences:
+  - it plans through the same flow as `--plan-only` (terms, impact scan, template plan, critic, stamp), so a plan with open questions or an unresolved critic blocker stops before building;
+  - it logs every verdict in the plan's Progress section with `plan-state.sh log`, as `--execute` does, so after a restart `/asdlc:implement-prd plans/<ID>.plan.md --pipeline` resumes and skips the tasks that passed;
+  - the plan stays `pending`: `--pipeline` never marks it approved or executing, it tells `prd-reviewer` the plan is not approved (so the plan cannot approve a contract edit; the PRD passed as a contract source still can, for a change it states), and the summary says "nobody approved this plan". A plan's `## PR slices` are all built on the current branch.
+
+### Deprecated
+
+- The rules for unstamped plans (`prd-planner`'s legacy output with `STATUS: READY_FOR_BUILD`, and the executor's and tester's in-place task marks) are no longer reached by any command. They stay in 1.11.x and will be removed in a later minor release.
+
+### Upgrading
+
+- If you relied on `/asdlc:implement-prd <prd>` building straight away, add `--pipeline`. Otherwise answer the plan's open questions, run `/asdlc:plan approve <ID>`, then `/asdlc:implement-prd plans/<ID>.plan.md`.
+- A plan written by the old default has no header block, so `--pipeline` cannot resume it (`MISSING`): re-plan it.
+- To re-plan a spec that already has a plan, run `/asdlc:plan replan <ID>` first.
+
 ## [1.10.0] - 2026-12-03
 
 A security review depth that `/asdlc:review-pr` picks by itself when a change touches security-relevant code.
