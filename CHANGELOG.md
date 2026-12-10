@@ -4,7 +4,7 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.12.0] - 2026-12-04
+## [1.12.0] - 2026-12-10
 
 A build's test results are compared with a baseline, a missing tool stops the run, UI tasks get screenshots, and every reviewer says what it ran.
 
