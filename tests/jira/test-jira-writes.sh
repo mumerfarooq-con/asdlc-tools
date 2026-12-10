@@ -5,22 +5,29 @@
 # These gates refuse test modes unless this opt-in is set (SF-1); the refusal tests unset it with env -u.
 export ASDLC_TEST_FIXTURE_CHECK=1
 
+# What a GET of the ticket answers once a write has gone through (the fixture server is static).
+after_status() {  # <KEY> <status>
+  rm -f fx/.wrote   # nothing written yet in this run
+  jq --arg s "$2" '.fields.status.name = $s' "fx/jira/rest/api/3/issue/$1.json" > fx/t && mv fx/t "fx/jira/rest/api/3/issue/$1.after.json"
+}
 posts() { requests | jq -c '[.[] | select(.method == "POST")]'; }
 
 t "transition by target status name"
-sandbox; use_fixtures basic
+sandbox; use_fixtures basic; after_status PROJ-1 "In Progress"
 run "$S/jira-transition.sh" PROJ-1 "In Progress"
 assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" 'Moved PROJ-1 to "In Progress"'
 assert_eq "$(posts | jq -c '.[0] | [.path, .body]')" '["/rest/api/3/issue/PROJ-1/transitions",{"transition":{"id":"21"}}]'
 
 t "transition by name, and by :alias from the config"
 sandbox 'STATUS_TESTING=QA'; use_fixtures basic
+after_status PROJ-1 "Back to backlog"
 run "$S/jira-transition.sh" PROJ-1 "Back to backlog"
 assert_eq "$(posts | jq -r '.[0].body.transition.id')" "11" "by transition name"
-: > "$ASDLC_FIXTURE_LOG"
+: > "$ASDLC_FIXTURE_LOG"; after_status PROJ-1 QA
 run "$S/jira-transition.sh" PROJ-1 :testing
 assert_eq "$OUT" 'Moved PROJ-1 to "QA"'; assert_eq "$(posts | jq -r '.[0].body.transition.id')" "31"
 : > "$ASDLC_FIXTURE_LOG"
+after_status PROJ-1 "In Progress"
 run "$S/jira-transition.sh" PROJ-1 :in-progress
 assert_eq "$(posts | jq -r '.[0].body.transition.id')" "21" ":in-progress default"
 
@@ -42,8 +49,20 @@ assert_eq "$(requests | jq -r '[.[] | select(.path | endswith("/transitions"))] 
 run "$S/jira-transition.sh" PROJ-1 "in PROGRESS"
 assert_eq "$CODE" "0" "case-insensitive exit"; assert_contains "$OUT" "already in"
 assert_eq "$(posts)" "[]" "case-insensitive: no POST"
+after_status PROJ-1 QA
 run "$S/jira-transition.sh" PROJ-1 "QA"
 assert_eq "$(posts | jq -r '.[0].body.transition.id')" "31" "a different target still transitions"
+
+t "transition (REST): after the POST the status is read back; a ticket that did not move exits 3 with NOT MOVED"
+sandbox; use_fixtures basic
+run "$S/jira-transition.sh" PROJ-1 "In Progress"
+assert_eq "$CODE" "3" "exit (the static fixture still says To Do)"; assert_eq "$OUT" "" "no Moved line"
+assert_eq "$ERR" 'NOT MOVED: status is "To Do", expected "In Progress"' "message"
+assert_eq "$(posts | jq 'length')" "1" "the POST was made"
+assert_eq "$(requests | jq -r '[.[] | select(.method == "GET" and (.path == "/rest/api/3/issue/PROJ-1"))] | length')" "2" "status read before and after"
+after_status PROJ-1 "in progress"
+run "$S/jira-transition.sh" PROJ-1 "In Progress"
+assert_eq "$CODE" "0" "case-insensitive: moved"; assert_eq "$OUT" 'Moved PROJ-1 to "In Progress"'
 
 t "notify: watchers + one ADF mention comment"
 sandbox 'NOTIFY_ACCOUNT_IDS= acc-1 , acc-2 ,'; use_fixtures basic
@@ -273,8 +292,63 @@ run "$S/jira-transition.sh" --from-mcp PROJ-1; assert_eq "$CODE" "1" "no target"
 run "$S/jira-transition.sh" --mcp-args '../x'; assert_eq "$CODE" "1" "bad key"; assert_contains "$ERR" "not a Jira key"
 no_rest
 
-t "transition: the REST form still works with no MCP at all (the fallback)"
+t "transition --verify-args prints the one status read of the open request; no network"
 sandbox; use_fixtures basic
+run "$S/jira-transition.sh" --verify-args PROJ-1
+assert_eq "$CODE" "1" "no request open"; assert_contains "$ERR" "no open MCP request for PROJ-1"
+run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'To Do')"
+mkcap PROJ-1 getTransitionsForJiraIssue getTransitionsForJiraIssue "$TRANSITIONS"
+run "$S/jira-transition.sh" --from-mcp PROJ-1 "In Progress"; assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "TRANSITION 21" "write step"
+run "$S/jira-transition.sh" --verify-args PROJ-1
+assert_eq "$CODE" "0" "exit"; assert_eq "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "1" "one line"
+assert_eq "$OUT" '{"tool":"mcp__fixture_atlassian__getJiraIssue","args":{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1","fields":["status"],"responseContentFormat":"markdown","updateHistory":false}}' "the call"
+assert_file plans/PROJ-1/.mcp/request.json
+run "$S/jira-transition.sh" --verify-args '../x'; assert_eq "$CODE" "1" "bad key"; assert_contains "$ERR" "not a Jira key"
+no_rest
+
+t "transition --verify-from-mcp: MOVED when the read-back status is the target (case-insensitive); request closed"
+run "$S/jira-transition.sh" --verify-args PROJ-1 >/dev/null
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'in PROGRESS')"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"
+assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" 'MOVED "in PROGRESS"'
+assert_eq "$(ls -A plans/PROJ-1 2>/dev/null)" "" "request and captures gone"
+no_rest
+
+t "transition --verify-from-mcp: NOT MOVED (exit 3) when the status is still the old one; an alias target resolves"
+sandbox 'STATUS_TESTING=QA'; use_fixtures basic
+run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'To Do')"
+mkcap PROJ-1 getTransitionsForJiraIssue getTransitionsForJiraIssue "$TRANSITIONS"
+run "$S/jira-transition.sh" --from-mcp PROJ-1 :testing >/dev/null
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'To Do')"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 :testing
+assert_eq "$CODE" "3" "exit"; assert_eq "$OUT" "" "nothing on stdout"
+assert_eq "$ERR" 'NOT MOVED: status is "To Do", expected "QA"' "message"
+assert_eq "$(ls -A plans/PROJ-1 2>/dev/null)" "" "request closed"
+run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'QA')"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 :testing; assert_eq "$CODE/$OUT" '0/MOVED "QA"' "alias resolved"
+no_rest
+
+t "transition --verify-from-mcp refuses a missing capture, a capture for another ticket, an old nonce, a wrong purpose, no target"
+sandbox; use_fixtures basic
+run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"
+assert_eq "$CODE" "1" "no capture"; assert_contains "$ERR" "no valid issue capture"; assert_file plans/PROJ-1/.mcp/request.json
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-2 'In Progress')"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"; assert_eq "$CODE" "1" "another ticket's capture"
+rm -f plans/PROJ-1/.mcp/cap-*.json
+mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'In Progress')" 0123456789abcdef
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"; assert_eq "$CODE" "1" "another nonce"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1; assert_eq "$CODE" "1" "no target"
+run "$S/jira-context.sh" mcp-request PROJ-1 --for comment >/dev/null
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"
+assert_eq "$CODE" "1" "a comment request"; assert_contains "$ERR" "is for comment, not transition"
+no_rest
+
+t "transition: the REST form still works with no MCP at all (the fallback)"
+sandbox; use_fixtures basic; after_status PROJ-1 "In Progress"
 run "$S/jira-transition.sh" PROJ-1 "In Progress"
 assert_eq "$OUT" 'Moved PROJ-1 to "In Progress"'
 

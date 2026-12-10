@@ -468,6 +468,18 @@ hook "$(write_in transitionJiraIssue "" '{"cloudId":"other-site.atlassian.net","
 expect_rejected "transitionJiraIssue, another cloudId" "use the printed args"
 hook "$(write_in getTransitionsForJiraIssue '{"transitions":[{"id":"21","name":"Done","to":{"name":"Done"}}]}')"
 assert_eq "$(ncaps)" "1" "the printed transitions call is captured"
+# The read-back of a transition (jira-transition.sh --verify-args) is an ordinary status read of the open request.
+sandbox; open_req PROJ-1 transition
+STATUS_BODY='{"issues":{"nodes":[{"key":"PROJ-1","fields":{"status":{"name":"In Progress"}}}]}}'
+hook "$(cid "$(stdin_json "$TOOL" PROJ-1 '["status"]' markdown "$STATUS_BODY")" "other-site.atlassian.net")"
+expect_rejected "verify read, another cloudId" "use the printed args"
+hook "$(stdin_json "$TOOL" PROJ-1 '["status"]' markdown "$STATUS_BODY" | jq -c 'del(.tool_input.cloudId)')"
+expect_rejected "verify read, no cloudId" "use the printed args"
+hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$STATUS_BODY")"
+expect_rejected "verify read, other fields" "fields or format"
+hook "$(stdin_json "$TOOL" PROJ-1 '["status"]' markdown "$STATUS_BODY")"
+assert_eq "$(ncaps)" "1" "the printed verify read is captured"; assert_eq "$(jq -r '[.role, .response.issues.nodes[0].fields.status.name] | join(" ")' "$(caps)")" "issue In Progress" "role and status"
+
 sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'; run "$S/jira-notify.sh" --adf PROJ-1 "Ready." >/dev/null
 hook "$(write_in addCommentToJiraIssue '{"id":"5"}' '{"cloudId":"other-site.atlassian.net","issueIdOrKey":"PROJ-1"}')"
 expect_rejected "comment write, another cloudId" "use the printed args"

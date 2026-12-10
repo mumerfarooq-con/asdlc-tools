@@ -297,7 +297,8 @@ asdlc_download() {
 # startAt query value reads <path>.startAt-<n>.json instead); an optional
 # sibling .code file holds a non-200 status. Writes read <path>.<METHOD>.json
 # if present, else answer {} with 200. Every request is appended as one JSON
-# line to $ASDLC_FIXTURE_LOG when that is set, so tests can assert on calls.
+# line to $ASDLC_FIXTURE_LOG when that is set, so tests can assert on calls. Once a write has
+# been answered, a GET reads <path>.after.json when that exists (a ticket that changed).
 asdlc_fixture_http() {
   local svc="$1" method="$2" path="$3" out="$4"; shift 4
   local start="" data="" a prev="" pg=0
@@ -314,7 +315,9 @@ asdlc_fixture_http() {
     file="$base.json"
     if [ -n "$start" ] && [ "$start" != "0" ] && [ "$pg" = 0 ]; then file="$base.startAt-$start.json"; fi
     if [ "$pg" = 1 ] && [ "$start" != "1" ]; then file="$base.page-$start.json"; fi
+    if [ -f "$ASDLC_FIXTURES/.wrote" ] && [ -f "$base.after.json" ]; then file="$base.after.json"; fi
   else
+    : > "$ASDLC_FIXTURES/.wrote"
     file="$base.$method.json"
   fi
   if [ -n "${ASDLC_FIXTURE_LOG:-}" ]; then

@@ -104,8 +104,10 @@ assert_contains "$(after --data-urlencode "$a")" "jql=" "caller args kept before
 t "Jira POST: -X POST and no -G, still ending in -- URL"
 http_sandbox
 FAKECURL_BODY='{"transitions":[{"id":"21","name":"Start work","to":{"name":"In Progress"}}]}' \
+FAKECURL_BODY_4='{"fields":{"status":{"name":"In Progress"}}}' \
   run "$S/jira-transition.sh" PROJ-1 "In Progress"
-assert_eq "$CODE" "0" "exit"; assert_eq "$(calls)" "3" "curl calls (status, transitions, POST)"
+assert_eq "$CODE" "0" "exit"; assert_eq "$(calls)" "4" "curl calls (status, transitions, POST, status read-back)"
+assert_arg "fields=status" "$(argv 4)"
 st="$(argv 1)"; g="$(argv 2)"; p="$(argv 3)"
 assert_eq "$(jq -r '.[-1]' <<<"$st")" "https://example.atlassian.net/rest/api/3/issue/PROJ-1" "status GET URL"
 assert_arg "fields=status" "$st"; assert_arg -G "$st"
