@@ -4,6 +4,14 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.12.1] - 2026-12-10
+
+### Fixed
+
+- **The test baseline ignores untracked files.** The clean-tree check before the baseline is now `git status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds'`, as `run-state.sh start-branch` already does, so an untracked note at the repo root no longer blocks every build. The accepted limit: files a crashed task only created are not detected; delete the baseline file to retake it after cleaning up. The stash advice no longer uses `-u`.
+
+- **A Jira transition is verified by reading the status back.** `jira-transition.sh` over MCP gets two forms: `--verify-args <KEY>` prints the one `getJiraIssue` call (status only) for the request `--from-mcp` left open, and `--verify-from-mcp <KEY> <target>` reads its capture and prints `MOVED "<status>"` (exit 0) or `NOT MOVED: status is "<status>", expected "<target>"` on stderr (exit 3). The REST form now re-reads the status after its POST and gives the same `NOT MOVED` and exit 3. `/asdlc:jira-run` and `/asdlc:merged` report a move only on `MOVED`; on `NOT MOVED` they fall back to the REST form and report the ticket as not moved if that fails too (never `failed` for the plan). The capture hook needed no change: the read-back is an ordinary status read of the open request, held to the same `cloudId` and field checks. The test fixture server answers a GET with `<path>.after.json` once a write has been made.
+
 ## [1.12.0] - 2026-12-10
 
 A build's test results are compared with a baseline, a missing tool stops the run, UI tasks get screenshots, and every reviewer says what it ran.

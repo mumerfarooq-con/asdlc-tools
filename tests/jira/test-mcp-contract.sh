@@ -68,6 +68,16 @@ run "$S/jira-transition.sh" --from-mcp PROJ-1 :testing
 assert_eq "$CODE" "0" "--from-mcp exit"; assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "TRANSITION 31" "the id the hook-stored list gave"
 assert_eq "$(printf '%s\n' "$OUT" | sed -n 2p | jq -c '.args.transition')" '{"id":"31"}' "the write call"
 
+t "contract: after the write, --verify-args prints the read-back call, the hook stores it, --verify-from-mcp prints MOVED or NOT MOVED"
+run "$S/jira-transition.sh" --verify-args PROJ-1; assert_eq "$CODE" "0" "--verify-args exit"; VCALL="$OUT"
+hook_call "$VCALL" '{"issues":{"nodes":[{"key":"PROJ-1","fields":{"status":{"name":"To Do"}}}]}}'; captured "verify read"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 :testing
+assert_eq "$CODE" "3" "still To Do: exit"; assert_contains "$ERR" 'NOT MOVED: status is "To Do", expected "QA"' "message"
+run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
+hook_call "$VCALL" '{"issues":{"nodes":[{"key":"PROJ-1","fields":{"status":{"name":"QA"}}}]}}'; captured "second verify read"
+run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 :testing
+assert_eq "$CODE/$OUT" '0/MOVED "QA"' "moved"
+
 # ---- jira-notify.sh --adf -> the guard and the hook -> --from-mcp --------------------------
 t "contract: notify --adf arms the guard, the hook stores the comment id, --from-mcp prints it"
 sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'; use_fixtures basic

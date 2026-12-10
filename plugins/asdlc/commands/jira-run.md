@@ -240,10 +240,20 @@ unchanged, never read raw output. The steps above name the part they use.
   2. `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --from-mcp <KEY> <target>` (same target as the
      REST form, `:in-progress` and the other aliases included) prints one of:
      - `ALREADY "<status>"` → nothing to do.
-     - `TRANSITION <id>` and a `{"tool":…,"args":{…}}` line → call that tool once with those args.
+     - `TRANSITION <id>` and a `{"tool":…,"args":{…}}` line → call that tool once with those args, then do step 3.
      - the available transitions on stderr and exit 1 → report it, as for the REST form.
-  3. If MCP is not available, or a call fails, run the REST form `jira-transition.sh <KEY> <target>`
-     instead (it checks the status first, so it is safe to repeat). Say so only if that fails too.
+  3. Read the status back (only after a `TRANSITION`; the transition call's answer proves nothing).
+     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --verify-args <KEY>` prints one `{"tool":…,"args":{…}}`
+     line (`getJiraIssue`, status only). Call it once with those args, then run
+     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --verify-from-mcp <KEY> <target>` (the same target):
+     - `MOVED "<status>"` → the ticket moved. Report the move only now.
+     - `NOT MOVED: status is "<status>", expected "<target>"` on stderr and exit 3 → the ticket did not move.
+       Do not report a move. Treat it as a failed call (step 4); never mark the plan `failed` for this alone.
+  4. If MCP is not available, a call fails, or step 3 says `NOT MOVED`, run the REST form
+     `jira-transition.sh <KEY> <target>` instead (it checks the status first, so it is safe to repeat, and it
+     reads the status back itself: exit 3 and `NOT MOVED` there too means the move failed). Say so only if that
+     fails too: report "<KEY>: not moved", with the status, and go on; a failed Jira write is never a reason to
+     mark the plan `failed`.
 - Comment with a mention (a Jira write to other people: only when I ask for it, and I confirm the call):
   1. `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-notify.sh --adf <KEY> ["note"]` makes no network call. It
      opens a comment request and prints the ADF comment body on stdout (its stderr line shows the

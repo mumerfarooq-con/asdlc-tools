@@ -139,7 +139,7 @@ A plugin added this way is saved to your claude.ai account and also reaches Clau
 
 Every task goes through executor, reviewer and tester before the next one starts, and each verdict is logged in the plan, so a run that stops can be resumed. To plan and build in one go with no approval stop, add `--pipeline`; the plan stays unapproved, and `--pipeline` on the plan file resumes the run. Up to 1.10.0, a plain `/asdlc:implement-prd <prd>` did this.
 
-Before the first task, the tester runs your test suite once and records its counts in `plans/<ID>/test-baseline.md`. An existing baseline is always reused; with none, the run needs a clean working tree outside `plans/` and `prds/` (untracked files count; commit them, stash them with `git stash push -u -- . ':(exclude)plans' ':(exclude)prds'`, or move them). After each task it compares: a new failure, more skipped tests, fewer tests run, or a missing tool fails the task.
+Before the first task, the tester runs your test suite once and records its counts in `plans/<ID>/test-baseline.md`. An existing baseline is always reused; with none, the run needs a clean working tree outside `plans/` and `prds/` (untracked files are ignored; commit changes, stash them with `git stash push -- . ':(exclude)plans' ':(exclude)prds'`, or move them). After each task it compares: a new failure, more skipped tests, fewer tests run, or a missing tool fails the task.
 - **A missing tool stops the run** and tells you, without asking the executor to fix it. Install the tool, or, if the skip is expected on your machine, add a line to root `CLAUDE.md`:
   ```
   ## Test environment

@@ -311,7 +311,7 @@ next step it names a real script command (`jira-context.sh fetch|check|mcp-reque
 | Kind | Opened by | Taken by |
 |---|---|---|
 | `fetch`, `check` | `jira-context.sh mcp-request <KEY> --for fetch\|check` | `jira-context.sh fetch --source mcp` and `check` (`mcp_consume`, then the request is closed) |
-| `transition` | `jira-transition.sh --mcp-args` | `jira-transition.sh --from-mcp` (the request stays open for the write) |
+| `transition` | `jira-transition.sh --mcp-args` | `jira-transition.sh --from-mcp` (the request stays open for the write), then `--verify-args` (one more status read) and `--verify-from-mcp` (reads it, closes the request; `MOVED`, or `NOT MOVED` and exit 3) |
 | `comment` | `jira-notify.sh --adf` | `jira-notify.sh --from-mcp` |
 | `search` | `jira-mine.sh --mcp-args` | `jira-mine.sh --from-mcp` |
 | `bb` | `bb-open-pr.sh` or `bb-pr-comment.sh` with `--mcp-args` | the same script with `--from-mcp` |

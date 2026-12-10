@@ -12,18 +12,29 @@
 #                                                    ALREADY "<status>", or TRANSITION <id> and the
 #                                                    transitionJiraIssue call as one JSON line, or
 #                                                    lists the available transitions and exits 1
-# The REST form is the fallback and gives the same result.
+# and, once the model has made the transitionJiraIssue call, a read-back of the status:
+#   jira-transition.sh --verify-args <KEY>          prints the one getJiraIssue call (status only) for the
+#                                                    request --from-mcp left open; needs that request
+#   jira-transition.sh --verify-from-mcp <KEY> <target>   reads the capture of that call and prints
+#                                                    MOVED "<status>" (exit 0), or NOT MOVED: ... on stderr
+#                                                    (exit 3) when the status is not <target> (compared
+#                                                    case-insensitively; <target> is a status name or an
+#                                                    alias, not a transition name). Closes the request.
+# Exit codes: 0 done, 1 error or no such transition, 3 the status did not change (NOT MOVED).
+# The REST form is the fallback and gives the same result: after its POST it reads the status
+# back and exits 3 with the same NOT MOVED line when the ticket is not in <target>.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 MODE=rest
-case "${1:-}" in --mcp-args) MODE=args; shift ;; --from-mcp) MODE=from; shift ;; esac
+case "${1:-}" in --mcp-args) MODE=args; shift ;; --from-mcp) MODE=from; shift ;;
+  --verify-args) MODE=vargs; shift ;; --verify-from-mcp) MODE=vfrom; shift ;; esac
 if [ "$MODE" = rest ]; then asdlc_need_jira; else
   [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
   asdlc_check_jira_url "$JIRA_BASE_URL"
 fi
-KEY="${1:?usage: jira-transition.sh [--mcp-args|--from-mcp] <KEY> <STATUS-NAME>}"
+KEY="${1:?usage: jira-transition.sh [--mcp-args|--from-mcp|--verify-args|--verify-from-mcp] <KEY> <STATUS-NAME>}"
 asdlc_is_key "$KEY" || asdlc_die "not a Jira key: $(printf '%s' "$KEY" | tr -cd '[:print:]' | cut -c1-40)"
 
 if [ "$MODE" = args ]; then
@@ -31,6 +42,13 @@ if [ "$MODE" = args ]; then
   printf '%s\n' "$first"
   jq -nc --argjson f "$first" '{tool: ($f.tool | sub("__getJiraIssue$"; "__getTransitionsForJiraIssue")),
                                 args: {cloudId: $f.args.cloudId, issueIdOrKey: $f.args.issueIdOrKey}}'
+  exit 0
+fi
+
+if [ "$MODE" = vargs ]; then
+  mcp_request_load "plans/$KEY/.mcp/request.json" "MCP request for $KEY" transition "with jira-transition.sh --mcp-args $KEY" "$KEY" || asdlc_die "$MCP_WHY"
+  jq -nc --arg t "mcp__${MCP_SERVER}__getJiraIssue" --arg c "$(asdlc_mcp_cloud)" --arg k "$KEY" --slurpfile r "plans/$KEY/.mcp/request.json" \
+    '{tool: $t, args: {cloudId: $c, issueIdOrKey: $k, fields: $r[0].calls.getJiraIssue.fields, responseContentFormat: "markdown", updateHistory: false}}'
   exit 0
 fi
 
@@ -49,6 +67,23 @@ lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # target status or own name is $TARGET (given the transitions JSON), empty if none.
 pick_transition() { jq -r --arg s "$TARGET" '.transitions[]? | select((.to.name==$s) or (.name==$s)) | .id' <<<"$1" | head -n1; }
 list_transitions() { jq -r '.transitions[]? | "  - \(.name)  ->  \(.to.name)"' <<<"$1" >&2; }
+
+not_moved() {  # <status> : the one failure line, for both transports
+  echo "NOT MOVED: status is \"$1\", expected \"$TARGET\"" >&2
+  exit 3
+}
+
+if [ "$MODE" = vfrom ]; then
+  tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
+  asdlc_mcp_take "$KEY" transition "$tmpd" issue || asdlc_die "$MCP_WHY"
+  asdlc_mcp_close "$KEY"
+  current="$(jq -r '.fields.status.name // empty' "$tmpd/issue.json")"
+  if [ -n "$current" ] && [ "$(lc "$current")" = "$(lc "$TARGET")" ]; then
+    echo "MOVED \"$current\""
+    exit 0
+  fi
+  not_moved "$current"
+fi
 
 if [ "$MODE" = from ]; then
   tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
@@ -96,4 +131,7 @@ if [ -z "$tid" ]; then
 fi
 
 asdlc_send_json jira POST "$path" "$(jq -n --arg id "$tid" '{transition:{id:$id}}')" >/dev/null
+# Read the status back: a POST that answered 2xx is not proof the ticket moved.
+now=$(asdlc_get_json jira "/rest/api/3/issue/$KEY" --data-urlencode "fields=status" | jq -r '.fields.status.name // empty')
+if [ -z "$now" ] || [ "$(lc "$now")" != "$(lc "$TARGET")" ]; then not_moved "$now"; fi
 echo "Moved $KEY to \"$TARGET\""
