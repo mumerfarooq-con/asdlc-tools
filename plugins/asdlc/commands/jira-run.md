@@ -113,7 +113,8 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
      a re-stamp and my re-approval; never clear its log or branch yourself.
    - `start-branch`, any other non-zero exit (2 refusal, 1 git failure) → report what it says, next plan.
 2. Move the ticket to In Progress (under `mcp`, use the "Transition" of "Jira over MCP"):
-   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :in-progress`
+   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :in-progress`. A failed move (exit 1, or exit 3
+   `NOT MOVED`) → report "<KEY>: not moved", with what it printed, and go on with step 3; never mark the plan `failed` for it.
 3. Run `/asdlc:implement-prd <plan> --execute` (Skill tool). It re-runs the gate and itself sets the
    plan to `executing`; you don't set it. It runs only the current slice's tasks and leaves the plan `executing`
    (you set `waiting` or `done` in step 6, once the PR exists). On a resumed plan it skips the tasks its Progress
@@ -247,9 +248,11 @@ unchanged, never read raw output. The steps above name the part they use.
      line (`getJiraIssue`, status only). Call it once with those args, then run
      `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --verify-from-mcp <KEY> <target>` (the same target):
      - `MOVED "<status>"` → the ticket moved. Report the move only now.
-     - `NOT MOVED: status is "<status>", expected "<target>"` on stderr and exit 3 → the ticket did not move.
-       Do not report a move. Treat it as a failed call (step 4); never mark the plan `failed` for this alone.
-  4. If MCP is not available, a call fails, or step 3 says `NOT MOVED`, run the REST form
+     - `NOT MOVED: status is "<status>", expected "<target>"` on stderr and exit 3 → the ticket is not in the
+       target now. The transition call was made, and a Jira automation may already have moved it on, so never
+       repeat the move (not even with the REST form, which could move it backwards). Report "<KEY>: not moved",
+       with the status, and go on; never mark the plan `failed` for this alone.
+  4. If MCP is not available or a call fails before the transition call was made, run the REST form
      `jira-transition.sh <KEY> <target>` instead (it checks the status first, so it is safe to repeat, and it
      reads the status back itself: exit 3 and `NOT MOVED` there too means the move failed). Say so only if that
      fails too: report "<KEY>: not moved", with the status, and go on; a failed Jira write is never a reason to
