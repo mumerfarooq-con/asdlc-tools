@@ -63,6 +63,7 @@ One pass only. Fix the plan for each row of Critic notes, and fill that row's Pl
 9. "Must still work" has at least one item per affected user type, plus one per needs-change or unsure row, written as checkable examples.
 10. Never guess: unknowns become `- [ ]` Open questions.
 11. PR slices (optional `## PR slices` section, after Changes): a change that is more than one reviewable PR is split into at most 3 slices, merged one after the other. Schema and data migrations go in slice 1, ahead of the behaviour change that needs them; behaviour next; refactors and follow-ups in the last slice, or under "Recommended follow-ups" (not executed). Every task is in exactly one slice and slice order follows task order. The Tasks cell is `1, 2`, a range `1-2`, or both. Do not slice a small change: delete the section and the plan is one PR. Never put a migration in the same slice as the behaviour change that depends on it.
+12. A UI task (it changes pages, templates or styles) states its layout in its Acceptance line as checks a screenshot can confirm, at desktop width and at phone width: what sits above or beside what, what must not wrap or overflow, one control or a list. The tester takes screenshots and checks them.
 
 In this mode, Open questions replace the `STATUS: BLOCKED` convention. You still never write the progress line or a header block.
 

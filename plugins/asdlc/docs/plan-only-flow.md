@@ -4,6 +4,7 @@
 `/asdlc:jira-run` Phase B read this file and follow it.
 The caller passes the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`). Where a step says STOP,
 the flow ends there and the caller carries on.
+Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 
 ## Plan-only mode (the default, or --plan-only) — produce a plan and STOP
 Nothing is implemented in this mode. Approval is never yours and never interactive: the user answers

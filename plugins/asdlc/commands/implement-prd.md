@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
 argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -38,6 +38,7 @@ the command with `--pipeline` themselves.
    - Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice <plan>`. It prints `SLICE <k>/<n> tasks <list|all>`: the slice
      to run now (`all` = the plan has no `## PR slices` section, so every task). Keep `<k>`, `<n>` and the task list.
      A non-zero exit → report it and STOP.
+   - Run the *Test baseline* below. `BASELINE ENVIRONMENT` → STOP there: the plan is still approved.
 2. **Start:** run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status executing`.
    This command owns that transition, so the caller never sets it first. If it refuses, report why and STOP.
 3. **Execute → Review → Test loop** — run the *Build loop* below against this plan, with
@@ -69,12 +70,34 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
    "answer the open questions in the plan file (and resolve any critic blocker), then either approve it with `/asdlc:plan approve <ID>`
    and run it with `--execute`, or build it unapproved with `/asdlc:implement-prd ./plans/<ID>.plan.md --pipeline`". STOP.
    `VALID` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>`: a task whose line says `TEST PASS` is finished —
-   skip it (a fresh plan has no lines). Restart every other task from the executor.
+   skip it (a fresh plan has no lines). Restart every other task from the executor. Then run the *Test baseline* below.
 3. **Execute → Review → Test loop** — run the *Build loop* below on every task above the plan's progress line, in dependency order.
    A `## PR slices` section is ignored here: every slice is built on the current branch.
 4. **Wrap up** — the *Wrap-up* below, for all tasks. Say "built with `--pipeline`: nobody approved this plan". If
    `plan-state.sh slice <plan>` prints `SLICE <k>/<n>` with `<n>` above 1, also say "the plan lists <n> PR slices; all were built on this branch".
    Leave the status `pending`.
+
+## Test baseline (Execute and Pipeline modes)
+Before the first task of a run, record how the test suite behaves before the build, so each task is compared with it:
+- If `./plans/<ID>/test-baseline.md` exists, reuse it, always: never take the baseline again or overwrite it, whether or not
+  `plan-state.sh progress <plan>` printed lines. Say "reusing the test baseline from <its commit line>". To take a new
+  baseline, a person deletes the file.
+- If there is no file, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>` here if this run has not yet, then check the
+  working tree with one command: `git status --porcelain -- . ':(exclude)plans' ':(exclude)prds'`. In Pipeline mode started from a PRD
+  outside `prds/` but inside the repository, add `':(exclude)<that PRD path>'` too. Untracked files count: a crashed task may only have created files.
+  If the command fails or is denied (for example, not a git repository), report what it printed and STOP; never treat it as a clean tree.
+  - It prints nothing AND `plan-state.sh progress <plan>` printed no line → invoke `prd-tester` in baseline mode with the
+    plan path and `<ID>`. It writes `./plans/<ID>/test-baseline.md` and returns `BASELINE OK` or `BASELINE ENVIRONMENT`.
+    Never log its reply with `plan-state.sh log`.
+  - Otherwise STOP before building anything; nothing is logged. Say why: "the working tree already has changes outside
+    `plans/` and `prds/`, so a baseline taken now would count them as pre-existing. Commit them, stash them with `git stash push -u -- . ':(exclude)plans' ':(exclude)prds'`, or move them, then run this again".
+    When progress printed a line, say instead: "this run already logged progress and its baseline file is gone, so a baseline
+    taken now would count the earlier tasks' changes as pre-existing. Restore the baseline file, or re-approve the plan (a re-stamp
+    empties its progress log) and run it again on a clean tree".
+    In Pipeline mode, also name the resume command `--pipeline ./plans/<ID>.plan.md`, because running the PRD again stops at "plan already exists".
+    This check runs before `set executing` in Execute mode, like the baseline, so the plan stays approved and nothing needs resetting.
+- `BASELINE ENVIRONMENT` → report the missing tool and say: "install it, or, if this skip is expected on this machine, add
+  `- Expected skip: <reason>` under `## Test environment` in root `CLAUDE.md`; then run this again". STOP: nothing was built.
 
 ## Build loop (Execute and Pipeline modes)
 For each task in dependency order:
@@ -85,7 +108,13 @@ For each task in dependency order:
       In Pipeline mode, also tell `prd-reviewer`: "this plan is not approved (`--pipeline`), so it cannot approve a contract edit".
       - On `REVIEW: CHANGES_REQUESTED`, re-invoke `prd-executor` with the findings. Max 2 fix attempts, then escalate to the user.
    c. On `REVIEW: APPROVED`, invoke `prd-tester` on the task.
-      - On `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
+      - A `TEST FAIL` whose note starts with `environment:` (a missing tool or browser, or a denied command) is not the
+        code's fault: do not re-invoke `prd-executor`. Log it, report the tool and the fix (install it or allow its command;
+        for a test skip that is expected on this machine, add an `- Expected skip: <reason>` line under `## Test environment`
+        in root `CLAUDE.md`, but never for the UI screenshot check, which is never skipped), and STOP the run. In Execute mode,
+        first run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so the plan is approved again and
+        a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says.
+      - On any other `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
    d. On `TEST: PASS`, proceed to the next task.
 
    **Logging:** the plan is stamped in both modes, so the agents never write it. The tasks are only those above the plan's
@@ -93,7 +122,8 @@ For each task in dependency order:
    returns, you run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log <plan> <n> <ROLE> <VERDICT> "<note>"` once, with the verdict it returned,
    where `<ROLE> <VERDICT>` is exactly one of `EXECUTOR DONE`, `EXECUTOR BLOCKED`, `REVIEW APPROVED`, `REVIEW CHANGES_REQUESTED`,
    `TEST PASS`, `TEST FAIL` (two arguments: the role, then the verdict), and `<note>` is the one-line note from its verdict line.
-   Entries have exactly the form `- Task <n>: <ROLE> <VERDICT> — <note>`.
+   Entries have exactly the form `- Task <n>: <ROLE> <VERDICT> — <note>`. A `REVIEW` note always starts with
+   `code read only, no tests run;`: if `prd-reviewer`'s note does not, add that start yourself.
    If `log` exits 16 ("no header block") or refuses because the plan has no progress line, the plan is not stamped:
    report it and STOP, because a restarted run could not tell which tasks passed. Never run `plan-state.sh stamp` here. Any other refusal means a wrong argument,
    so fix it. Never edit the plan file yourself.
@@ -102,9 +132,17 @@ For each task in dependency order:
 
 ## Wrap-up (Execute and Pipeline modes)
 When the tasks of this run are DONE + APPROVED + PASS:
-   - Run the full test suite once from the main session as a sanity check.
+   - Run the full test suite once from the main session as a sanity check, with skip reasons shown, and compare its
+     counts with `./plans/<ID>/test-baseline.md`: a test failing that passed at baseline, more skips that are not accepted
+     skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run.
    - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged.
-   - Suggest a commit message (do not commit unless asked).
+   - Say where the test signal came from, as one line: `Test signal: <passed>/<failed>/<skipped> now vs baseline
+     <passed>/<failed>/<skipped>; pre-existing failures: <n>; accepted skips: <n>. Reviews were code-reading only; the tests
+     were run by prd-tester and this wrap-up.`
+   - If the tester saved screenshots (`./plans/<ID>/screens/`), list every path under "Look at these yourself": the
+     tester's eye is a first pass, and a person judges the layout.
+   - Suggest a commit message (do not commit unless asked), unless the wrap-up counts break the run: then say so plainly
+     and suggest none.
    - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`", where `<PRD path>` is relative to the repo root: in Pipeline mode started from a PRD, the PRD path. In Execute mode, or Pipeline mode resumed from a plan file, you do not know which candidate exists, so suggest both, as `--contract plans/<ID>/context.md --contract prds/<ticket>.md` (`--contract` is repeatable; a missing source is only a scope line). If the plan's ticket field is empty, suggest only `--contract plans/<ID>/context.md`. `review-pr` refuses an absolute path, and any path with characters outside `A-Za-z0-9._/-`: if the path you were given is absolute, convert it to a repo-relative path; if it lies outside the repo or has other characters, leave `--contract` out and tell the user why.
 
 ## Retrospective mode (--review-only, already-completed PRD)
@@ -119,5 +157,6 @@ When the tasks of this run are DONE + APPROVED + PASS:
 - Plan-only mode, the default, never implements and never approves. Only the user's own `--pipeline` builds a plan nobody approved. Execute mode never runs a plan that is not RUNNABLE and VALID.
 - Never implement code yourself in this session; all changes go through `prd-executor`.
 - Run subagents in the foreground and wait for each result (parallel calls in one message are fine). Don't background them: a turn that ends while a subagent works drops the calling command's pre-approved tools, and later steps stall on permission prompts.
+- Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 - Keep per-task commentary to 2–3 lines; plan and review files in ./plans/ are the source of truth for state.
 - If context grows large mid-run, /compact and resume from `plan-state.sh progress <plan>`.

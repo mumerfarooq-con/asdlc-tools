@@ -6,7 +6,7 @@ Agentic SDLC workflows for Claude Code. ASDLC takes a spec or a Jira ticket, wri
 
 | Command | What it does |
 |---|---|
-| `/asdlc:implement-prd <prd>` | Plans, builds, reviews and tests a spec. On its own it stops for your approval after planning; given a plan file, it runs it once approved. `--pipeline` builds without stopping for approval. |
+| `/asdlc:implement-prd <prd>` | Plans, builds, reviews and tests a spec. On its own it stops for your approval after planning; given a plan file, it runs it once approved. `--pipeline` builds without stopping for approval. Each task's tests are compared with a baseline taken before the build, and UI tasks are checked with screenshots. |
 | `/asdlc:plan approve <ID>` | Approves a plan, after checking that it is complete. Only you can run it. `replan` and `validate` are also available. |
 | `/asdlc:jira-run` | Builds the Jira tickets whose plans you approved, opens a Bitbucket PR for each and reviews it, then plans your new tickets. |
 | `/asdlc:jira-setup` | Sets up `/asdlc:jira-run` in a repository. |
@@ -20,7 +20,7 @@ ASDLC is built for Claude Code: the terminal, an IDE, or the desktop app's Code 
 
 ## Data
 
-- Plans, reviews and reports are written to your repository (`plans/`, `prds/`).
+- Plans, reviews and reports are written to your repository (`plans/`, `prds/`), and so are test baselines and UI screenshots (`plans/<ID>/`).
 - The Jira workflow reads and writes Jira through the Atlassian MCP connector when it is connected, else through the Jira Cloud API with a token from your shell environment. Bitbucket Cloud is called through its API with a token (a Bitbucket MCP server is an opt-in alternative). The Jira token, when used, is sent only to your configured Jira URL.
 - Over MCP, a plugin hook captures the response of the Jira (and, if enabled, Bitbucket) tool call into `plans/` and shows the model only a receipt, so ticket text does not enter the orchestrating model's context. The hook does nothing unless a script has opened a request, and it never receives other MCP servers' calls.
 - Planning a Jira ticket downloads its description, comments, parent ticket and linked tickets' titles, and its raster image attachments (png, jpeg, gif, webp, within size caps), into `plans/<KEY>/`. Keep `plans/` out of git; `jira-setup` warns if it isn't ignored.

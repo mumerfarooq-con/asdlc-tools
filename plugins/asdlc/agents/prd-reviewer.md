@@ -90,10 +90,12 @@ A plan without that line: see your *Verdict* or *On completion* section below.
 - `REVIEW: APPROVED` (stamped plan: `REVIEW APPROVED — <note>`) — may include MINOR notes.
 - `REVIEW: CHANGES_REQUESTED` (stamped plan: `REVIEW CHANGES_REQUESTED — <note>`) — any BLOCKER/MAJOR present. Each finding: file:line, issue, why it matters, suggested fix direction.
 
+You have no shell, so you ran nothing: your approval is a code reading, not a test signal. Start every task-mode note with `code read only, no tests run;`, for example `REVIEW APPROVED — code read only, no tests run; <note>`.
+
 In a plan that is not stamped, nothing records your verdict: the orchestrator acts on the verdict in your reply.
 
 **Retrospective mode** — write a full report to `./plans/<prd-slug>.review.md` (the only file you write):
-- Summary verdict, findings grouped by severity (file:line each), positive observations, and a "Suggested follow-up tasks" section formatted so prd-planner can turn it into a fix-up plan.
+- Summary verdict, the line `Tests run: none (code-reading only)`, findings grouped by severity (file:line each), positive observations, and a "Suggested follow-up tasks" section formatted so prd-planner can turn it into a fix-up plan.
 - Do NOT set any NEEDS_FIX statuses; the user decides what to act on.
 
 Chat report ≤ 20 lines in both modes; in retrospective mode the file is the source of truth. Never approve with unresolved BLOCKERs.
