@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
 argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -79,10 +79,23 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
 
 ## Test baseline (Execute and Pipeline modes)
 Before the first task of a run, record how the test suite behaves before the build, so each task is compared with it:
-- If `plan-state.sh progress <plan>` printed any line (a resumed run) and `./plans/<ID>/test-baseline.md` exists, keep that
-  file: never take the baseline again or overwrite it.
-- Otherwise invoke `prd-tester` in baseline mode with the plan path and `<ID>`. It writes `./plans/<ID>/test-baseline.md` and
-  returns `BASELINE OK` or `BASELINE ENVIRONMENT`. Never log its reply with `plan-state.sh log`.
+- If `./plans/<ID>/test-baseline.md` exists, reuse it, always: never take the baseline again or overwrite it, whether or not
+  `plan-state.sh progress <plan>` printed lines. Say "reusing the test baseline from <its commit line>". To take a new
+  baseline, a person deletes the file.
+- If there is no file, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>` here if this run has not yet, then check the
+  working tree with one command: `git status --porcelain -- . ':(exclude)plans' ':(exclude)prds'`. In Pipeline mode started from a PRD
+  outside `prds/` but inside the repository, add `':(exclude)<that PRD path>'` too. Untracked files count: a crashed task may only have created files.
+  If the command fails or is denied (for example, not a git repository), report what it printed and STOP; never treat it as a clean tree.
+  - It prints nothing AND `plan-state.sh progress <plan>` printed no line → invoke `prd-tester` in baseline mode with the
+    plan path and `<ID>`. It writes `./plans/<ID>/test-baseline.md` and returns `BASELINE OK` or `BASELINE ENVIRONMENT`.
+    Never log its reply with `plan-state.sh log`.
+  - Otherwise STOP before building anything; nothing is logged. Say why: "the working tree already has changes outside
+    `plans/` and `prds/`, so a baseline taken now would count them as pre-existing. Commit them, stash them with `git stash push -u -- . ':(exclude)plans' ':(exclude)prds'`, or move them, then run this again".
+    When progress printed a line, say instead: "this run already logged progress and its baseline file is gone, so a baseline
+    taken now would count the earlier tasks' changes as pre-existing. Restore the baseline file, or re-approve the plan (a re-stamp
+    empties its progress log) and run it again on a clean tree".
+    In Pipeline mode, also name the resume command `--pipeline ./plans/<ID>.plan.md`, because running the PRD again stops at "plan already exists".
+    This check runs before `set executing` in Execute mode, like the baseline, so the plan stays approved and nothing needs resetting.
 - `BASELINE ENVIRONMENT` → report the missing tool and say: "install it, or, if this skip is expected on this machine, add
   `- Expected skip: <reason>` under `## Test environment` in root `CLAUDE.md`; then run this again". STOP: nothing was built.
 

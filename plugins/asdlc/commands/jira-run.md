@@ -121,6 +121,8 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
    - Gate failure (it reports a status other than RUNNABLE and STOPs) → report it, next plan.
    - Test environment stop before it started (`BASELINE ENVIRONMENT`: a tool the tests need is missing) → report
      "<KEY>: test environment: <reason>", next plan. The plan is still approved.
+   - Test baseline stop before it started (the working tree already has changes outside `plans/` and `prds/`, or progress exists with no
+     baseline file) → report "<KEY>: test baseline: <reason>", next plan; never `failed`. The plan is still approved.
    - Test environment stop after it started (a `TEST FAIL` whose note starts with `environment:`) → report
      "<KEY>: test environment: <reason>", next plan. It put the plan back to approved itself, so the next run resumes it;
      this is never BLOCKED, and never `failed`.

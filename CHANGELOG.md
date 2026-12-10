@@ -10,10 +10,10 @@ A build's test results are compared with a baseline, a missing tool stops the ru
 
 ### Added
 
-- **Test baseline.** Before the first task of an `/asdlc:implement-prd` run (Execute or `--pipeline`), `prd-tester` runs once in a new baseline mode and writes `plans/<ID>/test-baseline.md`: the commands, the commit, the passed, failed, skipped and errored counts, the failing tests and the skips by reason. A resumed run keeps the file.
+- **Test baseline.** Before the first task of an `/asdlc:implement-prd` run (Execute or `--pipeline`), `prd-tester` runs once in a new baseline mode and writes `plans/<ID>/test-baseline.md`: the commands, the commit, the passed, failed, skipped and errored counts, the failing tests and the skips by reason. An existing baseline file is always reused, never retaken; with no file, the run needs a clean working tree outside `plans/` and `prds/` (untracked files count; and no logged progress), or it stops before building anything, so a baseline never counts a task's own changes as pre-existing.
 - **The tester compares each task with the baseline.** A test that fails now and did not before, more skips, fewer tests run, or a missing tool fails the task. Tests that already failed at baseline are listed as pre-existing and don't fail it. Every `TEST` note starts with the counts and the baseline's, so they are in the progress log.
 - **Accepted skips:** a `## Test environment` section in root `CLAUDE.md` with `- Expected skip: <reason>` lines. A skip whose reason contains one is counted and reported, but never fails a task.
-- **UI screenshot check.** For a task that changes pages, templates or styles, the tester takes screenshots at 1280×800 and 390×844 (with the project's Playwright, or else a headless Chrome or Chromium), checks the task's layout criteria, and saves them in `plans/<ID>/screens/`. The wrap-up lists them under "Look at these yourself". The planner writes a UI task's layout as checks a screenshot can confirm.
+- **UI screenshot check.** For a task that changes pages, templates or styles, the tester takes screenshots at 1280×800 and 390×844 (with the project's Playwright, or else a headless Chrome or Chromium), checks the task's layout criteria, and saves them in `plans/<ID>/screens/`. The tester serves the page with fixture or seed data and photographs only `http://localhost:<port>` URLs. The screenshots are build artifacts: if your project commits `plans/`, add `plans/*/screens/` to `.gitignore`, or look at them before committing. The wrap-up lists them under "Look at these yourself". The planner writes a UI task's layout as checks a screenshot can confirm.
 - **`Test signal:`** at the end of every build: the wrap-up's counts against the baseline, pre-existing failures and accepted skips, and that the reviews were code-reading only.
 
 ### Changed
@@ -29,7 +29,7 @@ A build's test results are compared with a baseline, a missing tool stops the ru
 
 - A build now runs your test suite once more, before the first task.
 - If a test skips on your machine on purpose (a service you don't run locally), add `- Expected skip: <reason>` under `## Test environment` in root `CLAUDE.md`, or the first build stops at the baseline.
-- UI tasks need Playwright in the project or a Chrome or Chromium on `PATH`. In a run that can't ask for permission, allow the browser command in `.claude/settings.json`.
+- UI tasks need Playwright in the project or a Chrome or Chromium on `PATH`. In a run that can't ask for permission, allow a scoped rule in `.claude/settings.json`, such as `Bash(chromium --headless=new --screenshot=* --window-size=* http://localhost:*)` (on macOS, the same quoted Chrome path the tester runs). `*` matches anything after it, so the rule narrows the command but does not seal it. Do not allow the bare browser binary: it would also allow remote debugging and reading local files.
 
 ## [1.11.0] - 2026-12-04
 
