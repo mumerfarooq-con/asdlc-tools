@@ -49,22 +49,10 @@
 # planning (plan) a plan, so two sessions in one checkout never write the same plan. It is the
 # directory plans/<ID>/.run.lock (next to plans/<ID>.plan.md; <ID> is the plan's basename without
 # .plan.md), made with one plain mkdir so exactly one racer wins, holding an owner record
-# plans/<ID>/.run.lock/owner of "key: value" lines: session (CLAUDE_CODE_SESSION_ID), pid (CLAUDE_PID,
-# the long-lived claude process, never $$), lstart (that process's start time), host, purpose
-# (build|plan), run (a display label: 8 characters of the session id @ the short host name) and
-# since (UTC). Identity comes from session-lib.sh and only from this script's own environment, never
-# from arguments. The record is written to a temp file inside the lock directory and moved into
-# place (or hard-linked, on a takeover, so only one taker can create it), so a reader never sees half
-# a record. It is read as data, never sourced. A claim is, as seen by the calling session:
-#   mine        same host, and its pid + lstart are this session's process (subagents share it)
-#   live        same host, its process is running with the recorded lstart, and it is not this session
-#   dead        same host, its process is gone (or its PID was reused: lstart differs)
-#   other-host  recorded on another host: never judged dead automatically (force-release). The
-#               exception is this session's own record (same session id, and its pid + lstart are
-#               this live process) written before the host name changed: that is mine.
-#   unknown     a lock directory with no owner record, or a malformed one (a crash between mkdir and
-#               the write): live while the directory is younger than 60 s (a claim being written),
-#               dead after that, with the label "unknown". claimed prints it as "live unknown unknown".
+# plans/<ID>/.run.lock/owner. The record format (its required and optional keys) and the states
+# (none, mine, live, resumable, dead, other-host, unknown) are defined once, in claim-lib.sh's header.
+# Identity comes from session-lib.sh and only from this script's own environment, never from
+# arguments. claimed prints unknown as "live unknown unknown", and resumable as "dead <label>".
 # claim: free -> take it; mine -> no-op (a different purpose is rewritten in place); live, other-host
 # or unknown -> exit 10, naming the holder; dead -> take it over and print "took over a dead claim
 # from <label>", except when the dead record carries this session's id (a resumed session: same
@@ -83,6 +71,8 @@
 # moved aside and compared first, so a claim taken over meanwhile is kept (run-state.sh
 # reset-executing does the same for every plan through it). A claim this session holds is kept.
 # The claim helpers are in claim-lib.sh, shared with run-state.sh (run registrations).
+# A lock whose owner record has bytes in it but does not parse (a newer asdlc's, or damaged) stays
+# unknown at any age: claim, release and the writers refuse it (10) until a human force-releases it.
 #
 # The contract: above the progress line is everything a human signs off on (M2's Critic notes
 # and Open-question answers included); below it is only the machine run log, never a source of
@@ -138,17 +128,12 @@ cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|rep
 # one-build-per-checkout guard.
 if [ "$cmd" = holds-build ]; then
   [ "$#" -eq 1 ] || die 2 "usage: plan-state.sh holds-build"
-  [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
   HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
-  for hb_d in plans/*/.run.lock; do
-    [ -d "$hb_d" ] && [ ! -L "$hb_d" ] || continue
-    hb_id="${hb_d%/.run.lock}"; hb_id="${hb_id#plans/}"
-    [ ! -L "plans/$hb_id" ] || continue
-    plan="plans/$hb_id.plan.md"; claim_paths
-    claim_state
-    [ "$CL_PURPOSE" = build ] || continue
-    case "$CL_STATE" in mine|live|other-host) echo "$hb_id $CL_STATE $CL_LABEL $CL_HOST" ;; esac
-  done
+  hb_line() {
+    [ "$CL_PURPOSE" = build ] || return 0
+    case "$CL_STATE" in mine|live|other-host) echo "$1 $CL_STATE $CL_LABEL $CL_HOST" ;; esac
+  }
+  claim_each hb_line plans    # refuses (2) a symlinked plans
   exit 0
 fi
 # find-branch and find-pr take a branch or a PR id, not a plan, so they run before the plan argument
@@ -249,7 +234,7 @@ case "$cmd" in
         none) continue ;;
         mine)
           if [ "$CL_PURPOSE" != "$cl_purpose" ]; then
-            claim_write "$cl_purpose"
+            claim_write "$cl_purpose" "$CL_PORT"   # a recorded port stays
             echo "already claimed by this session; purpose now $cl_purpose"
           else
             echo "already claimed by this session ($cl_purpose)"
@@ -258,7 +243,7 @@ case "$cmd" in
         live|unknown) die 10 "claimed by $(claim_holder): another session holds $CL_ID" ;;
         other-host) die 10 "claimed by $(claim_holder); a claim from another host is never taken over — a human can run plan-state.sh force-release $CL_ID" ;;
         resumable)
-          if claim_takeover "$cl_purpose"; then echo "resumed claim on $CL_ID ($cl_purpose) as $ME_LABEL"; exit 0; fi ;;
+          if claim_takeover "$cl_purpose" "$CL_PORT"; then echo "resumed claim on $CL_ID ($cl_purpose) as $ME_LABEL"; exit 0; fi ;;
         dead)
           cl_from="$CL_LABEL"
           if claim_takeover "$cl_purpose"; then echo "took over a dead claim from $cl_from on $CL_ID ($cl_purpose) as $ME_LABEL"; exit 0; fi ;;

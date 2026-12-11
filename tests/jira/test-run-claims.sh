@@ -54,6 +54,9 @@ field() { awk -v k="$2:" '$1 == k {sub(/^[^:]*: /, ""); print; exit}' "$1"; }
 rec_set() {  # <owner file> <key> <value>: what a crash, a resume or another host leaves behind
   K="$2:" V="$3" awk '$1 == ENVIRON["K"] {print ENVIRON["K"] " " ENVIRON["V"]; next} {print}' "$1" > "$1.t" && mv "$1.t" "$1"
 }
+rec_del() {  # <owner file> <key>: drop a key, e.g. machine, to get a 1.13.0 record (host decides "this machine")
+  K="$2:" awk '$1 != ENVIRON["K"]' "$1" > "$1.t" && mv "$1.t" "$1"
+}
 lstart_of() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }   # as session-lib.sh
 LOCK=plans/.jira-run.lock
 
@@ -125,6 +128,7 @@ as_a ps_ claim H1 build >/dev/null; as_b ps_ claim H2 build >/dev/null
 OLD_LABEL="aaaa1111@oldhost"                # lock printed this before uname -n changed
 rec_set "$(reg "$SID_A")" host oldhost.example; rec_set "$(reg "$SID_A")" run "$OLD_LABEL"
 rec_set plans/H1/.run.lock/owner host oldhost.example; rec_set plans/H1/.run.lock/owner run "$OLD_LABEL"
+rec_del "$(reg "$SID_A")" machine; rec_del plans/H1/.run.lock/owner machine   # 1.13.0 records
 run as_a rs_ status; assert_contains "$OUT" "run $OLD_LABEL live (this session)" "own registration: this session"
 assert_contains "$OUT" "claim H1 build mine $OLD_LABEL oldhost.example" "own claim: mine"
 run as_a ps_ claimed H1; assert_eq "$OUT" "mine" "claimed: mine"
@@ -140,7 +144,7 @@ run as_b rs_ unlock "$LABEL_B"; assert_eq "$CODE" "0" "B unlocks with its own la
 [ ! -e plans/H2/.run.lock ] && ok || nok "B's claim left"
 t "a host-name change: a registration under this id held by another live process stays other-host"
 as_a rs_ lock >/dev/null
-rec_set "$(reg "$SID_A")" host oldhost.example
+rec_set "$(reg "$SID_A")" host oldhost.example; rec_del "$(reg "$SID_A")" machine
 rec_set "$(reg "$SID_A")" pid "$PID_B"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of "$PID_B")"
 run as_a rs_ unlock; assert_eq "$CODE" "2" "unlock refused"; assert_contains "$ERR" "another host"
 [ -f "$(reg "$SID_A")" ] && ok || nok "the other process's registration was removed"
@@ -176,7 +180,7 @@ ln -s "$SB" "$LOCK"; run as_a rs_ lock; assert_eq "$CODE" "2" "symlinked sentine
 t "force-unlock: dead registrations go; the sentinel stays while a run is registered live (or on another host)"
 as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; as_c rs_ lock >/dev/null
 rec_set "$(reg "$SID_B")" pid "$DEAD"
-rec_set "$(reg "$SID_C")" host elsewhere.example; rec_set "$(reg "$SID_C")" pid "$DEAD"
+rec_set "$(reg "$SID_C")" host elsewhere.example; rec_set "$(reg "$SID_C")" pid "$DEAD"; rec_del "$(reg "$SID_C")" machine
 run as_a rs_ force-unlock; assert_eq "$CODE" "0" "exit"
 assert_contains "$OUT" "removed a dead run registration: $LABEL_B"
 assert_contains "$OUT" "kept the version-2 sentinel ./$LOCK: 2 run(s) still registered" "never removed, not even for a moment"
@@ -241,7 +245,7 @@ assert_eq "$CODE" "18" "exit"; assert_contains "$ERR" "another session is buildi
 assert_contains "$ERR" "1.15.0"
 assert_eq "$(branch_now)" "main" "nothing checked out"; assert_eq "$(ps_ get plans/S1.plan.md branch)" "" "nothing recorded"
 t "start-branch: an other-host build claim counts; a plan claim and a dead build claim do not"
-rec_set plans/S9/.run.lock/owner host elsewhere.example
+rec_set plans/S9/.run.lock/owner host elsewhere.example; rec_del plans/S9/.run.lock/owner machine
 run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "18" "other host"
 as_a ps_ force-release S9 >/dev/null
 as_b ps_ claim S9 plan >/dev/null
@@ -278,5 +282,70 @@ run as_a rs_ next-slice N1; assert_eq "$CODE" "10" "bare id"
 cmp -s plans/N1.plan.md "$SB/n1.before" && ok || nok "N1 changed"
 as_b ps_ release N1 >/dev/null
 run as_a rs_ next-slice plans/N1.plan.md; assert_eq "$CODE" "2" "unclaimed: the usual checks run (no later slice)"
+
+# ---- 1.14.0: claim_each, malformed records (D4) and machine ids (D5) ------------------------------
+
+t "status: one line per registration and per claim, in every state, as in 1.13.0"
+git_sandbox
+as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; as_c rs_ lock >/dev/null
+rec_set "$(reg "$SID_C")" pid "$DEAD"
+mkdir plans/.runs/dddd4444-test-session-d; cp "$(reg "$SID_B")" "$(reg dddd4444-test-session-d)"
+rec_set "$(reg dddd4444-test-session-d)" session dddd4444-test-session-d; rec_set "$(reg dddd4444-test-session-d)" run "dddd4444@elsewhere"
+rec_set "$(reg dddd4444-test-session-d)" host elsewhere.example; rec_set "$(reg dddd4444-test-session-d)" machine OTHER-MACHINE-0001
+rec_set "$(reg dddd4444-test-session-d)" since 2026-01-01T00:00:00Z
+for k in A1 B1 B2 D1 O1; do plan "$k"; done
+as_a ps_ claim A1 build >/dev/null; as_b ps_ claim B1 build >/dev/null; as_b ps_ claim B2 plan >/dev/null
+as_c ps_ claim D1 build >/dev/null; rec_set plans/D1/.run.lock/owner pid "$DEAD"
+as_b ps_ claim O1 build >/dev/null; rec_set plans/O1/.run.lock/owner host elsewhere.example
+rec_del plans/O1/.run.lock/owner machine; printf 'machine: OTHER-MACHINE-0001\n' >> plans/O1/.run.lock/owner
+mkdir -p plans/U1/.run.lock; mkdir -p plans/U2/.run.lock; touch -t 202001010000 plans/U2/.run.lock
+mkdir -p plans/X1; : > plans/X1/.run.lock
+run as_a rs_ status; assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "run $LABEL_A live (this session) since $(field "$(reg "$SID_A")" since)
+run $LABEL_B live since $(field "$(reg "$SID_B")" since)
+run cccc3333@${HOST%%.*} dead since $(field "$(reg "$SID_C")" since) (a human can clear it with run-state.sh force-unlock)
+run dddd4444@elsewhere on another host (elsewhere.example) since 2026-01-01T00:00:00Z
+claim A1 build mine $LABEL_A $HOST
+claim B1 build live $LABEL_B $HOST
+claim B2 plan live $LABEL_B $HOST
+claim D1 build dead cccc3333@${HOST%%.*} $HOST
+claim O1 build other-host $LABEL_B elsewhere.example
+claim U1 - being-written unknown unknown
+claim U2 - dead unknown unknown" "the whole status"
+run as_a ps_ holds-build; assert_eq "$OUT" "A1 mine $LABEL_A $HOST
+B1 live $LABEL_B $HOST
+O1 other-host $LABEL_B elsewhere.example" "holds-build"
+rm -rf plans/X1
+
+t "D4: a malformed claim or registration is reported unreadable, never reaped, reset or released"
+executing M1; mkdir -p plans/M1/.run.lock; printf 'garbage\n' > plans/M1/.run.lock/owner; touch -t 202001010000 plans/M1/.run.lock
+printf 'not: a record\n' > "$(reg "$SID_C")"; touch -t 202001010000 "plans/.runs/$SID_C"
+run as_a rs_ status
+assert_contains "$OUT" "claim M1 - unreadable unknown unknown" "the claim"
+assert_contains "$OUT" "run $SID_C has an owner record this asdlc cannot read" "the registration"
+run as_a rs_ reset-executing; assert_contains "$OUT" "skipped M1: another session holds its claim live" "reset-executing skips it"
+assert_eq "$(ps_ get plans/M1.plan.md status)" "executing" "M1 not reset"
+run as_a rs_ force-unlock
+[ -f "$(reg "$SID_C")" ] && ok || nok "force-unlock removed a malformed registration"
+assert_eq "$(cat "$(reg "$SID_C")")" "not: a record" "the registration is untouched"
+run as_c rs_ unlock; assert_eq "$CODE" "2" "its own session cannot unlock it either"
+assert_contains "$ERR" "cannot read"
+[ "$(cat plans/M1/.run.lock/owner)" = garbage ] && ok || nok "the malformed claim changed"
+run as_a ps_ force-release M1; assert_eq "$CODE" "0" "force-release clears the claim"
+rm -rf "plans/.runs/$SID_C"
+
+t "D5: a registration under a renamed host but this machine's id is this session's; unlock works"
+if [ -n "$(field "$(reg "$SID_A")" machine)" ]; then
+  rec_set "$(reg "$SID_A")" host oldhost.example; rec_set "$(reg "$SID_A")" run "aaaa1111@oldhost"
+  rec_set plans/A1/.run.lock/owner host oldhost.example
+  run as_b ps_ claimed A1; assert_eq "$OUT" "live $(field plans/A1/.run.lock/owner run) oldhost.example" "another session: live, not other-host"
+  rec_set "$(reg "$SID_B")" host oldhost.example
+  run as_a rs_ status; assert_contains "$OUT" "run $LABEL_B live since" "B's renamed registration: live to A"
+  run as_a rs_ unlock aaaa1111@oldhost; assert_eq "$CODE" "0" "A unlocks"
+  [ ! -e plans/A1/.run.lock ] && [ ! -e "plans/.runs/$SID_A" ] && ok || nok "A's claim or registration left"
+else
+  echo "  note: no machine id on this host; skipped"
+fi
+as_b rs_ unlock >/dev/null 2>&1; rm -rf plans/.runs/dddd4444-test-session-d plans/O1/.run.lock
 
 finish

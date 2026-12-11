@@ -431,6 +431,88 @@ Progress line changed.
 Finding a sprint ID: a bare number in `--sprint N` is the sprint's internal ID, not the board
 label. List IDs with `jira-sprints.sh`, or pass the exact name in quotes.
 
+### Per-run test settings
+Since 1.14.0 each build has its own test settings, in `.asdlc/test.env` at the repository root
+(in 1.15.0, at the root of the build's worktree). `/asdlc:jira-run` and `/asdlc:implement-prd` write
+it after they claim the plan and before the test baseline, and remove it on every way out of the
+build, so a test you run by hand later never reads an old key. It is `KEY=value` lines, data only:
+```
+ASDLC_RUN_KEY=PROJ-142
+ASDLC_TEST_DB_SUFFIX=_proj_142
+ASDLC_TEST_PORT=8231
+DB_TEST_NAME=app_test_proj_142
+```
+- `ASDLC_RUN_KEY` is the plan's report id: `<KEY>`, or `<KEY>-s<k>` for a later slice.
+- `ASDLC_TEST_DB_SUFFIX` is `_` and that id in lower case, with every character outside `[a-z0-9_]` made `_`.
+- `ASDLC_TEST_PORT` is in 8100-8899. A hash of the id picks the first port to try. A port another
+  build's claim records, or one something listens on, is skipped. The port is also recorded in the
+  plan's claim.
+- Then one line per `TEST_ENV` pair. `TEST_ENV` in `.asdlc/jira.conf` is one line of space-separated
+  `NAME=template` pairs, for example `TEST_ENV=DB_TEST_NAME=app_test{suffix} DEV_URL=http://localhost:{port}`.
+  A template is literal text plus `{key}`, `{suffix}` and `{port}`. A name matches `^[A-Z][A-Z0-9_]*$`
+  and appears once. `PATH`, `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHON*`, `GIT_*`,
+  `HOME`, `SHELL`, `IFS` and `ASDLC_*` are refused. A template may not hold `$`, a backtick, a quote,
+  a backslash or a control character. Values are never sourced or evaluated. `jira-setup.sh check`
+  reports a bad pair, and a build with one stops before its baseline.
+
+Nothing exports these variables. Claude Code asks before any command with a variable prefix, so no
+agent runs `NAME=value <cmd>`, `env` or `export`, and an unattended run would be refused. Your
+project's own test settings read the file. Each recipe below reads it only when it exists, so
+outside a build nothing changes. Without a recipe, builds use your usual test database and port, as
+before. The file is kept out of git through `.git/info/exclude` (`.asdlc/jira.conf` stays committed).
+A crashed build leaves its file behind. The next build replaces it, and `test-env.sh clear` removes
+it once no live build owns it.
+
+`jira-setup.sh check` says whether your test settings read the file. It looks for the text
+`.asdlc/test.env`, `ASDLC_TEST_DB_SUFFIX` or `ASDLC_TEST_PORT` in your settings, `conftest.py`,
+`.env*` and test-config files (`pytest.ini`, `pyproject.toml`, `package.json`, `jest.setup.*`,
+`vitest.setup.*` and the like). So keep the path written out as in the recipes. A build warns, in
+one line, when another build holds a claim in the same checkout and nothing would keep their tests
+apart.
+
+**Django** (`settings.py`, after `DATABASES`, with `BASE_DIR` a `Path` as Django 3.1 and later write it;
+for PostgreSQL or MySQL, since SQLite tests already use an in-memory database):
+```python
+_asdlc = {}
+_asdlc_file = BASE_DIR / ".asdlc/test.env"
+if _asdlc_file.is_file():
+    for _line in _asdlc_file.read_text().splitlines():
+        _key, _sep, _value = _line.partition("=")
+        if _sep:
+            _asdlc[_key] = _value
+if _asdlc.get("ASDLC_TEST_DB_SUFFIX"):
+    DATABASES["default"].setdefault("TEST", {})["NAME"] = (
+        "test_" + DATABASES["default"]["NAME"] + _asdlc["ASDLC_TEST_DB_SUFFIX"])
+```
+Use this one with pytest-django too: it can load the settings before `conftest.py` runs.
+
+**pytest** (`conftest.py` at the repository root; pytest loads it before it imports the test modules,
+so the app's settings see the values):
+```python
+import os
+from pathlib import Path
+
+_asdlc_file = Path(__file__).resolve().parent / ".asdlc/test.env"
+if _asdlc_file.is_file():
+    for _line in _asdlc_file.read_text().splitlines():
+        _key, _sep, _value = _line.partition("=")
+        if _sep:
+            os.environ[_key] = _value
+```
+Then read `os.environ.get("ASDLC_TEST_DB_SUFFIX", "")`, or a `TEST_ENV` name, where the app builds
+its test database name.
+
+**Node** (`jest.setup.js` in Jest's `setupFiles`, or `vitest.setup.js` in Vitest's; needs the
+`dotenv` package, and the tests run from the repository root):
+```js
+const fs = require('fs');
+if (fs.existsSync('.asdlc/test.env')) {
+  require('dotenv').config({ path: '.asdlc/test.env', override: true });
+}
+```
+The UI check starts the dev server itself, passing `ASDLC_TEST_PORT` as its port argument (for
+example `npm run dev -- --port <port>`), so nothing in the project needs to read the port for that.
+
 ## Human review
 AI review is not a human review, and with tickets running in parallel it is easy to skim the PR
 description and the review summary and skip the code. These pieces make the human read the code, or
@@ -584,6 +666,11 @@ confirm a merge or empty the review queue.
   lives in the plugin's shared `scripts/`, because `/asdlc:implement-prd` uses it outside Jira too.
   The writers (`stamp`, `set`, `log`, `replan`, `reset-executing`) exit 10 on a plan another session
   holds, and write through a temp file in the plan's own directory.
+- `test-env.sh` — `write <plan> | clear | show`, each with an optional `--tree <dir>`: the build's
+  `.asdlc/test.env` (see Per-run test settings). `write` needs this session's build claim (else exit 10), picks the
+  port, records it in the claim, and prints `path:`, `key:` and `port:` lines, plus a `warn:` line when
+  another build holds a claim and nothing keeps their tests apart. `clear` leaves a file another live build owns
+  (exit 10). `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. Refuses invalid, edited and STALE plans.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.

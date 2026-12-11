@@ -32,6 +32,9 @@ Atlassian MCP connector does the Jira work (`JIRA_TRANSPORT=mcp`, or `auto` with
      for a human review before `/asdlc:jira-run` stops executing. Tell me the value in effect; change it
      only if I ask.
    - `warn` lines: relay them; they don't block. A missing `STATUS_NEEDS_INFO` needs a Jira admin.
+   - The test settings line says whether the project's test settings read a build's `.asdlc/test.env`. If
+     they don't, say that each build then uses the usual test database and port, and point me to the
+     recipes in the Jira guide ("Per-run test settings"). Never add a recipe to my code yourself.
    - With `JIRA_TRANSPORT=mcp`, or `auto` and no Jira token, check skips the Jira REST calls and warns
      what is lost (images, watchers, sprints, the status-name check, the REST fallback for truncated
      comment threads). Do step 3b then. With `BB_TRANSPORT=mcp` it needs `ASDLC_BB_MCP_SERVER` (and a

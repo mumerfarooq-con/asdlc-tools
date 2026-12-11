@@ -1077,6 +1077,7 @@ assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.0]' "the CHANGELOG has 1
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.1]' "the CHANGELOG has 1.12.1"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.2]' "the CHANGELOG has 1.12.2"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.13.0]' "the CHANGELOG has 1.13.0"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.14.0]' "the CHANGELOG has 1.14.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '**`bb-open-pr.sh --from-mcp` now needs `<source-branch>`**' "the CHANGELOG names the bb-open-pr --from-mcp break"
 # 1.12.1: an MCP transition is verified by reading the status back (issue #21 item 3).
 JT="$(sed -n '/^- Transition (step 2/,/^- Comment with a mention/p' "$P/commands/jira-run.md")"
@@ -1141,7 +1142,7 @@ assert_contains "$bc" 'Exit 10 → another session holds the plan: report the ho
 assert_contains "$bc" 'before every
   STOP of this run' "without --claimed, every stop releases"
 assert_contains "$bc" 'and at the end of the *Wrap-up*' "and the wrap-up releases"
-assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'Last, without `--claimed`: release the build claim' "the wrap-up releases last, without --claimed"
+assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim' "the wrap-up releases last, without --claimed (after clearing the test env file, 1.14.0)"
 ex="$(sed -n '/^## Execute mode/,/^## Pipeline mode/p' "$P/commands/implement-prd.md")"
 c_ln="$(printf '%s\n' "$ex" | grep -n 'Take the \*Build claim\* below' | head -n1 | cut -d: -f1)"
 b_ln="$(printf '%s\n' "$ex" | grep -n 'Run the \*Test baseline\* below' | head -n1 | cut -d: -f1)"
@@ -1197,11 +1198,11 @@ for path in \
   '- review queue full:' '- review queue error:' '- `next-slice` not moved:' '- `INVALID`:' '- `STALE`:' '- `UNCHECKED`:' \
   '- stale-check exit 2:' '- every `start-branch` exit other than 0:' '- gate failure:' '- one build per checkout:' \
   '- `BASELINE ENVIRONMENT`:' '- test-baseline stop:' '- environment `TEST FAIL` reset:' '- `BLOCKED`:' '- `failed`:' \
-  '- `waiting` after a PR:' '- `done`:'; do
+  '- `waiting` after a PR:' '- `done`:' '- test env not written:'; do
   assert_contains "$rel" "$path" "Release the plan lists the path [$path]"
 done
 assert_contains "$(printf '%s\n' "$rel" | grep -F -- '- every `start-branch` exit other than 0:' || true)" '12 (stops Phase A), 13, 14, 15, 10, 18' "the start-branch path names every exit, the new guard included"
-assert_eq "$(printf '%s\n' "$rel" | grep -c '^- ' | tr -d ' ')" "17" "Release the plan lists exactly the 17 paths"
+assert_eq "$(printf '%s\n' "$rel" | grep -c '^- ' | tr -d ' ')" "18" "Release the plan lists exactly the 18 paths (17 from 1.13.0, and the test env write from 1.14.0)"
 # Phase B claims each key for planning, skips one another session holds, and releases after stamping.
 phb="$(sed -n '/^## Phase B/,/^## Jira over MCP/p' "$P/commands/jira-run.md")"
 assert_contains "$phb" 'plan-state.sh claim ./plans/<KEY>.plan.md plan`' "Phase B claims each key for planning"
@@ -1218,4 +1219,89 @@ assert_contains "$(cat "$ROOT/CHANGELOG.md")" '`--key K` now limits both phases'
 # The plan-only flow and /asdlc:plan relay a claim refusal.
 assert_contains "$(cat "$P/docs/plan-only-flow.md")" 'Exit 10 → another Claude Code session holds this plan'"'"'s' "the plan-only flow handles stamp's exit 10"
 assert_contains "$(cat "$P/commands/plan.md")" '(exit 10) while another Claude Code session holds its claim' "replan relays a claim refusal"
+t "parallel builds S3 Task 3: the test env file (write before the baseline, clear at every release, the agents' rule, three pre-approvals)"
+ip="$(cat "$P/commands/implement-prd.md")"; ipfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")"
+jr="$(cat "$P/commands/jira-run.md")"; jrfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")"
+# Pre-approved: exactly test-env.sh write, clear and show, by those three prefixes; no broader rule anywhere.
+for cmdfile in "$P"/commands/*.md; do
+  name="$(basename "$cmdfile" .md)"
+  rules="$(sed -n 's/^allowed-tools: //p' "$cmdfile" | tr ',' '\n' | sed 's/^ *//' | grep 'test-env' || true)"
+  case "$name" in
+    implement-prd|jira-run)
+      assert_eq "$rules" 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*)
+Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)
+Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*)' "$name pre-approves exactly test-env.sh write, clear and show" ;;
+    *) assert_eq "$rules" "" "$name pre-approves no test-env.sh rule" ;;
+  esac
+  while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    # a rule that is a prefix of the script path itself (test-env.sh:*, scripts/:*, ...) covers every subcommand
+    case '${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh' in "$rule"*) nok "$name: rule '$rule' covers every test-env.sh subcommand" ;; *) ok ;; esac
+  done <<EOF
+$(sed -n 's/^allowed-tools: //p' "$cmdfile" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(//; s/\)$//; s/:?\*$//')
+EOF
+done
+# The agents' rule: one sentence, identical in the executor, the tester and implement-prd (its section and the wrap-up suite).
+rule='**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project'"'"'s test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.'
+for f in agents/prd-executor.md agents/prd-tester.md; do
+  assert_contains "$(cat "$P/$f")" "$rule" "$f carries the test env rule"
+done
+tes="$(sed -n '/^## Test env file/,/^## Test baseline/p' "$P/commands/implement-prd.md")"
+wu="$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")"
+assert_contains "$tes" "$rule" "implement-prd's Test env file section carries the rule"
+assert_contains "$wu" "$rule" "the wrap-up suite carries the rule"
+assert_eq "$(grep -rnE 'export ASDLC_|env ASDLC_|ASDLC_TEST_[A-Z_]+=[^ ]+ [a-z]' "$P/commands" "$P/agents" || true)" "" "no command or agent exports or prefixes an ASDLC_ variable"
+# implement-prd: write after the claim and before the baseline, in Execute and Pipeline modes.
+assert_contains "$ip" '## Test env file (Execute and Pipeline modes)' "implement-prd has a Test env file section"
+bc_h="$(grep -n '^## Build claim' "$P/commands/implement-prd.md" | cut -d: -f1)"
+te_h="$(grep -n '^## Test env file' "$P/commands/implement-prd.md" | cut -d: -f1)"
+tb_h="$(grep -n '^## Test baseline' "$P/commands/implement-prd.md" | cut -d: -f1)"
+if [ -n "$bc_h" ] && [ -n "$te_h" ] && [ -n "$tb_h" ] && [ "$bc_h" -lt "$te_h" ] && [ "$te_h" -lt "$tb_h" ]; then ok; else nok "the sections run Build claim, Test env file, Test baseline"; fi
+ex="$(sed -n '/^## Execute mode/,/^## Pipeline mode/p' "$P/commands/implement-prd.md")"
+c_ln="$(printf '%s\n' "$ex" | grep -n 'Take the \*Build claim\* below' | head -n1 | cut -d: -f1)"
+w_ln="$(printf '%s\n' "$ex" | grep -n 'Write the \*Test env file\* below' | head -n1 | cut -d: -f1)"
+b_ln="$(printf '%s\n' "$ex" | grep -n 'Run the \*Test baseline\* below' | head -n1 | cut -d: -f1)"
+if [ -n "$c_ln" ] && [ -n "$w_ln" ] && [ -n "$b_ln" ] && [ "$c_ln" -lt "$w_ln" ] && [ "$w_ln" -lt "$b_ln" ]; then ok; else nok "Execute writes the test env file after the claim and before the baseline (claim $c_ln, write $w_ln, baseline $b_ln)"; fi
+assert_contains "$(sed -n '/^## Pipeline mode/,/^## Build claim/p' "$P/commands/implement-prd.md")" 'Take the *Build claim* below.
+   Write the *Test env file* below. Then run the *Test baseline* below.' "Pipeline writes it after the claim and before the baseline"
+assert_contains "$tes" 'run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>`.' "the section runs write"
+assert_contains "$tes" 'Exit 10 or 2 → report what it says, release the build claim (no `clear`: this run wrote nothing) and STOP.' "a failed write releases and stops"
+assert_contains "$tes" 'A fourth line starting
+    `warn:` → repeat it once, as it is, and go on.' "the warning is relayed, once"
+assert_contains "$tes" 'the caller wrote the file and clears it, so never run `test-env.sh write` or
+  `clear` in this run.' "--claimed: the caller writes and clears"
+# implement-prd: clear at every release point and at the wrap-up.
+bc="$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")"
+assert_contains "$bc" 'every one of these releases runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` just before it.' "every release point clears first"
+assert_contains "$(sed -n '/^## Test baseline/,/^## Build loop/p' "$P/commands/implement-prd.md")" 'Every STOP in this section clears the test env file and releases the build claim first' "the baseline stops clear"
+assert_contains "$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")" '`--claimed`, clear the test env file and release the build claim.' "the environment TEST FAIL stop clears"
+assert_contains "$wu" 'Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim' "the wrap-up clears, then releases"
+assert_contains "$ip" 'once its test env file is written, it clears the file just before each release.' "the Rules say so"
+# jira-run: write after the claim, the cap check and next-slice, after start-branch, before implement-prd.
+wr_ln="$(grep -n 'scripts/test-env.sh write <plan>`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+cl_ln="$(grep -n 'plan-state.sh claim <plan> build`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+cq_ln="$(grep -n 'review-queue.sh` again' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+ns_ln="$(grep -n 'run-state.sh next-slice <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+sb_ln="$(grep -n 'run-state.sh start-branch <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+ip_ln="$(grep -n 'Run `/asdlc:implement-prd <plan> --execute --claimed`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+if [ -n "$wr_ln" ] && [ -n "$cl_ln" ] && [ -n "$cq_ln" ] && [ -n "$ns_ln" ] && [ -n "$sb_ln" ] && [ -n "$ip_ln" ] \
+   && [ "$cl_ln" -lt "$wr_ln" ] && [ "$cq_ln" -lt "$wr_ln" ] && [ "$ns_ln" -lt "$wr_ln" ] && [ "$sb_ln" -lt "$wr_ln" ] && [ "$wr_ln" -lt "$ip_ln" ]; then ok
+else nok "jira-run writes the test env file (line '$wr_ln') after the claim, the cap, next-slice and start-branch, and before implement-prd (line '$ip_ln')"; fi
+assert_contains "$jr" 'report "<KEY>: test env not written — <what it
+     says>"; *Release the plan*, next plan.' "a failed write goes to Release the plan"
+assert_contains "$jr" 'it neither writes nor clears the
+   test env file' "jira-run says implement-prd --claimed leaves the file to it"
+# jira-run: Release the plan clears, then releases, on every path.
+rel="$(sed -n '/^### Release the plan/,/^## Phase B/p' "$P/commands/jira-run.md")"
+rc_ln="$(printf '%s\n' "$rel" | grep -n 'scripts/test-env.sh clear`' | head -n1 | cut -d: -f1)"
+rr_ln="$(printf '%s\n' "$rel" | grep -n 'scripts/plan-state.sh release <plan>`' | head -n1 | cut -d: -f1)"
+if [ -n "$rc_ln" ] && [ -n "$rr_ln" ] && [ "$rc_ln" -lt "$rr_ln" ]; then ok; else nok "Release the plan clears the test env file (line '$rc_ln') before it releases (line '$rr_ln')"; fi
+assert_contains "$rel" 'Every way out of a plan this session claimed ends here, once. First clear the test env file:' "every path clears"
+assert_contains "$rel" 'never delete or edit the file yourself' "the file is never removed by hand"
+# The tester: the baseline records the key and port; the UI is served on ASDLC_TEST_PORT.
+ts="$(cat "$P/agents/prd-tester.md")"
+assert_contains "$ts" 'the line `Test env: <ASDLC_RUN_KEY>, port <ASDLC_TEST_PORT>` read from `<tree>/.asdlc/test.env`, or `Test env: none`' "the baseline records the key and port"
+assert_contains "$ts" '`<port>` is its `ASDLC_TEST_PORT`: pass it as the dev server'"'"'s port argument' "the UI is served on ASDLC_TEST_PORT, as an argument"
+assert_contains "$ts" 'never as a variable prefix, and screenshot only that port.' "never a prefix; screenshots on that port only"
+assert_contains "$(cat "$SHARED/test-env.sh")" '#   and a fourth, "warn: ...", when another build claim is held in this checkout' "test-env.sh documents the baseline warning"
 finish

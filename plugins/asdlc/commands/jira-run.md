@@ -1,7 +1,7 @@
 ---
 description: Execute approved Jira plans, then plan new tickets (batched, file-based approval)
 argument-hint: "[PROJECT] | --key K (since 1.13.0: builds and plans only K) | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
 ---
 
 # /asdlc:jira-run
@@ -151,11 +151,17 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
      session is building in this checkout (parallel builds need asdlc 1.15.0)"; *Release the plan*; stop Phase A and go on to
      Phase B, which still plans.
    - `start-branch`, any other non-zero exit (2 refusal, 1 git failure) → report what it says; *Release the plan*, next plan.
+   - `start-branch` exit 0 → write the build's test env file, `<tree>/.asdlc/test.env` (`<tree>` is the repository root):
+     `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>`. It runs here, after *Claim the plan* and its cap check, once
+     `next-slice` has fixed the slice, and before implement-prd's test baseline. It prints `path:`, `key:` and `port:` lines;
+     report a fourth line starting `warn:` once, as it is. Exit 10 or 2 → report "<KEY>: test env not written — <what it
+     says>"; *Release the plan*, next plan.
 2. Move the ticket to In Progress (under `mcp`, use the "Transition" of "Jira over MCP"):
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :in-progress`. A failed move (exit 1, or exit 3
    `NOT MOVED`) → report "<KEY>: not moved", with what it printed, and go on with step 3; never mark the plan `failed` for it.
 3. Run `/asdlc:implement-prd <plan> --execute --claimed` (Skill tool). `--claimed` tells it that this session already holds the
-   plan's build claim: it checks the claim is `mine` and never claims or releases it. It re-runs the gate and itself sets the
+   plan's build claim: it checks the claim is `mine` and never claims or releases it, and it neither writes nor clears the
+   test env file (you do: step 1 and *Release the plan*). It re-runs the gate and itself sets the
    plan to `executing`; you don't set it. It runs only the current slice's tasks and leaves the plan `executing`
    (you set `waiting` or `done` in step 6, once the PR exists). On a resumed plan it skips the tasks its Progress
    section already shows as passed.
@@ -238,7 +244,11 @@ earlier in this run posts a comment on the PR. Never Read the brief or the diff;
 Then go on to step 6 of *Run a plan*.
 
 ### Release the plan
-Every way out of a plan this session claimed ends here, once: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`.
+Every way out of a plan this session claimed ends here, once. First clear the test env file:
+`${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`. It removes the file only when this session's build wrote it, or no
+live build owns it, so a test run after the build never reads a stale key; it prints "cleared …" or "nothing to clear …".
+Exit 10 (the file belongs to another session's live build) or 2 → report "<KEY>: test env file left — <what it says>" and
+go on; never delete or edit the file yourself. Then release: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`.
 It removes only this session's own claim. Exit 10 → another session holds the claim: report "<KEY>: claim held by <label>,
 not released" and go on; never run `force-release`: only the user runs it. Then go to the next plan, or to Phase B where the
 path stops Phase A. Never release a plan that reached step 4 before step 6 has set it `waiting` or `done`: until then it is
@@ -252,6 +262,7 @@ The paths that reach it:
 - `UNCHECKED`: the *Stale check*, exit 21.
 - stale-check exit 2: the *Stale check*.
 - every `start-branch` exit other than 0: step 1; 12 (stops Phase A), 13, 14, 15, 10, 18 (another session is building in this checkout; stops Phase A), 2 and 1.
+- test env not written: step 1, `test-env.sh write` exit 10 or 2.
 - gate failure: step 3, implement-prd stopped at its gate or its claim check.
 - one build per checkout: step 3, "another session is building <ID> in this checkout" (stops Phase A).
 - `BASELINE ENVIRONMENT`: step 3.
