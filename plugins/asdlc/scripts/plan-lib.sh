@@ -20,6 +20,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A temp file for a new copy of the plan, made in the plan's own directory: the mv that replaces
+# the plan is then a rename inside one directory (atomic, never a copy across file systems), and no
+# write depends on TMPDIR. The name starts with a dot and does not end .plan.md, so no plans/*.plan.md
+# glob ever sees it; the EXIT trap above removes it on every exit path.
+plan_tmp() { mktemp "$(dirname "$plan")/.$(basename "$plan").tmp.XXXXXX"; }
+
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}';
         else shasum -a 256 | awk '{print $1}'; fi; }
 
@@ -147,7 +153,7 @@ read_fingerprint() {  # <file>
 # Replace one header line and bump "updated". Values go into awk through ENVIRON, not -v,
 # because -v expands backslash escapes ('a\nb' would inject a header line).
 write_field() {  # <field> <val>
-  local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; otmp="$(mktemp)"
+  local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; otmp="$(plan_tmp)"
   K="$1:" V="$2" NOW="$now" awk '
     NR==1 {inb=1; print; next}
     inb && /^-->[ \t]*$/ {inb=0; print; next}
@@ -174,7 +180,7 @@ restore_approved() {
   [ "$STATE" = "$want" ] || return 2
   [ -n "$CUR_HASH" ] && [ "$CUR_HASH" = "$STORED_HASH" ] || return 11
   for e in "$@"; do edits="$edits$e"$'\n'; done
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; otmp="$(mktemp)"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; otmp="$(plan_tmp)"
   EDITS="status=approved"$'\n'"$edits" LOGL="$logl" NOW="$now" awk '
     BEGIN { n = split(ENVIRON["EDITS"], L, "\n")
             for (i = 1; i <= n; i++) { if (L[i] == "") continue; p = index(L[i], "="); k = substr(L[i], 1, p - 1); V[k] = substr(L[i], p + 1); want[k] = 1 } }

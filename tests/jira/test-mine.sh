@@ -63,6 +63,10 @@ assert_eq "$CODE" "2" "exit"
 
 # ---- over the Atlassian MCP -----------------------------------------------------------------
 HOOK="$ROOT/plugins/asdlc/hooks/mcp-capture.sh"; MS=fixture_atlassian; export ASDLC_JIRA_MCP_SERVER="$MS"
+# The session the scripts see (never the developer's own; $$ stands in for the claude process). A search
+# request lives in that session's slot, plans/.mcp/search/<session>/.
+SESS=mine-session-a; export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID="$SESS"
+SR="plans/.mcp/search/$SESS/request.json"
 SEARCH_JQL='project = "PROJ" AND assignee = currentUser() AND status in ("To Do") ORDER BY created ASC'
 search_resp() {  # [hasNextPage true|false] [count]: a searchJiraIssuesUsingJql response, issue fields in the verified shape
   jq -nc --argjson more "${1:-false}" --argjson n "${2:-2}" '
@@ -88,7 +92,7 @@ assert_eq "$(jq -r '.tool' <<<"$OUT")" "mcp__${MS}__searchJiraIssuesUsingJql" "t
 assert_eq "$(jq -r '.args.jql' <<<"$OUT")" "$SEARCH_JQL" "jql"
 assert_eq "$(jq -c '.args | [.cloudId, .fields, .maxResults]' <<<"$OUT")" '["example.atlassian.net",["summary","status","priority","issuetype","labels"],40]' "args"
 assert_not_contains "$OUT" "description" "no description requested"
-R=plans/.mcp/search/request.json; assert_file "$R"
+R="$SR"; assert_file "$R"
 assert_eq "$(jq -r '[.v, .kind, .server, (.nonce | length), (.expires_epoch - .created_epoch), .jql] | map(tostring) | join("|")' "$R")" "1|search|$MS|24|600|$SEARCH_JQL" "request"
 run "$S/jira-mine.sh" --mcp-args --key proj-1,PROJ-2 --sprint active
 assert_eq "$(jq -r '.args.jql' <<<"$OUT")" 'key in ("PROJ-1","PROJ-2") ORDER BY created ASC' "selection flags build the JQL"
@@ -122,19 +126,47 @@ t "--from-mcp: no capture, an expired request, another selection, a stale or for
 sandbox; run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "no request"
 run "$S/jira-mine.sh" --mcp-args >/dev/null; run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "request, no capture"; assert_contains "$ERR" "no valid capture" "message"
 search_call "$(search_resp false 1)"; run "$S/jira-mine.sh" --from-mcp --key PROJ-1; assert_eq "$CODE" "1" "another selection"; assert_contains "$ERR" "different selection" "message"
-assert_file plans/.mcp/search/request.json
-jq '.expires_epoch = (now | floor) - 5' plans/.mcp/search/request.json > "$SB/r" && mv "$SB/r" plans/.mcp/search/request.json
+assert_file "$SR"
+jq '.expires_epoch = (now | floor) - 5' "$SR" > "$SB/r" && mv "$SB/r" "$SR"
 run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "expired"; assert_contains "$ERR" "has expired" "message"
 sandbox; run "$S/jira-mine.sh" --mcp-args >/dev/null; search_call "$(search_resp false 1)"
-cap="$(ls plans/.mcp/search/cap-*.json)"
+cap="$(ls plans/.mcp/search/$SESS/cap-*.json)"
 jq '.nonce = "ffffffffffffffffffffffff"' "$cap" > "$SB/c" && mv "$SB/c" "$cap"
 run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "another request's nonce"
-jq '.nonce = "'"$(jq -r .nonce plans/.mcp/search/request.json)"'" | .captured_epoch -= 60' "$cap" > "$SB/c" && mv "$SB/c" "$cap"
+jq '.nonce = "'"$(jq -r .nonce "$SR")"'" | .captured_epoch -= 60' "$cap" > "$SB/c" && mv "$SB/c" "$cap"
 run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "a capture older than the request"
 jq '.captured_epoch += 60 | .tool_name = "mcp__other__searchJiraIssuesUsingJql"' "$cap" > "$SB/c" && mv "$SB/c" "$cap"
 run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "another server's capture"
 sandbox; run "$S/jira-mine.sh" --mcp-args >/dev/null; mkdir -p "$SB/elsewhere"; rm -rf plans/.mcp/search; ln -s "$SB/elsewhere" plans/.mcp/search
 run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "a symlinked search directory"
 run "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "1" "a symlinked search directory is refused when opening"
+sandbox; run "$S/jira-mine.sh" --mcp-args >/dev/null; mkdir -p "$SB/elsewhere"; rm -rf "plans/.mcp/search/$SESS"; ln -s "$SB/elsewhere" "plans/.mcp/search/$SESS"
+run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "1" "a symlinked session slot"
+run "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "1" "a symlinked session slot is refused when opening"
+assert_eq "$(ls "$SB/elsewhere" | wc -l | tr -d ' ')" "0" "nothing written through the slot link"
+
+t "the search slot is the session's: outside a session both forms refuse (exit 2) and nothing is written"
+sandbox
+nosess() { run env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ASDLC_SESSION_COMM=no-such-session-process "$@"; }
+nosess "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "2" "--mcp-args"; assert_contains "$ERR" "no Claude Code session" "message"
+assert_eq "$OUT" "" "no call printed"; [ ! -e plans ] && ok || nok "a request was written without a session"
+nosess "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "2" "--from-mcp"; assert_contains "$ERR" "no Claude Code session" "message"
+run env CLAUDE_CODE_SESSION_ID='a/../b' "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "2" "a malformed session id"
+[ ! -e plans ] && ok || nok "a malformed session id wrote a request"
+run env -u CLAUDE_CODE_SESSION_ID CLAUDE_PID=$$ ASDLC_SESSION_COMM=no-such-session-process "$S/jira-mine.sh" --mcp-args
+assert_eq "$CODE" "0" "no id but a live session pid"; [ -f "plans/.mcp/search/pid-$$/request.json" ] && ok || nok "the pid-<pid> slot"
+
+t "two sessions search at once: neither request is dropped, each reads its own"
+sandbox
+run "$S/jira-mine.sh" --mcp-args; A="$OUT"
+run env CLAUDE_CODE_SESSION_ID=mine-session-b "$S/jira-mine.sh" --mcp-args --key PROJ-2; B="$OUT"
+assert_file "$SR"; assert_file plans/.mcp/search/mine-session-b/request.json
+assert_eq "$(jq -r .jql "$SR")" "$SEARCH_JQL" "A's request kept its selection"
+search_call "$(search_resp false 2)"
+search_call "$(search_resp false 1 | jq -c '.issues.nodes[0].key = "PROJ-2"')" 'key in ("PROJ-2") ORDER BY created ASC'
+run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "0" "A reads"; assert_eq "$(jq -c '[.[].key]' <<<"$OUT")" '["PROJ-1","PROJ-2"]' "A's list"
+run env CLAUDE_CODE_SESSION_ID=mine-session-b "$S/jira-mine.sh" --from-mcp --key PROJ-2
+assert_eq "$CODE" "0" "B reads"; assert_eq "$(jq -c '[.[].key]' <<<"$OUT")" '["PROJ-2"]' "B's list"
+[ ! -e plans/.mcp ] && ok || nok "both used up"
 
 finish

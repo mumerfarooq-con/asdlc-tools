@@ -12,6 +12,8 @@
 #   jira-mine.sh --mcp-args <selection>         # opens a search request, prints the one call to make
 #   jira-mine.sh --from-mcp <selection>         # same JSON as above, from the captured search
 #                                               #   (the selection must be the one given to --mcp-args)
+#   The request is the calling session's own (plans/.mcp/search/<session>/), so two sessions can search
+#   at once; outside a Claude Code session (no CLAUDE_CODE_SESSION_ID, no claude process) both refuse.
 # Shared options: --conf <file> | --fixtures <dir>
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -77,22 +79,32 @@ LIST_JQ='[.issues[] | {
   }]'
 MCP_FIELDS="summary,status,priority,issuetype,labels"
 MCP_MAX=40
+# The search request slot of this session: plans/.mcp/search/<session>. No session, no slot (exit 2):
+# a shared fallback slot would let two sessions overwrite each other's request.
+search_slot() {
+  local sid
+  sid="$(asdlc_session_id)" || {
+    echo "no Claude Code session found (CLAUDE_CODE_SESSION_ID is unset or malformed and no claude process runs this script); a search over MCP is filed per session, so run it from a Claude Code session" >&2
+    exit 2; }
+  SDIR="plans/.mcp/search/$sid"
+}
 
 if [ "$MCP" = args ]; then
-  # Opens plans/.mcp/search/request.json (jira/README.md, "Capture protocol") and prints the one call the model may make.
+  # Opens plans/.mcp/search/<session>/request.json (jira/README.md, "Capture protocol") and prints the one call the model may make.
   # The capture hook stores the response and hands the model a receipt, so no ticket text is read.
   server="$(asdlc_mcp_server)" || exit 2
   host="$(asdlc_mcp_cloud)" || exit 1
+  search_slot
   extra="$(jq -nc --arg cloud "$host" --arg jql "$JQL" --arg f "$MCP_FIELDS" --argjson max "$MCP_MAX" \
         '{cloud_id: $cloud, jql: $jql, fields: ($f | split(",")), maxResults: $max}')"
-  mcp_request_open plans/.mcp/search search "$server" "$extra" || asdlc_die "$MCP_WHY"
-  jq -nc --arg t "mcp__${server}__searchJiraIssuesUsingJql" --arg cloud "$host" --slurpfile r plans/.mcp/search/request.json \
+  mcp_request_open "$SDIR" search "$server" "$extra" || asdlc_die "$MCP_WHY"
+  jq -nc --arg t "mcp__${server}__searchJiraIssuesUsingJql" --arg cloud "$host" --slurpfile r "$SDIR/request.json" \
     '{tool: $t, args: {cloudId: $cloud, jql: $r[0].jql, fields: $r[0].fields, maxResults: $r[0].maxResults}}'
   exit 0
 fi
 
 if [ "$MCP" = from ]; then
-  dir=plans/.mcp/search; req="$dir/request.json"
+  search_slot; dir="$SDIR"; req="$dir/request.json"
   mcp_request_load "$req" "MCP search request" search "with jira-mine.sh --mcp-args <selection>" || { echo "$MCP_WHY" >&2; exit 1; }
   [ "$(jq -r --arg j "$JQL" '.jql == $j' "$req" 2>/dev/null)" = true ] ||
     { echo "the open MCP search request is for a different selection; give --from-mcp the selection --mcp-args got" >&2; exit 1; }
@@ -101,7 +113,7 @@ if [ "$MCP" = from ]; then
   resp="$(mktemp)"; trap 'rm -f "$resp"' EXIT
   jq -c '.response | {issues: .issues.nodes, more: (.issues.pageInfo.hasNextPage == true)}' "$best" > "$resp" 2>/dev/null ||
     { echo "could not read the search capture" >&2; exit 1; }
-  rm -f "$req" "$dir"/cap-*.json; rmdir "$dir" plans/.mcp 2>/dev/null || true
+  rm -f "$req" "$dir"/cap-*.json; rmdir "$dir" plans/.mcp/search plans/.mcp 2>/dev/null || true
   if [ "$(jq -r '.more' "$resp")" = true ]; then
     echo "warn: more than $MCP_MAX tickets match; only the first $MCP_MAX are listed. Narrow the selection (--key, --status, --sprint)." >&2
   fi

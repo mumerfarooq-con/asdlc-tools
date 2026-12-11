@@ -47,7 +47,8 @@ in step 5; every other change to it is the planner's.
    (writes the header block, `status: pending` plus a hash of the plan, and adds an empty Progress
    section after a `<!-- asdlc:progress -->` line. The hash covers only what's above that line, so
    what a run logs there never voids the approval. Stamp adds that line itself and refuses a plan
-   that already contains one, so the plan must not have it).
+   that already contains one, so the plan must not have it). Exit 10 → another Claude Code session holds this plan's
+   claim (it names the holder): report it and STOP; nothing was stamped.
 9. **Approval stop:** tell the user the plan is written and awaiting their approval, and what to do:
    - read the plan;
    - answer each open question in the file: `- [x] <question> -> Answer: <answer>`;

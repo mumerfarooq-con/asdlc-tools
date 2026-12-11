@@ -9,6 +9,7 @@ ASDLC_JIRA_HOME="$(dirname "$ASDLC_JIRA_SCRIPTS")"
 # The plugin's shared scripts (plan-state.sh): absolute, so no caller keeps a ../ path in use.
 ASDLC_SHARED_SCRIPTS="$(cd "$ASDLC_JIRA_HOME/../scripts" && pwd)"
 . "$ASDLC_SHARED_SCRIPTS/worktree-lib.sh"   # asdlc_linked_worktree
+. "$ASDLC_SHARED_SCRIPTS/session-lib.sh"    # asdlc_session_id (the search request slot)
 
 # Keys a project's .asdlc/jira.conf may set. The file is parsed, never sourced,
 # and anything outside this list is ignored with a warning, so a committed
@@ -143,13 +144,14 @@ asdlc_refuse_test_modes() {  # <what>
   fi
 }
 
-# /asdlc:jira-run keeps its plans and lock in the main checkout, so run-state.sh lock and
+# /asdlc:jira-run keeps its plans, claims and run registrations in the main checkout (D-P6: plan
+# worktrees are only driven from there), so run-state.sh lock and
 # start-branch and every jira-setup.sh subcommand stop in a linked worktree. Never call this from
 # asdlc_init or asdlc_load_conf: /asdlc:ship and /asdlc:merged read the config from a worktree.
 # Call after asdlc_init. Exits 2 with one line on stderr.
 asdlc_refuse_worktree() {  # <what>
   if asdlc_linked_worktree; then
-    echo "$1: refused: this is a git worktree ($ASDLC_WT_TOP); /asdlc:jira-run keeps its plans and lock in the main checkout. Run it from $ASDLC_MAIN_CHECKOUT, with worktree isolation off." >&2
+    echo "$1: refused: this is a git worktree ($ASDLC_WT_TOP); /asdlc:jira-run keeps its plans, plan claims and run registrations in the main checkout. Run it from $ASDLC_MAIN_CHECKOUT, with worktree isolation off. To work on several plans at once (the parallel flow), start more Claude Code sessions in the main checkout: each run claims its own plan, and plan worktrees are driven from there." >&2
     exit 2
   fi
 }
@@ -399,8 +401,10 @@ asdlc_rest_ready() { [ -n "${ASDLC_FIXTURES:-}" ] || { [ -n "${JIRA_EMAIL:-}" ] 
 # the server name) are per install, so they come from the user's environment, never from the
 # repo's config. The only profile shipped is "test" (synthetic tool names); it is refused unless
 # ASDLC_ALLOW_TEST_BB_PROFILE=1, because it names no real server.
-# The call is opened with a request (plans/.mcp/bb/request.json); the capture hook stores only the
-# PR id and URL of the answer, and the --from-mcp scripts print them: "<id> <url>".
+# The call is opened with a request in a slot of its own, plans/.mcp/bb/<slot>/request.json: pr-<id>
+# for a comment on PR <id>, open-<branch slug> for opening a PR from that branch (it has no id yet),
+# so calls for different PRs never share a request. The capture hook stores only the PR id and URL
+# of the answer, and the --from-mcp scripts print them: "<id> <url>".
 
 # Check BB_TRANSPORT and, for mcp, the server and profile. Sets BBM_SERVER and BBM_PROFILE_FILE.
 # Prints the reason and returns 1 when mcp cannot be used.
@@ -431,10 +435,32 @@ asdlc_bb_mcp_check() {
   BBM_PROFILE_FILE="$pf"
 }
 
-# Open a request for <op> (open_pr|pr_comment) with the placeholder values in <vars-json>, and print
-# the one call to make: {"tool":"mcp__<server>__<tool>","args":{...}}. Dies on a bad setup.
-asdlc_bb_mcp_open() {  # <op> <vars-json>
-  local op="$1" vars="$2" dir=plans/.mcp/bb args extra
+# The slot names. pr-<id> takes a PR id (digits). open-<slug> takes the source branch: its
+# [A-Za-z0-9._-] form, with leading and trailing - and . dropped and a checksum of the branch added
+# when anything was changed, so two branches never share a slot. An empty slug is refused (exit 2).
+asdlc_bb_slot_pr() {  # <pr-id>
+  [[ $1 =~ ^[0-9]{1,18}$ ]] || { echo "pr-id must be a number" >&2; exit 2; }
+  printf 'pr-%s' "$1"
+}
+asdlc_bb_slot_open() {  # <source-branch>
+  local b="$1" s
+  s="$(printf '%s' "$b" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | LC_ALL=C sed -E 's/^[-.]+//; s/[-.]+$//' | cut -c1-64)"
+  [ -n "$s" ] || { echo "the source branch gives an empty slot name; name a branch with letters or digits" >&2; exit 2; }
+  [ "$s" = "$b" ] || s="$s-$(printf '%s' "$b" | cksum | cut -d' ' -f1)"
+  printf 'open-%s' "$s"
+}
+# A slot name as the two functions above print it; anything else is refused.
+asdlc_bb_slot_ok() {  # <slot>
+  [[ $1 =~ ^(pr-[0-9]{1,18}|open-[A-Za-z0-9._-]{1,80})$ ]] || { echo "not a Bitbucket request slot: $1" >&2; return 1; }
+}
+
+# Open a request for <op> (open_pr|pr_comment) in plans/.mcp/bb/<slot> with the placeholder values in
+# <vars-json>, and print the one call to make: {"tool":"mcp__<server>__<tool>","args":{...}}. Only
+# that slot's earlier request and captures are dropped. Dies on a bad setup.
+asdlc_bb_mcp_open() {  # <slot> <op> <vars-json>
+  local slot="$1" op="$2" vars="$3" dir args extra
+  asdlc_bb_slot_ok "$slot" || exit 2
+  dir="plans/.mcp/bb/$slot"
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = mcp ] || { echo "BB_TRANSPORT is rest: the --mcp-args and --from-mcp options need BB_TRANSPORT=mcp" >&2; exit 2; }
   [ -n "$BB_WORKSPACE" ] || asdlc_die "BB_WORKSPACE is not set in $ASDLC_CONF_FILE"
@@ -450,10 +476,13 @@ asdlc_bb_mcp_open() {  # <op> <vars-json>
   jq -c '{tool: ("mcp__" + .server + "__" + .tool), args: .args}' "$dir/request.json"
 }
 
-# Read the capture of the open <op> request and print "<id> <url>" (the REST contract); the request
-# and captures are used up. Returns 1 with the reason on stderr when there is nothing valid.
-asdlc_bb_mcp_take() {  # <op>
-  local op="$1" dir=plans/.mcp/bb best out
+# Read the capture of the open <op> request in plans/.mcp/bb/<slot> and print "<id> <url>" (the REST
+# contract); that slot's request and captures are used up. Returns 1 with the reason on stderr when
+# there is nothing valid.
+asdlc_bb_mcp_take() {  # <slot> <op>
+  local slot="$1" op="$2" dir best out
+  asdlc_bb_slot_ok "$slot" || return 1
+  dir="plans/.mcp/bb/$slot"
   asdlc_bb_mcp_check || return 1
   [ "$BB_TRANSPORT" = mcp ] || { echo "BB_TRANSPORT is rest: the --mcp-args and --from-mcp options need BB_TRANSPORT=mcp" >&2; return 1; }
   mcp_request_load "$dir/request.json" "Bitbucket MCP request" bb "with --mcp-args" || { echo "$MCP_WHY" >&2; return 1; }
@@ -463,6 +492,6 @@ asdlc_bb_mcp_take() {  # <op>
   [ -n "$best" ] || { echo "no valid capture under the open Bitbucket MCP request (make the call --mcp-args printed, with exactly those args)" >&2; return 1; }
   out="$(jq -r '"\(.response.id) \(.response.url // "")"' "$best" 2>/dev/null)" || { echo "could not read the capture" >&2; return 1; }
   if [ "$op" = open_pr ] && [ "${out#* }" = "" ]; then echo "the capture holds no PR URL (check response.url in the profile)" >&2; return 1; fi
-  rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" 2>/dev/null || true
+  rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" plans/.mcp/bb plans/.mcp 2>/dev/null || true
   printf '%s\n' "$out"
 }

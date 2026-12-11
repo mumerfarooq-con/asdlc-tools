@@ -3,6 +3,9 @@
 # the missing-config hint, and find-branch/find-pr from a worktree.
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"; JC="$S/jira-conf.sh"; JS="$S/jira-setup.sh"
+# lock registers the calling session: one synthetic session (this shell), never the real one's values.
+export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="wt000000-test-session"
+unset ASDLC_SESSION_COMM
 
 # A parent directory (mktemp -d, resolved, cleaned up) holding <parent>/main: a repo with one commit
 # on main and the test config. $1 = tracked|untracked says whether the config is committed.
@@ -65,7 +68,8 @@ mkdir -p "$P/b-wt/.asdlc"; cp "$M/.asdlc/jira.conf" "$P/b-wt/.asdlc/jira.conf"
 assert_eq "$(probe "$P/b-wt")" "1:" "bare layout worktree"
 cd "$P/b-wt"
 run "$RS" lock; assert_eq "$CODE" "0" "lock in the bare layout"; ID="$OUT"
-assert_file "$P/b-wt/plans/.jira-run.lock/owner"
+assert_file "$P/b-wt/plans/.jira-run.lock/version"
+assert_file "$P/b-wt/plans/.runs/wt000000-test-session/owner"
 run "$RS" unlock "$ID"; assert_eq "$CODE" "0" "unlock in the bare layout"
 run "$JS" check; case "$ERR" in *"git worktree"*) nok "jira-setup refused the bare layout: $ERR" ;; *) ok ;; esac
 [ "$CODE" != 2 ] && ok || nok "jira-setup exit 2 in the bare layout"
@@ -84,7 +88,10 @@ t "case 5: in a worktree, lock refuses and writes nothing in either checkout"
 cd "$P/wt"
 run "$RS" lock; assert_eq "$CODE" "2" "exit"
 assert_contains "$ERR" "git worktree"; assert_contains "$ERR" "$M" "names the main checkout"
+assert_contains "$ERR" "parallel flow" "names the parallel flow (D-P6)"
+assert_contains "$ERR" "start more Claude Code sessions in the main checkout" "says how to run in parallel"
 [ ! -e "$P/wt/plans/.jira-run.lock" ] && [ ! -e "$M/plans/.jira-run.lock" ] && ok || nok "a lock was written"
+[ ! -e "$P/wt/plans/.runs" ] && [ ! -e "$M/plans/.runs" ] && ok || nok "a run was registered"
 
 t "case 5: start-branch refuses and leaves the branch and the plan unchanged"
 plan_in "$P/wt" PROJ-5

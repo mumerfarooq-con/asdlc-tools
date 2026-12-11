@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
-argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
+argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed]
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -14,6 +14,9 @@ if more than one is present, say so and STOP.
 - `--plan-only`   → **Plan-only mode** (arg is a PRD).
 - no mode flag    → **Execute mode** if the arg ends in `.plan.md`, otherwise **Plan-only mode** (arg is a PRD).
   Without a flag nothing is built from a plan nobody approved: Execute's gate refuses one.
+
+`--claimed` is not a mode flag. The caller (`/asdlc:jira-run`) passes it when this session already holds the plan's build
+claim; see *Build claim* below.
 
 You coordinate only — route all planning, coding, review, and testing through subagents to keep your context small.
 
@@ -31,13 +34,16 @@ the command with `--pipeline` themselves.
      say "approve it with `/asdlc:plan approve <ID>`, then run this again". `WAITING` means an earlier slice's PR is still open: after it
      merges, `run-state.sh next-slice <plan>` (or `/asdlc:jira-run`) moves the plan to its next slice. On `INVALID`, relay the problems and say
      the plan was written before 1.3.0 or is incomplete, and must be re-planned (`/asdlc:plan replan <ID>`,
-     then `/asdlc:implement-prd <prd>`). Never implement a plan that is not RUNNABLE and VALID.
+     then `/asdlc:implement-prd <prd>`). On `EXECUTING`, also run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`:
+     `live <label> <host>` or `other-host <label> <host>` means session `<label>` is building it now, so say so; otherwise
+     a crashed run left it, and `plan-state.sh reset-executing <plan>` (or `/asdlc:jira-run --reset-executing`) puts it back to approved. Never implement a plan that is not RUNNABLE and VALID.
    - If `plan-state.sh get <plan> ticket_fingerprint` prints a value, warn the user, without stopping:
      "this plan records a ticket fingerprint and no stale check ran; use `/asdlc:jira-run` to check
      the ticket first." Then continue.
    - Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice <plan>`. It prints `SLICE <k>/<n> tasks <list|all>`: the slice
      to run now (`all` = the plan has no `## PR slices` section, so every task). Keep `<k>`, `<n>` and the task list.
      A non-zero exit → report it and STOP.
+   - Take the *Build claim* below.
    - Run the *Test baseline* below. `BASELINE ENVIRONMENT` → STOP there: the plan is still approved.
 2. **Start:** run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status executing`.
    This command owns that transition, so the caller never sets it first. If it refuses, report why and STOP.
@@ -70,14 +76,33 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
    "answer the open questions in the plan file (and resolve any critic blocker), then either approve it with `/asdlc:plan approve <ID>`
    and run it with `--execute`, or build it unapproved with `/asdlc:implement-prd ./plans/<ID>.plan.md --pipeline`". STOP.
    `VALID` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>`: a task whose line says `TEST PASS` is finished —
-   skip it (a fresh plan has no lines). Restart every other task from the executor. Then run the *Test baseline* below.
+   skip it (a fresh plan has no lines). Restart every other task from the executor. Take the *Build claim* below.
+   Then run the *Test baseline* below.
 3. **Execute → Review → Test loop** — run the *Build loop* below on every task above the plan's progress line, in dependency order.
    A `## PR slices` section is ignored here: every slice is built on the current branch.
 4. **Wrap up** — the *Wrap-up* below, for all tasks. Say "built with `--pipeline`: nobody approved this plan". If
    `plan-state.sh slice <plan>` prints `SLICE <k>/<n>` with `<n>` above 1, also say "the plan lists <n> PR slices; all were built on this branch".
    Leave the status `pending`.
 
+## Build claim (Execute and Pipeline modes)
+A build holds this session's claim on the plan (`plans/<ID>/.run.lock`), so no other Claude Code session builds, resets or
+writes the plan meanwhile. Take it after the gate and before the *Test baseline*:
+- With `--claimed`: the caller (`/asdlc:jira-run`) already holds the build claim in this session. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`: it must print `mine`; anything else → report it and STOP. Never run `claim` or `release` in this run: the caller holds the claim through its commit, PR and review, and releases it.
+- Without `--claimed`: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim <plan> build`.
+  - Exit 0 → the claim is this session's. If it prints "took over a dead claim from <label>" or "resumed claim", say so.
+  - Exit 10 → another session holds the plan: report the holder it names and STOP. Nothing is logged.
+  - Exit 2 → report what it says and STOP.
+- One build per checkout, until plan worktrees (asdlc 1.15.0): run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build`.
+  It prints one line `<ID> mine|live|other-host <label> <host>` per build claim. A line for another plan whose second word
+  is not `mine` → say "another session is building <ID> in this checkout; parallel builds need 1.15.0" and STOP. A non-zero
+  exit → report it and STOP.
+- Release: without `--claimed`, once the claim is taken, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>` before every
+  STOP of this run (the one-build refusal above, every *Test baseline* stop, a refused `set`, an environment `TEST FAIL`, a
+  refused `log`) and at the end of the *Wrap-up*. A BLOCKED task or an escalation keeps the claim while you wait for the
+  user; release it if the run ends there. With `--claimed`, never release.
+
 ## Test baseline (Execute and Pipeline modes)
+Every STOP in this section releases the build claim first, unless `--claimed` (see *Build claim*).
 Before the first task of a run, record how the test suite behaves before the build, so each task is compared with it:
 - If `./plans/<ID>/test-baseline.md` exists, reuse it, always: never take the baseline again or overwrite it, whether or not
   `plan-state.sh progress <plan>` printed lines. Say "reusing the test baseline from <its commit line>". To take a new
@@ -113,7 +138,8 @@ For each task in dependency order:
         for a test skip that is expected on this machine, add an `- Expected skip: <reason>` line under `## Test environment`
         in root `CLAUDE.md`, but never for the UI screenshot check, which is never skipped), and STOP the run. In Execute mode,
         first run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so the plan is approved again and
-        a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says.
+        a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says. Then, without
+        `--claimed`, release the build claim.
       - On any other `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
    d. On `TEST: PASS`, proceed to the next task.
 
@@ -144,6 +170,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
    - Suggest a commit message (do not commit unless asked), unless the wrap-up counts break the run: then say so plainly
      and suggest none.
    - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`", where `<PRD path>` is relative to the repo root: in Pipeline mode started from a PRD, the PRD path. In Execute mode, or Pipeline mode resumed from a plan file, you do not know which candidate exists, so suggest both, as `--contract plans/<ID>/context.md --contract prds/<ticket>.md` (`--contract` is repeatable; a missing source is only a scope line). If the plan's ticket field is empty, suggest only `--contract plans/<ID>/context.md`. `review-pr` refuses an absolute path, and any path with characters outside `A-Za-z0-9._/-`: if the path you were given is absolute, convert it to a repo-relative path; if it lies outside the repo or has other characters, leave `--contract` out and tell the user why.
+   - Last, without `--claimed`: release the build claim, `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`. With `--claimed`, keep it: the caller releases it after its PR and review.
 
 ## Retrospective mode (--review-only, already-completed PRD)
 
@@ -156,6 +183,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
 ## Rules
 - Plan-only mode, the default, never implements and never approves. Only the user's own `--pipeline` builds a plan nobody approved. Execute mode never runs a plan that is not RUNNABLE and VALID.
 - Never implement code yourself in this session; all changes go through `prd-executor`.
+- A build (Execute or Pipeline mode) runs only under this session's build claim, and releases it at every stop and at the end, unless `--claimed`. Never run `plan-state.sh force-release`: it is the user's alone.
 - Run subagents in the foreground and wait for each result (parallel calls in one message are fine). Don't background them: a turn that ends while a subagent works drops the calling command's pre-approved tools, and later steps stall on permission prompts.
 - Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 - Keep per-task commentary to 2–3 lines; plan and review files in ./plans/ are the source of truth for state.
