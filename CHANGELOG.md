@@ -4,6 +4,12 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.12.2] - 2026-12-11
+
+### Fixed
+
+- **A large plan gets its PR description again** (issue #23). `pr-description.sh` read the plan's Goal with an `awk` that stopped at the next heading. Under `set -o pipefail`, a plan bigger than the pipe buffer (about 64 KB) left `printf` writing to a closed pipe, so the script exited 1 with `printf: write error: Broken pipe`, wrote no `pr-description.md`, and `/asdlc:jira-run` opened the PR with no description. The `awk` now reads to the end. The same pattern is fixed in three more places: `review-report.sh must-read` on a report over the pipe buffer (it exited with no JSON instead of failing closed), `run-state.sh start-branch` with a long `git worktree list` (it dropped the name of the worktree holding the target branch), and the worktree check in `worktree-lib.sh` (a broken-pipe line on stderr). A new test, `tests/jira/test-large-input.sh`, runs each one on more than 256 KB of input.
+
 ## [1.12.1] - 2026-12-10
 
 ### Fixed

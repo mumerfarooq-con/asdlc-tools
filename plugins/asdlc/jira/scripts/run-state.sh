@@ -222,9 +222,10 @@ case "$cmd" in
       die 13 "branch '$branch' already exists but $plan didn't record it — delete or rename that branch, or set the plan's branch: field to it to resume there"
     fi
     if ! git checkout --quiet "$TARGET_BRANCH"; then
-      # git refuses when another worktree has the branch: say which one.
+      # git refuses when another worktree has the branch: say which one. awk reads to the end (no
+      # early exit): under pipefail a long list would otherwise fail git and drop the answer.
       other="$(git worktree list --porcelain 2>/dev/null | awk -v ref="refs/heads/$TARGET_BRANCH" '
-        /^worktree / {n++; p=substr($0,10)} n>1 && $1=="branch" && $2==ref {print p; exit}')" || other=""
+        /^worktree / {n++; p=substr($0,10)} n>1 && !found && $1=="branch" && $2==ref {print p; found=1}')" || other=""
       if [ -n "$other" ]; then
         die 1 "could not check out $TARGET_BRANCH: it is checked out in the worktree $other; switch that worktree to another branch or remove it"
       fi

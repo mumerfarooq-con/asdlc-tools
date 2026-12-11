@@ -26,10 +26,11 @@ asdlc_linked_worktree() {
   [ "$gd" != "$cg" ] || return 1
   wl="$(git -C "$top" worktree list --porcelain 2>/dev/null)" || return 1
   # The first stanza is the main worktree; a "bare" line in it means there is no main checkout.
+  # awk reads to the end (no early exit), so a long list never fails the printf under pipefail.
   main="$(printf '%s\n' "$wl" | awk '
     /^worktree / && !seen {seen=1; sub(/^worktree /,""); p=$0; next}
-    seen && /^$/ {exit}
-    seen && /^bare/ {bare=1}
+    seen && /^$/ {done=1}
+    seen && !done && /^bare/ {bare=1}
     END {if (seen && !bare) print p}')"
   [ -n "$main" ] || return 1
   main="$(cd "$main" 2>/dev/null && pwd -P)" || return 1

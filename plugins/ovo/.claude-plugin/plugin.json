@@ -1,7 +1,7 @@
 {
   "name": "ovo",
   "displayName": "Ovo",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "What else uses the code you are about to change? Impact analysis for your Claude chat, zero setup.",
   "author": {
     "name": "Umer Farooq"
