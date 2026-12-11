@@ -164,4 +164,24 @@ run "$BS" --write impact/ln2; assert_eq "$CODE" "2" "a symlinked diff.numbered"
 NR="$(mktemp -d)"; SANDBOXES+=("$NR"); cd "$NR"
 run "$BS" main; assert_eq "$CODE" "2" "outside a repo"; assert_contains "$ERR" "run inside a git repo" "message"
 
+t "--write: a change to 3000 functions (a function list over 256 KB) keeps the first 200, no broken pipe (asdlc issue #23)"
+# SIGPIPE is ignored, as it is under Claude Code, so a write to a closed pipe fails the same way here.
+fixture_repo
+big() {  # <body value>
+  local i=0
+  while [ "$i" -lt 3000 ]; do
+    printf 'def function_with_a_long_descriptive_name_number_%04d_for_the_pipe_buffer_test():\n' "$i"
+    printf '    a = 1\n    b = %s\n    c = 3\n    d = 4\n    e = 5\n    f = 6\n    return a\n\n' "$1"
+    i=$((i + 1))
+  done > big.py
+}
+big 1; git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+git checkout -qb feature/big; big 2
+run bash -c 'trap "" PIPE; exec "$@"' nopipe "$BS" --write impact/big main
+assert_eq "$CODE" "0" "exit"
+assert_not_contains "$ERR" "Broken pipe" "no broken pipe"
+tgt="$("$OS/ovo-dir.sh" impact/big)/target.txt"
+assert_eq "$(sed -n '/^## functions$/,$p' "$tgt" | grep -c '^big.py: def ')" "200" "the first 200 functions"
+assert_contains "$(cat "$tgt")" "big.py: def function_with_a_long_descriptive_name_number_0000_for" "starts at the first"
+
 finish

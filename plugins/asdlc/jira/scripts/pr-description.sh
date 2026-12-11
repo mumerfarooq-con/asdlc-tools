@@ -101,7 +101,9 @@ if [ -n "$JIRA_BASE_URL" ] && ( asdlc_check_jira_url "$JIRA_BASE_URL" ) 2>/dev/n
 fi
 
 approved="$(body_of "$plan" | approved_part | tr -d '\r')"
-goal="$(printf '%s\n' "$approved" | awk '/^## Goal[ \t]*$/ {g=1; next} g && /^## / {exit} g {print}')"
+# awk reads to the end (no early exit): under pipefail, a plan bigger than the pipe buffer would
+# otherwise fail the printf with a broken pipe (issue #23).
+goal="$(printf '%s\n' "$approved" | awk '/^## Goal[ \t]*$/ && !done {g=1; next} g && /^## / {g=0; done=1} g {print}')"
 goal="${goal#"${goal%%[![:space:]]*}"}"
 [ -n "$goal" ] || die2 "the plan has no Goal section"
 

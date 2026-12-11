@@ -186,8 +186,10 @@ if [ -n "$sub" ]; then
     awk -F'\t' '{ p = $3; sub(/^\/dev\/null => /, "", p); print $1 " " $2 " " p }' "$work/numstat"
     echo
     echo "## functions"
+    # The first 200, counted in awk: `| head -n 200` would close the pipe early, and under pipefail
+    # a long list then fails awk with a broken pipe (asdlc issue #23).
     awk '/^\+\+\+ b\// { p = substr($0, 7) }
-         /^@@ / { c = $0; sub(/^@@ [^@]* @@ ?/, "", c); if (c != "" && !seen[p ": " c]++) print p ": " c }' "$work/patch" | head -n 200
+         /^@@ / { c = $0; sub(/^@@ [^@]* @@ ?/, "", c); if (c != "" && !seen[p ": " c]++ && n < 200) { print p ": " c; n++ } }' "$work/patch"
   } > "$work/target"
   numbered "$work/patch" > "$work/numbered"
   mv "$work/patch" "$dir/diff.patch"

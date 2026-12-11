@@ -56,10 +56,11 @@ text="$(tr -d '\r' < "$report")"
 heads="$(printf '%s\n' "$text" | grep -c '^## Human must read[[:space:]]*$' || true)"
 [ "$heads" -ge 1 ] || fail "no '## Human must read' section"
 [ "$heads" -eq 1 ] || fail "more than one '## Human must read' section"
+# awk reads to the end (no early exit), so a large report never fails the printf under pipefail.
 section="$(printf '%s\n' "$text" | awk '
-  f && /^## / {exit}
+  f && /^## / {f=0; done=1}
   f {print}
-  /^## Human must read[ \t]*$/ {f=1}')"
+  /^## Human must read[ \t]*$/ && !done {f=1}')"
 
 tiers="$(printf '%s\n' "$section" | grep -c '^Risk tier:' || true)"
 [ "$tiers" -eq 1 ] || fail "want exactly one 'Risk tier:' line, found $tiers"

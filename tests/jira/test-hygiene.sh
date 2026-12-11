@@ -1066,6 +1066,7 @@ assert_eq "$(grep -rnE 'TEST (ENVIRONMENT|BLOCKED|SKIP)' "$P" || true)" "" "no n
 assert_contains "$(cat "$ROOT/README.md")" '- Expected skip: needs postgres' "the README shows an accepted skip"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.0]' "the CHANGELOG has 1.12.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.1]' "the CHANGELOG has 1.12.1"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.2]' "the CHANGELOG has 1.12.2"
 # 1.12.1: an MCP transition is verified by reading the status back (issue #21 item 3).
 JT="$(sed -n '/^- Transition (step 2/,/^- Comment with a mention/p' "$P/commands/jira-run.md")"
 assert_contains "$JT" '`${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --verify-args <KEY>`' "jira-run: the MCP transition prints the read-back call"

@@ -4,6 +4,12 @@ All notable changes to the `ovo` plugin are documented here. The format follows 
 
 Every change to Ovo's content bumps `plugins/ovo/.claude-plugin/plugin.json` and adds an entry here. A change in `shared/` changes both plugins: bump both.
 
+## [0.1.1] - 2026-12-11
+
+### Fixed
+
+- **`/ovo:impact` works on a change to many functions** (asdlc issue #23). `base.sh --write` listed the changed functions with `awk … | head -n 200` under `set -o pipefail`. When the list ran past the pipe buffer, `head` closed the pipe early and `awk` failed with a broken pipe, so the script stopped before writing the target. `awk` now counts the first 200 itself and reads to the end. A test in `tests/ovo/test-base.sh` changes 3000 functions.
+
 ## [0.1.0] - 2026-11-13
 
 The first release: `/ovo:impact` only. A review command and a three-lens council were built and tested against the built-in `/code-review` on real merged PRs; they did not beat it, so they are not in this release. Use `/code-review` for review.
