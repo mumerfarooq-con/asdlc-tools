@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
 argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -44,6 +44,7 @@ the command with `--pipeline` themselves.
      to run now (`all` = the plan has no `## PR slices` section, so every task). Keep `<k>`, `<n>` and the task list.
      A non-zero exit → report it and STOP.
    - Take the *Build claim* below.
+   - Write the *Test env file* below.
    - Run the *Test baseline* below. `BASELINE ENVIRONMENT` → STOP there: the plan is still approved.
 2. **Start:** run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status executing`.
    This command owns that transition, so the caller never sets it first. If it refuses, report why and STOP.
@@ -77,7 +78,7 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
    and run it with `--execute`, or build it unapproved with `/asdlc:implement-prd ./plans/<ID>.plan.md --pipeline`". STOP.
    `VALID` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>`: a task whose line says `TEST PASS` is finished —
    skip it (a fresh plan has no lines). Restart every other task from the executor. Take the *Build claim* below.
-   Then run the *Test baseline* below.
+   Write the *Test env file* below. Then run the *Test baseline* below.
 3. **Execute → Review → Test loop** — run the *Build loop* below on every task above the plan's progress line, in dependency order.
    A `## PR slices` section is ignored here: every slice is built on the current branch.
 4. **Wrap up** — the *Wrap-up* below, for all tasks. Say "built with `--pipeline`: nobody approved this plan". If
@@ -99,10 +100,27 @@ writes the plan meanwhile. Take it after the gate and before the *Test baseline*
 - Release: without `--claimed`, once the claim is taken, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>` before every
   STOP of this run (the one-build refusal above, every *Test baseline* stop, a refused `set`, an environment `TEST FAIL`, a
   refused `log`) and at the end of the *Wrap-up*. A BLOCKED task or an escalation keeps the claim while you wait for the
-  user; release it if the run ends there. With `--claimed`, never release.
+  user; release it if the run ends there. With `--claimed`, never release. Once this run has written the *Test env file*,
+  every one of these releases runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` just before it.
+
+## Test env file (Execute and Pipeline modes)
+A build's tests get their own test database name and port from `<tree>/.asdlc/test.env` (`<tree>` is the repository root):
+`KEY=value` lines (`ASDLC_RUN_KEY`, `ASDLC_TEST_DB_SUFFIX`, `ASDLC_TEST_PORT`, then the project's `TEST_ENV` lines) that the
+project's own test settings read. Write it after the *Build claim* and before the *Test baseline*:
+- The caller holds the claim (`--claimed`): the caller wrote the file and clears it, so never run `test-env.sh write` or
+  `clear` in this run. Run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show` and keep its `ASDLC_RUN_KEY` and
+  `ASDLC_TEST_PORT`. Exit 1 (no file) → say "no test env file: the tests use the project's own settings" and go on.
+- This run took the claim: run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>`.
+  - Exit 0 → it prints `path: <file>`, `key: <key>` and `port: <port>`; keep the key and port. A fourth line starting
+    `warn:` → repeat it once, as it is, and go on.
+  - Exit 10 or 2 → report what it says, release the build claim (no `clear`: this run wrote nothing) and STOP. Nothing is logged.
+- Clear: every later release of the claim runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` first (see *Build claim*),
+  so a test run after the build never reads a stale key. Exit 10 (the file names another session's build) or 2 → report
+  what it says and release all the same.
+- **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
 
 ## Test baseline (Execute and Pipeline modes)
-Every STOP in this section releases the build claim first, unless `--claimed` (see *Build claim*).
+Every STOP in this section clears the test env file and releases the build claim first, unless `--claimed` (see *Build claim*).
 Before the first task of a run, record how the test suite behaves before the build, so each task is compared with it:
 - If `./plans/<ID>/test-baseline.md` exists, reuse it, always: never take the baseline again or overwrite it, whether or not
   `plan-state.sh progress <plan>` printed lines. Say "reusing the test baseline from <its commit line>". To take a new
@@ -139,7 +157,7 @@ For each task in dependency order:
         in root `CLAUDE.md`, but never for the UI screenshot check, which is never skipped), and STOP the run. In Execute mode,
         first run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so the plan is approved again and
         a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says. Then, without
-        `--claimed`, release the build claim.
+        `--claimed`, clear the test env file and release the build claim.
       - On any other `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
    d. On `TEST: PASS`, proceed to the next task.
 
@@ -160,8 +178,9 @@ For each task in dependency order:
 When the tasks of this run are DONE + APPROVED + PASS:
    - Run the full test suite once from the main session as a sanity check, with skip reasons shown, and compare its
      counts with `./plans/<ID>/test-baseline.md`: a test failing that passed at baseline, more skips that are not accepted
-     skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run.
-   - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged.
+     skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run. **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
+   - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged, and
+     `Test env: <key>, port <port>` when there was a test env file.
    - Say where the test signal came from, as one line: `Test signal: <passed>/<failed>/<skipped> now vs baseline
      <passed>/<failed>/<skipped>; pre-existing failures: <n>; accepted skips: <n>. Reviews were code-reading only; the tests
      were run by prd-tester and this wrap-up.`
@@ -170,7 +189,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
    - Suggest a commit message (do not commit unless asked), unless the wrap-up counts break the run: then say so plainly
      and suggest none.
    - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`", where `<PRD path>` is relative to the repo root: in Pipeline mode started from a PRD, the PRD path. In Execute mode, or Pipeline mode resumed from a plan file, you do not know which candidate exists, so suggest both, as `--contract plans/<ID>/context.md --contract prds/<ticket>.md` (`--contract` is repeatable; a missing source is only a scope line). If the plan's ticket field is empty, suggest only `--contract plans/<ID>/context.md`. `review-pr` refuses an absolute path, and any path with characters outside `A-Za-z0-9._/-`: if the path you were given is absolute, convert it to a repo-relative path; if it lies outside the repo or has other characters, leave `--contract` out and tell the user why.
-   - Last, without `--claimed`: release the build claim, `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`. With `--claimed`, keep it: the caller releases it after its PR and review.
+   - Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim, `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`. With `--claimed`, keep both: the caller clears the file and releases the claim after its PR and review.
 
 ## Retrospective mode (--review-only, already-completed PRD)
 
@@ -183,7 +202,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
 ## Rules
 - Plan-only mode, the default, never implements and never approves. Only the user's own `--pipeline` builds a plan nobody approved. Execute mode never runs a plan that is not RUNNABLE and VALID.
 - Never implement code yourself in this session; all changes go through `prd-executor`.
-- A build (Execute or Pipeline mode) runs only under this session's build claim, and releases it at every stop and at the end, unless `--claimed`. Never run `plan-state.sh force-release`: it is the user's alone.
+- A build (Execute or Pipeline mode) runs only under this session's build claim, and releases it at every stop and at the end, unless `--claimed`; once its test env file is written, it clears the file just before each release. Never run `plan-state.sh force-release`: it is the user's alone.
 - Run subagents in the foreground and wait for each result (parallel calls in one message are fine). Don't background them: a turn that ends while a subagent works drops the calling command's pre-approved tools, and later steps stall on permission prompts.
 - Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 - Keep per-task commentary to 2–3 lines; plan and review files in ./plans/ are the source of truth for state.

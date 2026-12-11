@@ -17,7 +17,7 @@
 # Runs and claims (parallel builds, D-P4). Several sessions may run /asdlc:jira-run in one checkout;
 # what keeps them apart is the per-plan claim (plan-state.sh claim, plans/<ID>/.run.lock), not a
 # repo-wide lock. A session is its long-lived claude process (session-lib.sh); identity is read from
-# this script's own environment, never from arguments. Records are parsed by claim-lib.sh.
+# this script's own environment, never from arguments. claim-lib.sh defines and parses the records.
 #   lock      registers the session's run in plans/.runs/<session id>/owner (the claim record format,
 #             purpose "run") and excludes no other run of this version. The same session again is a
 #             no-op; a resumed session (same id, recorded PID dead) takes its registration back. No
@@ -150,30 +150,16 @@ register_run() {
   done
   die 10 "could not register this session's run: its registration kept changing; run run-state.sh status"
 }
-# Call <fn> <ID> for every plan claim (plans/<ID>/.run.lock), with $plan, CL_* and R_* set by claim_state.
-# Symbolic links and odd lock paths are skipped, never followed.
-each_claim() {
-  local d id
-  CLAIM_KIND=plan
-  for d in "$PLANS"/*/.run.lock; do
-    [ -d "$d" ] && [ ! -L "$d" ] || continue
-    id="${d%/.run.lock}"; id="${id##*/}"
-    [ ! -L "$PLANS/$id" ] || continue
-    plan="$PLANS/$id.plan.md"; claim_paths || continue
-    claim_state
-    "$1" "$id"
-  done
-}
-# For status: "claim <ID> <purpose> <state> <label> <host>".
+# For status, through claim_each: "claim <ID> <purpose> <state> <label> <host>".
 print_claim() {
   case "$CL_STATE" in
-    unknown) echo "claim $1 - being-written unknown unknown" ;;
+    unknown) if [ "$CL_MALFORMED" = 1 ]; then echo "claim $1 - unreadable unknown unknown"; else echo "claim $1 - being-written unknown unknown"; fi ;;
     resumable) echo "claim $1 ${CL_PURPOSE:--} dead $CL_LABEL $CL_HOST" ;;
     *) echo "claim $1 ${CL_PURPOSE:--} $CL_STATE $CL_LABEL $CL_HOST" ;;
   esac
 }
-# For unlock: this session's own claims (and its own from before a resume) only; plan-state.sh
-# release checks the caller's identity again.
+# For unlock, through claim_each: this session's own claims (and its own from before a resume)
+# only; plan-state.sh release checks the caller's identity again.
 release_mine() {
   case "$CL_STATE" in mine|resumable) ;; *) return 0 ;; esac
   if "$PS" release "$plan"; then UL_DONE=1; else echo "warn: could not release the claim on $1" >&2; fi
@@ -276,7 +262,7 @@ case "$cmd" in
       die 2 "refusing: run $want is not this session's run ($ME_LABEL)"
     fi
     UL_DONE=0
-    each_claim release_mine
+    claim_each release_mine "$PLANS"
     reg_paths; claim_state
     case "$CL_STATE" in
       mine) claim_remove; UL_DONE=1 ;;
@@ -304,10 +290,10 @@ case "$cmd" in
         live) echo "run $CL_LABEL live since $R_SINCE" ;;
         dead|resumable) echo "run $CL_LABEL dead since ${R_SINCE:-unknown} (a human can clear it with run-state.sh force-unlock)" ;;
         other-host) echo "run $CL_LABEL on another host ($CL_HOST) since $R_SINCE" ;;
-        *) echo "run ${CL_ID} being registered" ;;
+        *) if [ "$CL_MALFORMED" = 1 ]; then echo "run ${CL_ID} has an owner record this asdlc cannot read (a human can remove $CL_DIR)"; else echo "run ${CL_ID} being registered"; fi ;;
       esac
     done
-    st_claims="$(each_claim print_claim)"
+    st_claims="$(claim_each print_claim "$PLANS")"
     [ -z "$st_claims" ] || { printf '%s\n' "$st_claims"; st_n=$((st_n + 1)); }
     if [ "$st_n" -eq 0 ] && [ "$st_rc" -eq 0 ]; then echo "no run registered, no plan claimed"; fi
     exit "$st_rc"

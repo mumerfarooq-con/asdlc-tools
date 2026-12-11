@@ -112,9 +112,19 @@ do_check() {
   case "$BB_TRANSPORT" in rest) ;; mcp) ;; *) fail "BB_TRANSPORT must be rest or mcp (is '$BB_TRANSPORT')" ;; esac
   [ -n "$(asdlc_trim "$PIPELINE_COMMENT_MARKER")" ] || fail "PIPELINE_COMMENT_MARKER must not be empty: the pipeline's Jira comments start with it"
   case "$PIPELINE_COMMENT_MARKER" in *$'\n'*) fail "PIPELINE_COMMENT_MARKER must be one line" ;; esac
+  # Test settings for a build's .asdlc/test.env: scripts/test-env.sh write refuses a bad value.
+  local why
+  if ! why="$(asdlc_test_env_check "$TEST_ENV" 2>&1)"; then fail "$why"
+  elif [ -n "$TEST_ENV" ]; then ok "TEST_ENV: $(asdlc_test_env_lines "$TEST_ENV" '{key}' '{suffix}' '{port}' | sed 's/=.*//' | tr '\n' ' ' | sed 's/ $//') are written to each build's .asdlc/test.env"; fi
+  # Whether the project's test settings read that file (the same read-only grep as test-env.sh's warning).
+  local refs
+  if refs="$(asdlc_test_env_refs "$TOP")"; then
+    ok "test settings read the build's test env: $(printf '%s\n' "$refs" | head -n 3 | tr '\n' ' ' | sed 's/ $//')"
+  else
+    warn "no test settings read .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT: each build uses the project's usual test database and port (recipes: the Jira guide, Per-run test settings)"
+  fi
   # Where the tokens would go: refuse before any call. The checks exit on a bad
   # value, so run them in a subshell and report the reason as a FAIL line.
-  local why
   if [ -n "$JIRA_BASE_URL" ] && ! why="$(asdlc_check_jira_url "$JIRA_BASE_URL" 2>&1)"; then fail "$why"; fi
   if [ -n "$BB_WORKSPACE" ] && [ -n "$BB_REPO" ] && ! why="$(asdlc_check_bb_target 2>&1)"; then fail "$why"; fi
   [ "$fails" -eq 0 ] || return 0

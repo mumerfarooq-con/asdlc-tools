@@ -21,7 +21,7 @@ ASDLC is built for Claude Code: the terminal, an IDE, or the desktop app's Code 
 ## Data
 
 - Plans, reviews and reports are written to your repository (`plans/`, `prds/`), and so are test baselines and UI screenshots (`plans/<ID>/`).
-- Plan claims and run registrations (`plans/<ID>/.run.lock`, `plans/.runs/`) record the Claude Code session id, its process id and start time, and the machine's host name, so sessions sharing a checkout don't build the same plan.
+- Plan claims and run registrations (`plans/<ID>/.run.lock`, `plans/.runs/`) record the Claude Code session id, its process id and start time, the machine's host name and a machine id (the macOS IOPlatformUUID or Linux `/etc/machine-id`), so sessions sharing a checkout don't build the same plan.
 - The Jira workflow reads and writes Jira through the Atlassian MCP connector when it is connected, else through the Jira Cloud API with a token from your shell environment. Bitbucket Cloud is called through its API with a token (a Bitbucket MCP server is an opt-in alternative). The Jira token, when used, is sent only to your configured Jira URL.
 - Over MCP, a plugin hook captures the response of the Jira (and, if enabled, Bitbucket) tool call into `plans/` and shows the model only a receipt, so ticket text does not enter the orchestrating model's context. The hook does nothing unless a script has opened a request, and it never receives other MCP servers' calls.
 - Planning a Jira ticket downloads its description, comments, parent ticket and linked tickets' titles, and its raster image attachments (png, jpeg, gif, webp, within size caps), into `plans/<KEY>/`. Keep `plans/` out of git; `jira-setup` warns if it isn't ignored.

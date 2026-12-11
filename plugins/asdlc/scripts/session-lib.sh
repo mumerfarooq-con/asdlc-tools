@@ -21,6 +21,9 @@
 # asdlc_pid_live P S   returns 0 when process P is running and its start time is still S, so a
 #                      reused PID never counts as the old session.
 # asdlc_host           prints this machine's name (uname -n).
+# asdlc_machine_id     prints a stable id of this machine: the IOPlatformUUID from ioreg (macOS),
+#                      else the first line of /etc/machine-id (Linux). Returns 1 and prints nothing
+#                      when there is neither. A host name can change with the network; this does not.
 
 asdlc_pid_lstart() {
   local s
@@ -68,3 +71,17 @@ asdlc_session_id() {
 }
 
 asdlc_host() { uname -n 2>/dev/null || echo unknown; }
+
+asdlc_machine_id() {
+  local m=""
+  if command -v ioreg >/dev/null 2>&1; then
+    # No early exit in awk, so ioreg never gets SIGPIPE; a non-zero status keeps what was printed.
+    m="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null \
+         | awk -F'"' '$2 == "IOPlatformUUID" && !done {print $4; done = 1}')" || true
+  fi
+  if [ -z "$m" ] && [ -f /etc/machine-id ] && [ -r /etc/machine-id ]; then
+    m="$(head -n 1 /etc/machine-id 2>/dev/null)" || true
+  fi
+  [ -n "$m" ] || return 1
+  printf '%s\n' "$m"
+}

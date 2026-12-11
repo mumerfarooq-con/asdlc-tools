@@ -31,6 +31,8 @@ You must validate your own work — never hand off code you haven't run:
 3. Exercise the new code path directly at least once (script, curl against local server, or a quick test) and confirm the actual output matches the task's acceptance criteria.
 4. If anything fails, fix it and re-run. Only mark complete when all checks pass.
 
+**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
+
 <!-- progress-contract:start -->
 ## Progress log (stamped plans)
 A plan is stamped if it has a line `<!-- asdlc:progress -->`. For a stamped plan:

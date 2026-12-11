@@ -4,6 +4,32 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.14.0] - 2026-12-11
+
+Each build gets its own test settings: a test database suffix and a port in a data file that the project's tests read. This is useful on its own, and it prepares the parallel builds of 1.15.0, where two builds must never share a test database.
+
+### Added
+
+- **The test env file.** `/asdlc:jira-run` and `/asdlc:implement-prd` write `.asdlc/test.env` at the repository root after they claim a plan and before the test baseline, and remove it on every way out of the build: in `jira-run`, at each of the paths to *Release the plan*; in `implement-prd`, at every stop that releases the claim and at the wrap-up. With `--claimed`, `jira-run` writes and clears it, and `implement-prd` only reads it. The file is `KEY=value` lines, data only: `ASDLC_RUN_KEY` (the plan's report id), `ASDLC_TEST_DB_SUFFIX` (`_` and the id in lower case, `[a-z0-9_]` only), `ASDLC_TEST_PORT`, then the `TEST_ENV` lines. It is kept out of git through `.git/info/exclude`. A standalone `implement-prd` with no `jira.conf` writes the three `ASDLC_` lines.
+- **`TEST_ENV`** in `.asdlc/jira.conf`: one line of space-separated `NAME=template` pairs, for example `TEST_ENV=DB_TEST_NAME=app_test{suffix} DEV_URL=http://localhost:{port}`. A template is literal text plus `{key}`, `{suffix}` and `{port}`, substituted as plain text and never evaluated. A name matches `^[A-Z][A-Z0-9_]*$` and appears once. `PATH`, `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHON*`, `GIT_*`, `HOME`, `SHELL`, `IFS` and the reserved `ASDLC_*` are refused, and so is a template holding `$`, a backtick, a quote, a backslash or a control character. `jira-setup.sh check` reports a bad pair as a FAIL line; a build with one stops before its baseline.
+- **Port selection.** A hash of the run id picks the first port to try in 8100-8899. A port recorded in another build's claim (this session's on another plan, a live session's, or one on another host; not a dead one), and a port something listens on (`lsof`, else a local `/dev/tcp` connect), is skipped. After 800 ports the write fails (exit 2). The port is recorded in the plan's claim.
+- **`scripts/test-env.sh`**: `write <plan>`, `clear` and `show`, each with an optional `--tree <dir>`. `write` needs this session's build claim (exit 10 otherwise), refuses a tree that is not a work tree of this repository, a symbolic link, a tracked `.asdlc/test.env` and a file another live build owns, and prints `path:`, `key:` and `port:` lines. It adds a one-line `warn:` when another build holds a claim in the checkout, `TEST_ENV` is unset, and no test settings read the file. `clear` removes the file unless another live build owns it (exit 10). `show` prints it. `implement-prd` and `jira-run` pre-approve exactly these three subcommands.
+- **The agents' rule.** `prd-executor`, `prd-tester` and the wrap-up suite: when `.asdlc/test.env` exists, the project's test settings read it; never export or prefix variables for a command, and never edit or delete the file. A variable prefix needs approval in Claude Code, so an unattended run would be refused. `prd-tester` serves a UI task's page on `ASDLC_TEST_PORT`, passed as the dev server's port argument, and screenshots only that localhost port. The test baseline records the file's key and port.
+- **Recipes** for Django, pytest and Node in the Jira guide ("Per-run test settings"). Each reads the file only when it exists. `jira-setup.sh check` says whether the project's settings, `conftest.py`, `.env*` or test-config files mention `.asdlc/test.env`, `ASDLC_TEST_DB_SUFFIX` or `ASDLC_TEST_PORT`.
+
+### Changed
+
+- **A claim record that cannot be read needs `force-release`** (D4). An owner record that has bytes in it but does not parse (written by a newer asdlc, or damaged) is now `unknown` at any age and is never taken over. Only a missing or empty record older than 60 seconds is dead, as before.
+- **Claim records include a machine id** (D5): the IOPlatformUUID on macOS, else `/etc/machine-id`. When both the record and the reader have one, it decides "this machine" instead of the host name, so a host-name change (a VPN or network switch on macOS) no longer turns a session's own claim into an other-host one. A 1.13.0 record has none and is judged by host name, as before. Records also gain an optional `port` key.
+- **One claim walk and one record format** (D12). `claim-lib.sh` owns the record format and the claim states, in its header. `plan-state.sh holds-build`, `run-state.sh unlock` and `status`, and `test-env.sh` walk the claims with one `claim_each`, which skips symbolic links. The output of `holds-build` and `status` is unchanged.
+- `jira-run`'s *Release the plan* lists 18 paths: a test env write that fails is the new one.
+
+### Upgrading
+
+- To get a test database per build, add a recipe from the Jira guide to your test settings, or set `TEST_ENV` and read those names. Without one, nothing changes: the file is written and removed, and your tests use the project's usual database and port.
+- A claim whose owner record cannot be read now stays until you run `plan-state.sh force-release <ID>`. Before 1.14.0 it was taken over after 60 seconds.
+- Every session in a checkout should run 1.14.0 together. A 1.13.0 session reads a 1.14.0 record (the new keys are ignored); a 1.13.0 build writes no test env file.
+
 ## [1.13.0] - 2026-12-11
 
 Several Claude Code sessions can share one checkout. Each plan is claimed by one session, so one session builds while the others plan, and nothing a session does resets, overwrites or builds another session's plan. Builds stay one per checkout until 1.15.0, which builds each plan in its own git worktree.
