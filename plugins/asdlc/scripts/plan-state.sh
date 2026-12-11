@@ -38,7 +38,51 @@
 #   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits, 3 included)
 #                                          # from a linked git worktree both also search the main checkout's plans/ and print an absolute path;
 #                                          # a plan present in both (a tracked plans/) counts once, as the main checkout's copy
+#   plan-state.sh claim <plan> build|plan    # take this session's claim on the plan (see Claims below)
+#   plan-state.sh release <plan>             # drop this session's claim (only the session that holds it)
+#   plan-state.sh force-release <plan>       # HUMAN ONLY, never pre-approved: drop any claim (dead, live, other host, legacy)
+#   plan-state.sh claimed <plan>             # read-only: not claimed | mine | live <label> <host> | dead <label> | other-host <label> <host>
+#   plan-state.sh holds-build                # read-only: one line "<ID> mine|live|other-host <label> <host>" per build claim held
 # <plan> is a path, or a bare ticket id (no '/', not ending .md) meaning ./plans/<ID>.plan.md.
+#
+# Claims (parallel builds, D-P4). A claim says one Claude Code session is building (build) or
+# planning (plan) a plan, so two sessions in one checkout never write the same plan. It is the
+# directory plans/<ID>/.run.lock (next to plans/<ID>.plan.md; <ID> is the plan's basename without
+# .plan.md), made with one plain mkdir so exactly one racer wins, holding an owner record
+# plans/<ID>/.run.lock/owner of "key: value" lines: session (CLAUDE_CODE_SESSION_ID), pid (CLAUDE_PID,
+# the long-lived claude process, never $$), lstart (that process's start time), host, purpose
+# (build|plan), run (a display label: 8 characters of the session id @ the short host name) and
+# since (UTC). Identity comes from session-lib.sh and only from this script's own environment, never
+# from arguments. The record is written to a temp file inside the lock directory and moved into
+# place (or hard-linked, on a takeover, so only one taker can create it), so a reader never sees half
+# a record. It is read as data, never sourced. A claim is, as seen by the calling session:
+#   mine        same host, and its pid + lstart are this session's process (subagents share it)
+#   live        same host, its process is running with the recorded lstart, and it is not this session
+#   dead        same host, its process is gone (or its PID was reused: lstart differs)
+#   other-host  recorded on another host: never judged dead automatically (force-release). The
+#               exception is this session's own record (same session id, and its pid + lstart are
+#               this live process) written before the host name changed: that is mine.
+#   unknown     a lock directory with no owner record, or a malformed one (a crash between mkdir and
+#               the write): live while the directory is younger than 60 s (a claim being written),
+#               dead after that, with the label "unknown". claimed prints it as "live unknown unknown".
+# claim: free -> take it; mine -> no-op (a different purpose is rewritten in place); live, other-host
+# or unknown -> exit 10, naming the holder; dead -> take it over and print "took over a dead claim
+# from <label>", except when the dead record carries this session's id (a resumed session: same
+# id, new PID), which prints "resumed claim" and rewrites pid and lstart. A claim with a live PID
+# under this session's id (the session was resumed twice) belongs to that live PID. A takeover
+# moves the dead record aside, checks it is still the record it judged dead, and creates the new
+# record with ln, so two sessions racing for one dead claim cannot both win. With no CLAUDE_PID
+# and no claude ancestor process there is no session: claim refuses (exit 2).
+# release: mine (or this session's dead, resumed claim) -> removed; not claimed -> exit 0; any
+# other holder -> exit 10. Printing a label grants nothing: the check is the caller's own identity.
+# Writes to a claimed plan: stamp, set, reset-executing, log and replan exit 10 naming the holder
+# when another session holds the plan live (live, other-host or unknown). A plan that is not
+# claimed, or claimed dead, or claimed by this session, is written exactly as before claims
+# existed. plan-approve.sh (approve, human) does not look at claims. reset-executing also releases
+# a dead claim (or this session's own from before a resume) once it has reset the plan: the record is
+# moved aside and compared first, so a claim taken over meanwhile is kept (run-state.sh
+# reset-executing does the same for every plan through it). A claim this session holds is kept.
+# The claim helpers are in claim-lib.sh, shared with run-state.sh (run registrations).
 #
 # The contract: above the progress line is everything a human signs off on (M2's Critic notes
 # and Open-question answers included); below it is only the machine run log, never a source of
@@ -75,12 +119,38 @@
 # worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
 # body changed; 16 = no header block; 20 = validate found the plan INVALID (approve exits 20 too,
 # and writes nothing).
+# Claims: claim = 0 claimed (new, already mine, taken over, resumed), 10 held by another live
+# session (or another host, or a record being written), 2 refused (bad purpose, a plan path not
+# ending .plan.md, no session, a symlinked or non-directory lock path); release = 0 released or
+# not claimed, 10 another session holds it, 2 refused; force-release = 0, 2 refused; claimed and
+# holds-build = 0, 2 refused. stamp, set, reset-executing, log and replan = 10 when another
+# session holds the plan's claim live (nothing written).
 set -euo pipefail
 # plan-lib.sh holds the shared helpers (hash, state, validate); approve is in plan-approve.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/claim-lib.sh"     # sources session-lib.sh
 
-cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log> <plan|ID>  (or: find-branch <branch> | find-pr <id>) ...}"
+cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ...}"
+
+# holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
+# not known dead (mine, live, or on another host). Read-only. Used by the review cap and the
+# one-build-per-checkout guard.
+if [ "$cmd" = holds-build ]; then
+  [ "$#" -eq 1 ] || die 2 "usage: plan-state.sh holds-build"
+  [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
+  HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
+  for hb_d in plans/*/.run.lock; do
+    [ -d "$hb_d" ] && [ ! -L "$hb_d" ] || continue
+    hb_id="${hb_d%/.run.lock}"; hb_id="${hb_id#plans/}"
+    [ ! -L "plans/$hb_id" ] || continue
+    plan="plans/$hb_id.plan.md"; claim_paths
+    claim_state
+    [ "$CL_PURPOSE" = build ] || continue
+    case "$CL_STATE" in mine|live|other-host) echo "$hb_id $CL_STATE $CL_LABEL $CL_HOST" ;; esac
+  done
+  exit 0
+fi
 # find-branch and find-pr take a branch or a PR id, not a plan, so they run before the plan argument
 # is read. They read only the header of each ./plans/*.plan.md (hdr_get), print nothing but the one
 # matching path, and refuse a symlinked plans/ (and skip a symlinked plan file). They exist because
@@ -144,7 +214,96 @@ case "$plan" in
      plan="./plans/$plan.plan.md" ;;
 esac
 
+# Every writer of the plan: refused while another session holds its claim live.
+case "$cmd" in stamp|set|reset-executing|log|replan) claim_guard ;; esac
+
 case "$cmd" in
+  claim|release|force-release|claimed)
+    claim_paths || die 2 "refusing: a claim needs a plan path ending .plan.md (or a bare ID)"
+    HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
+    ;;
+esac
+
+case "$cmd" in
+  claim)
+    [ "$#" -eq 3 ] || die 2 "usage: plan-state.sh claim <plan> build|plan"
+    cl_purpose="$3"
+    case "$cl_purpose" in build|plan) ;; *) die 2 "refusing: the purpose is build or plan" ;; esac
+    [ "$HAVE_ME" = 1 ] || die 2 "refusing: no Claude Code session found (no live CLAUDE_PID and no claude ancestor process); a claim belongs to a session"
+    [ -d "$(dirname "$plan")" ] || die 2 "refusing: no plans directory at $(dirname "$plan")"
+    [ ! -L "$CL_PARENT" ] || die 2 "refusing: $CL_PARENT is a symbolic link"
+    [ -d "$CL_PARENT" ] || mkdir "$CL_PARENT" 2>/dev/null || [ -d "$CL_PARENT" ] || die 2 "could not create $CL_PARENT"
+    cl_try=0
+    # Not a wait: each pass acts on what it sees, and only a lost race (a claim changing under
+    # us) leads to another pass.
+    while [ "$cl_try" -lt 5 ]; do
+      cl_try=$((cl_try + 1))
+      # One plain mkdir: it fails when the directory exists, so exactly one racer wins.
+      if mkdir "$CL_DIR" 2>/dev/null; then
+        claim_write "$cl_purpose"
+        echo "claimed $CL_ID for $cl_purpose as $ME_LABEL"
+        exit 0
+      fi
+      claim_state
+      case "$CL_STATE" in
+        none) continue ;;
+        mine)
+          if [ "$CL_PURPOSE" != "$cl_purpose" ]; then
+            claim_write "$cl_purpose"
+            echo "already claimed by this session; purpose now $cl_purpose"
+          else
+            echo "already claimed by this session ($cl_purpose)"
+          fi
+          exit 0 ;;
+        live|unknown) die 10 "claimed by $(claim_holder): another session holds $CL_ID" ;;
+        other-host) die 10 "claimed by $(claim_holder); a claim from another host is never taken over — a human can run plan-state.sh force-release $CL_ID" ;;
+        resumable)
+          if claim_takeover "$cl_purpose"; then echo "resumed claim on $CL_ID ($cl_purpose) as $ME_LABEL"; exit 0; fi ;;
+        dead)
+          cl_from="$CL_LABEL"
+          if claim_takeover "$cl_purpose"; then echo "took over a dead claim from $cl_from on $CL_ID ($cl_purpose) as $ME_LABEL"; exit 0; fi ;;
+      esac
+    done
+    die 10 "could not claim $CL_ID: the claim kept changing under this session; run claimed to see the holder"
+    ;;
+  release)
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh release <plan>"
+    claim_state
+    case "$CL_STATE" in
+      none) echo "not claimed: nothing to release"; exit 0 ;;
+      mine) claim_remove ;;
+      resumable)
+        # This session's own claim from before a resume: take it back, then drop it.
+        claim_takeover "${CL_PURPOSE:-build}" || die 10 "the claim on $CL_ID changed while releasing it; run claimed to see the holder"
+        claim_remove ;;
+      *) die 10 "refusing: $CL_ID is claimed by $(claim_holder) ($CL_STATE); only the session that holds a claim releases it (a human can run plan-state.sh force-release $CL_ID)" ;;
+    esac
+    echo "released $CL_ID"
+    ;;
+  force-release)
+    # Human only: never pre-approved by any command (tests/jira/test-hygiene.sh pins it).
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh force-release <plan>"
+    claim_state
+    if [ "$CL_STATE" = none ]; then echo "not claimed: nothing to release"; exit 0; fi
+    claim_remove
+    echo "force-released $CL_ID (was $CL_STATE ${CL_LABEL:-unknown} ${CL_HOST:-unknown})"
+    ;;
+  claimed)
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh claimed <plan>"
+    claim_state
+    case "$CL_STATE" in
+      none) echo "not claimed" ;;
+      mine) echo "mine" ;;
+      live) echo "live $CL_LABEL $CL_HOST" ;;
+      unknown) echo "live unknown unknown" ;;
+      dead|resumable) echo "dead $CL_LABEL" ;;
+      other-host) echo "other-host $CL_LABEL $CL_HOST" ;;
+    esac
+    ;;
+esac
+
+case "$cmd" in
+  claim|release|force-release|claimed) ;;
   stamp)
     ticket="${3:-$(basename "$plan" .plan.md)}"
     # The ticket lands in the header, so it must not carry a newline or anything odd.
@@ -155,7 +314,7 @@ case "$cmd" in
     if has_block "$plan" && ! has_close "$plan"; then
       die 3 "header block not closed in $plan — no line is exactly '-->' at column 0; nothing written"
     fi
-    btmp="$(mktemp)"; body_of "$plan" > "$btmp"
+    btmp="$(plan_tmp)"; body_of "$plan" > "$btmp"
     pc="$(progress_count "$plan")"
     if [ "$pc" -gt 1 ]; then
       die 3 "more than one '$PROGRESS' line in $plan — keep exactly one, after the plan; nothing written"
@@ -198,7 +357,7 @@ case "$cmd" in
     esac
     h="$(hash_body 1 < "$btmp")"
     now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    otmp="$(mktemp)"
+    otmp="$(plan_tmp)"
     { printf '%s\n' "$MARKER"
       printf 'ticket: %s\n' "$ticket"
       printf 'status: pending\n'
@@ -278,6 +437,12 @@ case "$cmd" in
     rc=0; restore_approved EXECUTING "" || rc=$?
     [ "$rc" -eq 0 ] || die 11 "the approved part of the plan changed during the crashed run — re-stamp ('plan-state.sh stamp') and have a human re-approve"
     echo "reset $plan: executing -> approved"
+    # A crashed run's dead claim goes with the reset (claim_guard set CL_STATE; a live one refused above).
+    case "${CL_STATE:-none}" in
+      dead|resumable)
+        if claim_reap; then echo "released a dead claim from ${CL_LABEL:-unknown} on $CL_ID"
+        else echo "warn: the claim on $CL_ID changed while releasing it; left in place" >&2; fi ;;
+    esac
     ;;
   get) hdr_get "$plan" "${3:?field required}" ;;
   slice)
@@ -317,7 +482,7 @@ case "$cmd" in
     fi
     # Nothing valid left (an empty note, or invalid bytes only): log "no note", never the raw bytes.
     [ -n "$lg_note" ] || lg_note="no note"
-    otmp="$(mktemp)"
+    otmp="$(plan_tmp)"
     { cat "$plan"
       if [ -n "$(tail -c1 "$plan")" ]; then echo; fi
       printf -- '- Task %s: %s %s — %s\n' "$lg_task" "$lg_role" "$lg_verd" "$lg_note"; } > "$otmp"

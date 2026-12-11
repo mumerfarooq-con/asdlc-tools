@@ -877,4 +877,49 @@ assert_eq "$("$PS" check "$P" 2>/dev/null)" "RUNNABLE" "the plan runs again afte
 assert_eq "$("$PS" progress "$P")" "Task 1: TEST PASS
 Task 2: TEST FAIL" "the resume skips task 1 and restarts task 2"
 
+# ---- atomic writes (parallel builds S1 Task 3) ----------------------------------------------------
+
+t "every writer makes its temp file in the plan's own directory, never in TMPDIR"
+# TMPDIR names a directory nobody can write: a writer that still used it would fail. macOS mktemp
+# with no template ignores TMPDIR, so a mktemp wrapper first on PATH honours it the way GNU mktemp
+# does and logs every file it makes; each must sit next to the plan. Each writer (stamp, set, log,
+# reset-executing; set and reset-executing cover plan-lib's write_field and restore_approved) must
+# succeed and leave nothing behind.
+sandbox; mkdir plans "$SB/notmp" "$SB/mkbin"; chmod 555 "$SB/notmp"
+NOTMP="$SB/notmp"; MKLOG="$SB/mktemp.log"; : > "$MKLOG"
+REAL_MKTEMP="$(command -v mktemp)"
+cat > "$SB/mkbin/mktemp" <<MK
+#!/bin/bash
+# no template: GNU behaviour, \$TMPDIR/tmp.XXXXXXXXXX
+for a in "\$@"; do case "\$a" in -*) ;; *) f="\$("$REAL_MKTEMP" "\$@")" || exit 1; echo "\$f" >> "$MKLOG"; echo "\$f"; exit 0 ;; esac; done
+f="\$("$REAL_MKTEMP" "\${TMPDIR:-/tmp}/tmp.XXXXXXXXXX")" || exit 1
+echo "\$f" >> "$MKLOG"; echo "\$f"
+MK
+chmod +x "$SB/mkbin/mktemp"
+aw() { env PATH="$SB/mkbin:$PATH" TMPDIR="$NOTMP" "$PS" "$@"; }
+tbody > plans/AW.plan.md; P=plans/AW.plan.md
+run aw stamp "$P"; assert_eq "$CODE" "0" "stamp with an unwritable TMPDIR"
+approve "$P"
+run aw set "$P" status executing; assert_eq "$CODE" "0" "set (write_field)"
+run aw log "$P" 1 EXECUTOR DONE "atomic"; assert_eq "$CODE" "0" "log"
+run aw reset-executing "$P"; assert_eq "$CODE" "0" "reset-executing (restore_approved)"
+assert_eq "$("$PS" check "$P" 2>/dev/null)" "RUNNABLE" "the plan is whole and approved again"
+assert_eq "$("$PS" progress "$P")" "Task 1: EXECUTOR DONE" "the log line landed"
+run aw stamp "$P"; assert_eq "$CODE" "0" "re-stamp (the second temp file of stamp)"
+assert_eq "$(ls -A plans)" "AW.plan.md" "no temp file left beside the plan"
+assert_eq "$(ls -A "$NOTMP")" "" "nothing in TMPDIR"
+# stamp x2 (body + header), set, log, reset-executing, re-stamp x2
+assert_eq "$(wc -l < "$MKLOG" | tr -d ' ')" "7" "one temp file per write"
+assert_eq "$(grep -cvE '^(\./)?plans/\.AW\.plan\.md\.tmp\.' "$MKLOG")" "0" "every temp file was made next to the plan"
+t "a refused write leaves no temp file beside the plan either"
+cp "$P" "$SB/aw.before"
+run aw set "$P" status done; assert_eq "$CODE" "2" "refused set"
+printf '<!-- asdlc\nticket: AW\n' > plans/AX.plan.md
+run aw stamp plans/AX.plan.md; assert_eq "$CODE" "3" "refused stamp (header not closed)"
+printf '  \n' > plans/AY.plan.md
+run aw stamp plans/AY.plan.md; assert_eq "$CODE" "3" "refused stamp (empty body, after its temp file exists)"
+assert_same "$P" "$SB/aw.before" "plan after a refused set"
+assert_eq "$(ls -A plans | tr '\n' ' ')" "AW.plan.md AX.plan.md AY.plan.md " "no temp file left"
+chmod 755 "$NOTMP"
+
 finish

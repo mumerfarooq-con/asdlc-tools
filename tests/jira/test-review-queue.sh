@@ -294,4 +294,64 @@ assert_eq "$CODE" "2" "--conf exit"; assert_not_contains "$OUT" "QUEUE"
 run env -u ASDLC_TEST_FIXTURE_CHECK "$Q"
 assert_eq "$CODE" "2" "ASDLC_FIXTURES exit"; assert_not_contains "$OUT" "QUEUE"
 
+# ---- builds in progress count toward the cap (parallel builds S1 Task 5, D-P5) -----------------------
+# Synthetic sessions as in test-claims.sh: A is this shell, B a cat blocked on a FIFO (killed by the trap),
+# a dead PID a finished `true`. Every call sets its own CLAUDE_PID and CLAUDE_CODE_SESSION_ID.
+HOLDERS=()
+rq_cleanup() { local p; for p in ${HOLDERS[@]+"${HOLDERS[@]}"}; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; cleanup; }
+trap rq_cleanup EXIT
+export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="aaaa1111-rq-session-a"; unset ASDLC_SESSION_COMM
+RQ_FIFO="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$RQ_FIFO"); mkfifo "$RQ_FIFO/hold"
+cat "$RQ_FIFO/hold" >/dev/null 2>&1 & HOLDERS+=($!); PID_B=$!
+true & DEAD=$!; wait "$DEAD"
+as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="bbbb2222-rq-session-b" "$@"; }
+RQHOST="$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"; LB="bbbb2222@${RQHOST%%.*}"; LA="aaaa1111@${RQHOST%%.*}"
+nopr() { printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"; "$PS" stamp "plans/$1.plan.md" >/dev/null; }
+owner_set() { K="$2:" V="$3" awk '$1 == ENVIRON["K"] {print ENVIRON["K"] " " ENVIRON["V"]; next} {print}' "plans/$1/.run.lock/owner" > "$SB/o.t" && mv "$SB/o.t" "plans/$1/.run.lock/owner"; }
+
+t "a live build claim with no PR recorded counts as building, with a BUILDING line"
+qbox; nopr PROJ-20; as_b "$PS" claim PROJ-20 build >/dev/null
+run "$Q"; assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "QUEUE 1/3
+BUILDING PROJ-20 live $LB" "queue and building line"
+
+t "a plan with a PR recorded counts only as waiting, never also as building"
+branch feature/PROJ-21-x; plan PROJ-21 21 feature/PROJ-21-x; pr_fx 21 OPEN "${HEAD40:0:12}"; comments_fx 21 "" ""
+as_b "$PS" claim PROJ-21 build >/dev/null
+run "$Q"; assert_contains "$OUT" "QUEUE 2/3" "one waiting + one building, not three"
+assert_contains "$OUT" "PR 21 PROJ-21 OPEN" "the PR line"
+assert_not_contains "$OUT" "BUILDING PROJ-21" "no building line for a plan with a PR"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c '^BUILDING ')" "1" "one building line"
+
+t "a dead build claim, a plan (planning) claim and no claim do not count"
+owner_set PROJ-20 pid "$DEAD"
+nopr PROJ-22; as_b "$PS" claim PROJ-22 plan >/dev/null
+nopr PROJ-23
+run "$Q"; assert_contains "$OUT" "QUEUE 1/3" "only the waiting PR"; assert_not_contains "$OUT" "BUILDING" "no building line"
+
+t "the cap counts building: waiting + building at the cap exits 18"
+qbox "REVIEW_QUEUE_MAX=2"
+branch feature/PROJ-1-x; plan PROJ-1 1 feature/PROJ-1-x; pr_fx 1 OPEN "${HEAD40:0:12}"; comments_fx 1 "" ""
+run "$Q"; assert_eq "$CODE/$(printf '%s\n' "$OUT" | head -n1)" "0/QUEUE 1/2" "one waiting: room for one build"
+nopr PROJ-30; as_b "$PS" claim PROJ-30 build >/dev/null
+run "$Q"; assert_eq "$CODE" "18" "one waiting + another session's build = 2 of 2"
+assert_contains "$OUT" "QUEUE 2/2"; assert_contains "$OUT" "BUILDING PROJ-30 live $LB"
+as_b "$PS" release PROJ-30 >/dev/null
+
+t "the caller's own build is the one being checked: it must fit, so it counts in QUEUE but not toward exit 18"
+nopr PROJ-31; "$PS" claim PROJ-31 build >/dev/null
+run "$Q"; assert_eq "$CODE" "0" "1 waiting + my build = 2 of 2: my build fits"
+assert_contains "$OUT" "QUEUE 2/2"; assert_contains "$OUT" "BUILDING PROJ-31 mine $LA"
+nopr PROJ-32; as_b "$PS" claim PROJ-32 build >/dev/null
+run "$Q"; assert_eq "$CODE" "18" "plus another session's build: over the cap"
+assert_contains "$OUT" "QUEUE 3/2"
+"$PS" release PROJ-31 >/dev/null
+run "$Q"; assert_eq "$CODE" "18" "before claiming: 1 waiting + 1 building = 2 of 2, no room"
+t "REVIEW_QUEUE_MAX=0 never caps, building or not"
+conf_set REVIEW_QUEUE_MAX 0; run "$Q"; assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "QUEUE 2/0"
+
+t "the build claims cannot be listed (a symlinked plans/): refused, exit 2"
+qbox; mv plans plans.real; ln -s "$SB/plans.real" plans
+run "$Q"; assert_eq "$CODE" "2" "exit"; assert_contains "$ERR" "holds-build"
+
 finish

@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -95,10 +95,11 @@ for g in $(printf '%s' "$fm" | grep -oE 'Bash\(git [a-z-]+' | sed 's/Bash(git //
   case "$g" in status|add) ok ;; *) nok "unexpected git grant: $g" ;; esac
 done
 
-# Plan approval (plan-approve.sh; plan-state.sh no longer has approve) and clearing another run's lock are human-only.
+# Plan approval (plan-approve.sh; plan-state.sh no longer has approve), clearing another run's lock and dropping
+# another session's plan claim (plan-state.sh force-release) are human-only.
 # Permission rules match by prefix, so check every command, and check that no pre-approved
 # subcommand is a prefix of a human-only one ("unlock:*" must not cover "unlock-force" etc.).
-t "no command pre-approves plan approval or force-unlock, even by prefix"
+t "no command pre-approves plan approval, force-unlock or force-release, even by prefix"
 for cmdfile in "$P"/commands/*.md; do
   name="$(basename "$cmdfile" .md)"
   fm="$(sed -n '/^---$/,/^---$/p' "$cmdfile")"
@@ -107,13 +108,14 @@ for cmdfile in "$P"/commands/*.md; do
   assert_not_contains "$fm" "plan-approve" "$name: plan-approve.sh"
   assert_not_contains "$fm" "run-state.sh:*" "$name: blanket run-state"
   assert_not_contains "$fm" "run-state.sh force-unlock" "$name: force-unlock"
+  assert_not_contains "$fm" "force-release" "$name: force-release"
   assert_not_contains "$fm" "git commit" "$name: git commit"
   assert_not_contains "$fm" "git push" "$name: git push"
   # a pre-approved "plan-approve.sh..." rule of any kind, or a bare scripts/ directory rule, would cover it
   for rule in $(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(//; s/\)$//; s/:?\*$//'); do
     case '${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh' in "$rule"*) nok "$name: rule '$rule' covers plan-approve.sh" ;; *) ok ;; esac
   done
-  for pair in "plan-state.sh:approve" "run-state.sh:force-unlock"; do
+  for pair in "plan-state.sh:approve" "run-state.sh:force-unlock" "plan-state.sh:force-release"; do
     script="${pair%%:*}"; human="${pair#*:}"
     for sub in $(printf '%s' "$fm" | grep -oE "$script [a-z-]+:\\*" | sed -E "s/^$script ([a-z-]+):\\*$/\\1/"); do
       case "$human" in "$sub"*) nok "$name: pre-approved '$script $sub' is a prefix of human-only '$human'" ;; *) ok ;; esac
@@ -585,6 +587,13 @@ assert_contains "$step0" "relay its message" "step 0 relays the config error"
 assert_contains "$step0" "worktree" "and names the worktree case"
 assert_not_contains "$step0" 'tell me' "step 0 no longer says tell me to run jira-setup"
 assert_contains "$jr" '`run-state.sh lock` exit 2 (a git worktree, or another refusal) → relay it and STOP' "step 0 relays the lock refusal"
+# 1.13.0: lock no longer excludes runs; its old exit-10 text ("another run holds the lock") became the legacy-lock exit 17.
+assert_contains "$jr" '`run-state.sh lock` exit 17 means an older asdlc run (1.12.x or earlier) holds the repo lock.' "step 0 handles the legacy lock (exit 17)"
+assert_contains "$jr" 'I tell you to run
+    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh force-unlock` — never run that on your own.' "step 0: force-unlock stays the user's"
+assert_contains "$jr" '`run-state.sh lock` exit 10 means this session'"'"'s id is registered to another live process' "step 0: exit 10 is a twice-resumed session now"
+assert_not_contains "$jr" 'exit 10 means another run holds the lock' "step 0: the old exit-10 text is gone"
+assert_contains "$jr" 'It prints this session'"'"'s run id, a label like' "step 0: lock prints the run label"
 assert_contains "$(cat "$P/commands/jira-setup.md")" "Exit 2 naming a git worktree → relay it and STOP" "jira-setup relays the worktree refusal"
 assert_eq "$(grep -E '^allowed-tools:' "$P/commands/ship.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "ship.md allowed-tools unchanged from 1.8.1"
 assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*)' "merged.md allowed-tools unchanged from 1.8.1"
@@ -1067,6 +1076,8 @@ assert_contains "$(cat "$ROOT/README.md")" '- Expected skip: needs postgres' "th
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.0]' "the CHANGELOG has 1.12.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.1]' "the CHANGELOG has 1.12.1"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.2]' "the CHANGELOG has 1.12.2"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.13.0]' "the CHANGELOG has 1.13.0"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '**`bb-open-pr.sh --from-mcp` now needs `<source-branch>`**' "the CHANGELOG names the bb-open-pr --from-mcp break"
 # 1.12.1: an MCP transition is verified by reading the status back (issue #21 item 3).
 JT="$(sed -n '/^- Transition (step 2/,/^- Comment with a mention/p' "$P/commands/jira-run.md")"
 assert_contains "$JT" '`${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --verify-args <KEY>`' "jira-run: the MCP transition prints the read-back call"
@@ -1106,4 +1117,105 @@ assert_not_contains "$rd" "allow the browser command in" "README: the unscoped a
 assert_contains "$ts" 'or the app under test refusing connections is a code failure.' "the app under test refusing connections is a code failure"
 assert_contains "$ts" 'When unsure, it is a code failure: an ordinary `TEST FAIL`, because a wrong environment stop ends the run with no retry, while a wrong code failure only costs a retry.' "when unsure, a code failure"
 assert_contains "$ts" 'This phrase list is a heuristic and may need new entries.' "the phrase list is marked a heuristic"
+
+t "parallel builds S1 Task 6: commands use claims (--claimed, Release the plan, one build per checkout, claim before next-slice, --key)"
+ip="$(cat "$P/commands/implement-prd.md")"; ipfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")"
+jr="$(cat "$P/commands/jira-run.md")"; jrfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")"
+# Pre-approved: claim, release, claimed and holds-build only (force-release is pinned human-only above).
+for sub in claim release claimed holds-build; do
+  assert_contains "$ipfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh $sub:*)" "implement-prd pre-approves plan-state.sh $sub"
+  assert_contains "$jrfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh $sub:*)" "jira-run pre-approves plan-state.sh $sub"
+done
+# --claimed: implement-prd checks the caller's claim and never claims or releases it.
+assert_contains "$ipfm" '[--plan-only | --execute | --pipeline | --review-only] [--claimed]' "implement-prd's argument hint names --claimed"
+bc="$(sed -n '/^## Build claim/,/^## Test baseline/p' "$P/commands/implement-prd.md")"
+assert_contains "$bc" '## Build claim (Execute and Pipeline modes)' "implement-prd has a Build claim section"
+cl_line="$(printf '%s\n' "$bc" | grep -F -- '- With `--claimed`:' || true)"
+assert_contains "$cl_line" 'plan-state.sh claimed <plan>`: it must print `mine`' "--claimed checks that the claim is this session's"
+assert_contains "$cl_line" 'Never run `claim` or `release` in this run' "--claimed never claims or releases"
+assert_not_contains "$cl_line" 'plan-state.sh claim <plan>' "--claimed runs no claim"
+assert_not_contains "$cl_line" 'plan-state.sh release <plan>' "--claimed runs no release"
+nc_line="$(printf '%s\n' "$bc" | grep -F -- '- Without `--claimed`: run' || true)"
+assert_contains "$nc_line" 'plan-state.sh claim <plan> build`' "without --claimed, implement-prd claims the plan"
+assert_contains "$bc" 'Exit 10 → another session holds the plan: report the holder it names and STOP. Nothing is logged.' "a plan held by another session stops, nothing logged"
+assert_contains "$bc" 'before every
+  STOP of this run' "without --claimed, every stop releases"
+assert_contains "$bc" 'and at the end of the *Wrap-up*' "and the wrap-up releases"
+assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'Last, without `--claimed`: release the build claim' "the wrap-up releases last, without --claimed"
+ex="$(sed -n '/^## Execute mode/,/^## Pipeline mode/p' "$P/commands/implement-prd.md")"
+c_ln="$(printf '%s\n' "$ex" | grep -n 'Take the \*Build claim\* below' | head -n1 | cut -d: -f1)"
+b_ln="$(printf '%s\n' "$ex" | grep -n 'Run the \*Test baseline\* below' | head -n1 | cut -d: -f1)"
+if [ -n "$c_ln" ] && [ -n "$b_ln" ] && [ "$c_ln" -lt "$b_ln" ]; then ok; else nok "Execute takes the build claim before the Test baseline"; fi
+assert_contains "$(sed -n '/^## Pipeline mode/,/^## Build claim/p' "$P/commands/implement-prd.md")" 'Take the *Build claim* below.' "Pipeline takes the build claim too"
+# One build per checkout until plan worktrees (1.15.0).
+assert_contains "$bc" 'plan-state.sh holds-build`' "the one-build check lists build claims"
+assert_contains "$bc" '"another session is building <ID> in this checkout; parallel builds need 1.15.0"' "the one-build-per-checkout message"
+assert_contains "$jr" 'another
+     session is building in this checkout (parallel builds need asdlc 1.15.0)' "jira-run reports start-branch exit 18"
+assert_contains "$jr" '`start-branch` exit 18 (another session holds a build claim on a different plan)' "jira-run handles start-branch exit 18"
+assert_contains "$jr" 'stop Phase A and go on to
+     Phase B, which still plans.' "exit 18 stops Phase A and keeps planning"
+assert_contains "$jr" '`start-branch` exit 10 (another session claims this plan live)' "jira-run handles start-branch exit 10"
+assert_contains "$jr" '`next-slice` exit 10 → another session holds the plan'"'"'s claim' "jira-run handles next-slice exit 10"
+assert_contains "$jr" 'A `skipped <ID>` line is a plan another session holds live' "jira-run reports reset-executing's skipped lines"
+assert_contains "$jr" '`review-queue.sh` exit 2 → relay the message and skip Phase A: it fails closed' "the queue's exit 2 fails closed"
+assert_contains "$jr" 'one `BUILDING <ID> <mine|live|other-host> <label>` line per plan a session is building' "jira-run names the BUILDING lines"
+assert_contains "$jr" '`<n>` is the waiting PRs plus the builds' "jira-run says what QUEUE counts"
+# jira-run: claim (build) BEFORE next-slice and the stale check; then the cap.
+assert_contains "$(grep -E '^##+ ' "$P/commands/jira-run.md")" '### Claim the plan' "jira-run has the heading: ### Claim the plan"
+assert_contains "$(grep -E '^##+ ' "$P/commands/jira-run.md")" '### Release the plan' "jira-run has the heading: ### Release the plan"
+cl_ln="$(grep -n 'plan-state.sh claim <plan> build`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+ns_ln="$(grep -n 'run-state.sh next-slice <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+ck_ln="$(grep -n 'jira-context.sh check <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+sb_ln="$(grep -n 'run-state.sh start-branch <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+if [ -n "$cl_ln" ] && [ -n "$ns_ln" ] && [ "$cl_ln" -lt "$ns_ln" ]; then ok; else nok "jira-run claims (line '$cl_ln') before next-slice (line '$ns_ln')"; fi
+if [ -n "$cl_ln" ] && [ -n "$ck_ln" ] && [ "$cl_ln" -lt "$ck_ln" ]; then ok; else nok "jira-run claims (line '$cl_ln') before the stale check (line '$ck_ln')"; fi
+if [ -n "$cl_ln" ] && [ -n "$sb_ln" ] && [ "$cl_ln" -lt "$sb_ln" ]; then ok; else nok "jira-run claims (line '$cl_ln') before start-branch (line '$sb_ln')"; fi
+ctp="$(sed -n '/^### Claim the plan/,/^### Stale check/p' "$P/commands/jira-run.md")"
+cq_ln="$(printf '%s\n' "$ctp" | grep -n 'review-queue.sh` again' | head -n1 | cut -d: -f1)"
+cc_ln="$(printf '%s\n' "$ctp" | grep -n 'plan-state.sh claim <plan> build`' | head -n1 | cut -d: -f1)"
+if [ -n "$cc_ln" ] && [ -n "$cq_ln" ] && [ "$cc_ln" -lt "$cq_ln" ]; then ok; else nok "the cap is checked after the claim"; fi
+assert_contains "$ctp" 'Exit 18 → *Release the plan*.' "over the cap releases the plan"
+assert_contains "$ctp" 'Exit 10 → another session holds it: skip; report "<KEY>: claimed by <label>"' "claim-and-skip is reported as claimed by <label>"
+# The claim is held through commit, push, PR and review: released only from step 6.
+rap="$(sed -n '/^### Run a plan/,/^### After APPROVE/p' "$P/commands/jira-run.md")"
+s45="$(printf '%s\n' "$rap" | sed -n '/^4\. /,/^6\. /p' | sed '$d')"
+assert_contains "$s45" 'Commit, push, open PR' "steps 4-5 found"
+assert_not_contains "$s45" 'Release the plan' "steps 4-5 never release the plan"
+assert_not_contains "$s45" 'plan-state.sh release' "steps 4-5 run no release"
+s6="$(printf '%s\n' "$rap" | sed -n '/^6\. Status/,$p')"
+assert_contains "$s6" 'Only now, with the status `waiting` or `done`, *Release the plan*' "step 6 releases, after the status"
+assert_contains "$rap" 'keep the claim through steps 4, 5 and 6 (commit, push, PR, review)' "the claim is held through steps 4-6"
+assert_contains "$rap" 'Run `/asdlc:implement-prd <plan> --execute --claimed` (Skill tool)' "jira-run hands its claim to implement-prd"
+# One named Release the plan step, and every path that reaches it (one pin per path).
+rel="$(sed -n '/^### Release the plan/,/^## Phase B/p' "$P/commands/jira-run.md")"
+assert_contains "$rel" '`${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`' "Release the plan runs release"
+assert_contains "$rel" 'never run `force-release`' "Release the plan never force-releases"
+assert_contains "$rel" 'Never release a plan that reached step 4 before step 6' "Release the plan: never before step 6"
+assert_contains "$rel" 'run-state.sh unlock <RUN_ID>` (*Report*) also releases any claim' "unlock is the safety net"
+for path in \
+  '- review queue full:' '- review queue error:' '- `next-slice` not moved:' '- `INVALID`:' '- `STALE`:' '- `UNCHECKED`:' \
+  '- stale-check exit 2:' '- every `start-branch` exit other than 0:' '- gate failure:' '- one build per checkout:' \
+  '- `BASELINE ENVIRONMENT`:' '- test-baseline stop:' '- environment `TEST FAIL` reset:' '- `BLOCKED`:' '- `failed`:' \
+  '- `waiting` after a PR:' '- `done`:'; do
+  assert_contains "$rel" "$path" "Release the plan lists the path [$path]"
+done
+assert_contains "$(printf '%s\n' "$rel" | grep -F -- '- every `start-branch` exit other than 0:' || true)" '12 (stops Phase A), 13, 14, 15, 10, 18' "the start-branch path names every exit, the new guard included"
+assert_eq "$(printf '%s\n' "$rel" | grep -c '^- ' | tr -d ' ')" "17" "Release the plan lists exactly the 17 paths"
+# Phase B claims each key for planning, skips one another session holds, and releases after stamping.
+phb="$(sed -n '/^## Phase B/,/^## Jira over MCP/p' "$P/commands/jira-run.md")"
+assert_contains "$phb" 'plan-state.sh claim ./plans/<KEY>.plan.md plan`' "Phase B claims each key for planning"
+assert_contains "$phb" 'Exit 10 → another session is planning or building it: skip it; report "<KEY>: claimed by <label>"' "Phase B skips a key another session holds"
+assert_contains "$phb" 'Release it, after the stamp or on any way out of steps 1-3' "Phase B releases after stamping"
+assert_contains "$phb" 'plan-state.sh release ./plans/<KEY>.plan.md`' "Phase B runs release"
+# --key K limits Phase A too: a stated change.
+assert_contains "$jrfm" '--key K (since 1.13.0: builds and plans only K)' "jira-run's argument hint states the --key change"
+assert_contains "$jr" 'With `--key K`, Phase A builds only K'"'"'s plan, if it is runnable. This is a change in 1.13.0' "Phase A states the --key change"
+assert_contains "$jr" 'With `--key K`, take only `./plans/<K>.plan.md`' "Which plans run honours --key"
+assert_contains "$phb" 'With `--key K`, the work list is only K' "Phase B plans only K"
+assert_contains "$(cat "$P/jira/README.md")" 'Since 1.13.0, `--key` also limits Phase A' "the Jira guide states the --key change"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '`--key K` now limits both phases' "the CHANGELOG states the --key change"
+# The plan-only flow and /asdlc:plan relay a claim refusal.
+assert_contains "$(cat "$P/docs/plan-only-flow.md")" 'Exit 10 → another Claude Code session holds this plan'"'"'s' "the plan-only flow handles stamp's exit 10"
+assert_contains "$(cat "$P/commands/plan.md")" '(exit 10) while another Claude Code session holds its claim' "replan relays a claim refusal"
 finish

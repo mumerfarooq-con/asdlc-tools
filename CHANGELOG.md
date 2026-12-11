@@ -4,6 +4,47 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.13.0] - 2026-12-11
+
+Several Claude Code sessions can share one checkout. Each plan is claimed by one session, so one session builds while the others plan, and nothing a session does resets, overwrites or builds another session's plan. Builds stay one per checkout until 1.15.0, which builds each plan in its own git worktree.
+
+### Added
+
+- **Plan claims.** `plan-state.sh claim <plan> build|plan` makes `plans/<ID>/.run.lock` with one plain `mkdir`, so exactly one session wins, and writes an owner record: the session id, the `claude` process id and its start time, the host, the purpose, a run label and the time. A claim belongs to the session, so the agents it starts share it. On the same host, a dead claim is taken over ("took over a dead claim from <label>") and a resumed session takes its own back ("resumed claim"). A claim from another host is never judged dead. `release` drops only the caller's own claim; `claimed` and `holds-build` are read-only; `force-release` is human-only and never pre-approved.
+- **The commands use claims.** `/asdlc:jira-run` claims each plan before `next-slice` and the stale check, then checks the review cap with that claim counted. It holds the claim through commit, push, PR and review, and every way out of a plan ends in one *Release the plan* step. A plan another session holds is skipped and reported as "claimed by <label>". Phase B claims each key before planning it and releases it after stamping. `/asdlc:implement-prd` claims the plan before the test baseline and releases it at every stop and at the wrap-up. With `--claimed` (passed by `jira-run`) it checks that this session already holds the claim, and never claims or releases.
+- **One build per checkout, until 1.15.0.** `run-state.sh start-branch` refuses (exit 18), and `implement-prd` stops before its baseline, while another session holds a build claim on a different plan: "another session is building <ID> in this checkout; parallel builds need 1.15.0". `jira-run` then stops Phase A and still plans.
+- **Run registration.** `run-state.sh lock` registers the session in `plans/.runs/<session>/owner` and prints its run label; `unlock <label>` still works. It no longer keeps other runs out. `unlock` releases only the caller's own claims and registration, and `status` lists the registrations and every claim with its holder.
+- **"Recovering a crashed run"** in the Jira guide: dead claims on the same host are taken over, a resumed session takes its claim back, a claim from another host needs `plan-state.sh force-release`, and a 1.12.x lock needs `run-state.sh force-unlock`.
+
+### Changed
+
+- **The version-2 sentinel, for mixed versions.** `lock` creates `plans/.jira-run.lock/` with a `version` file and never removes it. A 1.12.x session's lock then always fails with its usual "locked" message, whose holder line says to update asdlc: 1.12.x sessions are refused, not run side by side. A `plans/.jira-run.lock/` without the version file is an older run's lock: `lock` and `status` exit 17. `force-unlock` clears it and the dead same-host registrations, and removes the sentinel only when no possibly live run is registered.
+- **`reset-executing` respects claims**, in both forms (`run-state.sh` for every plan, `plan-state.sh` for one). A plan another session holds live is reported as `skipped <ID>` and left alone, which is not a refusal. A plan that is unclaimed or claimed by a dead session is reset and the dead claim released. The caller's own claim is kept.
+- **Atomic plan writes.** Every plan writer (`stamp`, `set`, `log`, `reset-executing`, `next-slice`) makes its temp file in the plan's own directory and renames it into place, so a write never depends on `TMPDIR`.
+- **One MCP slot per request.** A ticket search is the session's own, `plans/.mcp/search/<session>/`; `jira-mine.sh --mcp-args` and `--from-mcp` refuse outside a Claude Code session. Each Bitbucket request has its own slot, `plans/.mcp/bb/pr-<id>/` or `plans/.mcp/bb/open-<branch>/`. The capture hook stores a response in every open request it matches, such as two sessions' identical searches or a parent ticket two sessions' tickets share, and rejects a call only when nothing matches. The 1.12.x single-slot files are no longer read; `lock` sweeps them once they expire.
+- **The review cap counts builds.** `review-queue.sh` counts a plan with a build claim and no PR recorded as building, and a plan with a PR only as a PR. It prints `QUEUE <waiting + building>/<max>` and a `BUILDING <ID> <mine|live|other-host> <label>` line per build. It exits 18 when the waiting PRs plus the other sessions' builds reach the cap, and 2 when the build claims cannot be listed (fail closed). `jira-run` checks the cap again for each plan right after claiming it, so two sessions can't both take the last place.
+- **`--key K` now limits both phases** of `/asdlc:jira-run`: Phase A builds only K's plan, and Phase B plans only K. Other STALE plans wait for a run without `--key`. Up to 1.12.x, `--key` chose only what Phase B planned, and Phase A ran every approved plan.
+- **`bb-open-pr.sh --from-mcp` now needs `<source-branch>`**, the branch given to `--mcp-args`, because the request lives in that branch's slot. This breaks direct callers of the old form, which now get a usage error (exit 2). `/asdlc:jira-run` does not use the MCP form.
+- The git worktree refusal of `lock` and `start-branch` names the parallel flow: several sessions in the main checkout.
+- **New exit codes:**
+  - `run-state.sh lock` and `status`: 17, an older asdlc run holds the repo lock.
+  - `run-state.sh lock`: 10 now means this session's id is registered to another live process (the session was resumed twice). It used to mean another run held the lock.
+  - `run-state.sh start-branch`: 10, another session holds this plan's claim; 18, another session is building a different plan in this checkout. Both come before any git step.
+  - `run-state.sh next-slice`: 10, another session holds the plan's claim.
+  - `plan-state.sh stamp`, `set`, `log`, `replan` and `reset-executing`: 10, another session holds the plan's claim live; nothing is written. `claim` and `release`: 10, held by another session.
+  - `review-queue.sh`: 2 also when the build claims cannot be listed.
+  - `jira-mine.sh` over MCP: 2 with no Claude Code session. `bb-open-pr.sh` over MCP: 2 for a branch name with nothing usable in it.
+
+### Upgrading
+
+- Update asdlc in every session that works in the same checkout. A 1.12.x session started after a 1.13.0 run finds the repo locked and is told to update.
+- The version-2 sentinel stops only a 1.12.x `jira-run`: a 1.12.x `/asdlc:implement-prd` or `/asdlc:plan` ignores claims and can write to a plan a 1.13.0 session is building, so update every open session before running two at once.
+- If a 1.12.x run is still going, or crashed, `lock` exits 17. Let it finish, or run `run-state.sh force-unlock` yourself.
+- If you call `bb-open-pr.sh --from-mcp` yourself, add the source branch.
+- If you used `--key K` to plan one ticket while every approved plan still ran, run `/asdlc:jira-run --execute-only` for the other plans.
+- Claims need a Claude Code session (`CLAUDE_PID`, or a `claude` parent process). A script run outside one cannot claim a plan.
+- `plans/*/` in `.gitignore` already covers the claims and run registrations.
+
 ## [1.12.2] - 2026-12-11
 
 ### Fixed

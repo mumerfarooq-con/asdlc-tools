@@ -1,7 +1,7 @@
 ---
 description: Execute approved Jira plans, then plan new tickets (batched, file-based approval)
-argument-hint: "[PROJECT] | --key K | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
+argument-hint: "[PROJECT] | --key K (since 1.13.0: builds and plans only K) | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git add:*), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
 ---
 
 # /asdlc:jira-run
@@ -35,53 +35,87 @@ below; run them from the repo root. They read the project's `.asdlc/jira.conf` a
     "connect the Atlassian MCP (/mcp), or set JIRA_EMAIL and JIRA_TOKEN".
   - The tool pre-approvals below name the default server (`claude_ai_Atlassian`); for another
     `mcp_server` I will be asked to approve the calls.
-- Take the run lock: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock`. It prints a run id: keep it as `<RUN_ID>`.
+- Register the run: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock`. It prints this session's run id, a label like
+  `1a2b3c4d@host`: keep it as `<RUN_ID>`. It does not exclude other runs: several sessions may run `/asdlc:jira-run` in this
+  checkout at once, and each plan is claimed by one session (see *Claim the plan*).
   - `run-state.sh lock` exit 2 (a git worktree, or another refusal) → relay it and STOP.
-  - `run-state.sh lock` exit 10 means another run holds the lock. Show me the holder it names (who, since when) and
-    STOP. If I tell you that run crashed, I clear it myself, or I tell you to run
+  - `run-state.sh lock` exit 17 means an older asdlc run (1.12.x or earlier) holds the repo lock. Show me the holder it names
+    (who, since when) and STOP. I finish that run first; if it crashed, I clear it myself, or I tell you to run
     `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh force-unlock` — never run that on your own.
-  - Always release the lock before you finish, including on error: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock <RUN_ID>`.
+  - `run-state.sh lock` exit 10 means this session's id is registered to another live process (the session was resumed
+    twice). Relay it and STOP.
+  - Always end the run with `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock <RUN_ID>`, including on error. It releases
+    this session's registration and any plan claim this session still holds, never another session's.
 - Read the phase flags from the arguments: `--plan-only` (Phase B only), `--execute-only`
   (Phase A only), `--reset-executing` (before Phase A, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing`: every plan a
   crashed run left `executing` goes back to `approved`, if its approved part is unchanged — what
-  the run logged under the plan's Progress section doesn't count. Relay what it prints; a plan it
-  refuses needs a re-stamp and my re-approval).
-  Everything else is a *selection* to hand to jira-mine in Phase B.
+  the run logged under the plan's Progress section doesn't count — and a crashed run's dead claim on it is released. Relay what it
+  prints; a plan it refuses needs a re-stamp and my re-approval. A `skipped <ID>` line is a plan another session holds live, so it
+  may be building it: it was not reset, and that is not a refusal; report it as "<ID>: claimed by another session").
+  Everything else is a *selection* to hand to jira-mine in Phase B. `--key K` is also read by Phase A: with it, Phase A builds
+  only K's plan (a change in 1.13.0).
 
 ## Phase A — execute approved plans   (skip if --plan-only)
-Phase A has five parts, in this order: *Review queue*, *Which plans run*, *Stale check*, *Run a plan* and
-*After APPROVE: brief, then AI summary*. Each part says where to go next.
+Phase A has seven parts, in this order: *Review queue*, *Which plans run*, *Claim the plan*, *Stale check*, *Run a plan*,
+*After APPROVE: brief, then AI summary* and *Release the plan*. Each part says where to go next.
+Other sessions may run `/asdlc:jira-run` in this checkout at the same time. A plan is built only by the session that holds its
+claim (`plans/<ID>/.run.lock`), and a plan another session claims is skipped. Until asdlc 1.15.0, one plan builds per checkout.
+With `--key K`, Phase A builds only K's plan, if it is runnable. This is a change in 1.13.0: before, `--key` only chose what
+Phase B plans, and Phase A ran every approved plan.
 
 ### Review queue
-First the review queue, before any `start-branch`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh` (read-only; keep
-its output for the Report). It prints `QUEUE <waiting>/<max>` and one `PR <id> <KEY> ...` line per PR still waiting for my
-human review (`REVIEW_QUEUE_MAX`, default 3, 0 = no cap).
-- `review-queue.sh` exit 18 (at or over the cap) → execute NOTHING this run: the plans stay approved. Report "Review queue full
-  (<w>/<max>): review these first — /asdlc:review-tour <PR>", one line per waiting PR, then go to Phase B.
-- `review-queue.sh` exit 2 → relay the message and skip Phase A (a bad `REVIEW_QUEUE_MAX` is mine to fix); Phase B still runs.
-- `review-queue.sh` exit 0 → carry on. Run `review-queue.sh` again after each PR you open (step 4): exit 18 → stop Phase A there, and report the
-  plans you did not run as "<KEY>: not run — review queue full".
+First the review queue, before any claim or `start-branch`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh` (read-only; keep
+its output for the Report). It prints `QUEUE <n>/<max>`, one `PR <id> <KEY> ...` line per PR still waiting for my human
+review, and one `BUILDING <ID> <mine|live|other-host> <label>` line per plan a session is building (a build claim, no PR yet).
+`<n>` is the waiting PRs plus the builds (`REVIEW_QUEUE_MAX`, default 3, 0 = no cap).
+- `review-queue.sh` exit 18 (the waiting PRs plus other sessions' builds are at or over the cap) → execute NOTHING this run: the
+  plans stay approved. Report "Review queue full (<n>/<max>): review these first — /asdlc:review-tour <PR>", one line per waiting
+  PR, then go to Phase B.
+- `review-queue.sh` exit 2 → relay the message and skip Phase A: it fails closed (a bad `REVIEW_QUEUE_MAX` is mine to fix, and
+  build claims it could not list are never guessed). Phase B still runs.
+- `review-queue.sh` exit 0 → carry on. It runs again for each plan, once this session holds the plan's claim (*Claim the plan*).
 
 ### Which plans run
-List plan files: `ls ./plans/*.plan.md`. For each, run
+List plan files: `ls ./plans/*.plan.md`. With `--key K`, take only `./plans/<K>.plan.md` (for each key it names); if there is
+no such file, report "<K>: no plan to build". For each plan, run
 `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check <plan>` and act on the word it prints:
-- `RUNNABLE` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <plan>`. `VALID` → implement
-  it, after the *Stale check* below. `INVALID` → skip; report "<KEY>: plan doesn't validate — re-plan".
+- `RUNNABLE` → go to *Claim the plan*.
+- `WAITING` → the plan is split into PR slices and an earlier slice's PR is open. Read `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> pr`:
+  empty → skip; report "<KEY>: slice <k> is done but has no PR recorded — open it, or re-stamp" (never open one yourself here).
+  Otherwise go to *Claim the plan*: it moves the plan to its next slice once the claim is this session's.
 - `EDITED` → skip; report "<KEY>: plan edited since approval — re-approve".
 - `STALE` → skip; report "<KEY>: ticket changed since approval — re-plan". Phase B re-plans it (in this run, or in the next planning run under `--execute-only`).
 - `NEEDS_INFO` `BLOCKED` → skip; report "<KEY>: <word>".
-- `WAITING` → the plan is split into PR slices and an earlier slice's PR is open. Read `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> pr`:
-  empty → skip; report "<KEY>: slice <k> is done but has no PR recorded — open it, or re-stamp" (never open one yourself here).
-  Otherwise run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice <plan>` (read-only against Bitbucket; it moves the plan
-  on only if Bitbucket says that PR is MERGED, and never otherwise):
-  - `next-slice` exit 0 → the plan is on its next slice and `check` now prints `RUNNABLE`. Treat it as RUNNABLE from the top: `validate`, the
-    *Stale check* below (it runs before EVERY slice), then continue at *Run a plan* (`<k>` = its new slice).
-  - `next-slice` exit 19 → skip; report "<KEY>: slice <k> PR not merged yet" (with the reason it printed).
-  - `next-slice` exit 11 → skip; report "<KEY>: plan edited since approval — re-approve". Any other exit → report what it says, next plan.
-- `EXECUTING` `PENDING` `DONE` `FAILED` `SKIP` `MISSING` → skip (mention EXECUTING/FAILED, stay quiet on the rest).
+- `EXECUTING` → skip. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`: `live <label> <host>` or
+  `other-host <label> <host>` → report "<KEY>: claimed by <label>" (another session is building it); anything else → report
+  "<KEY>: executing, left by a crashed run — `--reset-executing` puts it back".
+- `PENDING` `DONE` `FAILED` `SKIP` `MISSING` → skip (mention FAILED, stay quiet on the rest).
+
+### Claim the plan
+This session claims each plan before `next-slice`, the stale check or anything else is done for it:
+1. `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim <plan> build`.
+   - Exit 0 → the plan is this session's. If it prints "took over a dead claim from <label>" or "resumed claim", report that
+     line. From here on, every way out of this plan ends in *Release the plan*.
+   - Exit 10 → another session holds it: skip; report "<KEY>: claimed by <label>", with the label it names. Nothing to release.
+   - Exit 2 → skip; report what it says. Nothing to release.
+2. The cap, now that this claim counts as a build: run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh` again.
+   - Exit 0 → go on.
+   - Exit 18 → *Release the plan*. Report this plan and every plan not yet run as "<KEY>: not run — review queue full", and
+     stop Phase A (go to Phase B).
+   - Exit 2 → *Release the plan*. Relay the message and stop Phase A: it fails closed. Phase B still runs.
+3. A plan that was `WAITING`: run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice <plan>` (read-only against Bitbucket; it moves the plan
+   on only if Bitbucket says that PR is MERGED, and never otherwise):
+   - `next-slice` exit 0 → the plan is on its next slice and `check` now prints `RUNNABLE`. Treat it as RUNNABLE from here: step 4,
+     the *Stale check* below (it runs before EVERY slice), then *Run a plan* (`<k>` = its new slice).
+   - `next-slice` exit 19 → report "<KEY>: slice <k> PR not merged yet" (with the reason it printed); *Release the plan*.
+   - `next-slice` exit 11 → report "<KEY>: plan edited since approval — re-approve"; *Release the plan*.
+   - `next-slice` exit 10 → another session holds the plan's claim: report "<KEY>: claimed by <label>"; *Release the plan*.
+   - Any other exit → report what it says; *Release the plan*.
+4. `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <plan>`. `VALID` → the *Stale check*. `INVALID` → report
+   "<KEY>: plan doesn't validate — re-plan"; *Release the plan*.
 
 ### Stale check
-For each plan that is RUNNABLE and VALID, before anything else is done for it:
+For each plan that this session has claimed and that is RUNNABLE and VALID, before anything else is done for it:
 - If the plan's source is `mcp` (`${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> fingerprint_source`),
   first do the "Check read" of "Jira over MCP" for `<KEY>`.
   A plan whose source is `rest` is checked over REST as always, whatever `<TRANSPORT>` is.
@@ -92,13 +126,14 @@ text. Never run a plan unless it is RUNNABLE, VALID and FRESH.
 - `jira-context.sh check` `STALE <summary>` (exit 17) → the plan is now `stale` and its `.prev` and `changes.md` exist. Do not
   run it. Report "<KEY>: ticket changed since approval — <summary>", adding the `branch: <name>` line if
   the check printed one (work was already done on it). Queue the plan for Phase B (under `--execute-only`
-  it stays `stale` on disk and the next planning run re-plans it).
-- `jira-context.sh check` `UNCHECKED <reason>` (exit 21) → do not run it; report "<KEY>: not run — <reason>". The plan is untouched.
+  it stays `stale` on disk and the next planning run re-plans it). *Release the plan*.
+- `jira-context.sh check` `UNCHECKED <reason>` (exit 21) → do not run it; report "<KEY>: not run — <reason>". The plan is
+  untouched. *Release the plan*.
 - `jira-context.sh check` exit 2 → do not run it; relay the message. A plan with no fingerprint (approved before 1.4.0, or not
-  a Jira plan) is reported as "<KEY>: no ticket fingerprint — re-plan".
+  a Jira plan) is reported as "<KEY>: no ticket fingerprint — re-plan". *Release the plan*.
 
 ### Run a plan
-To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field, read with `plan-state.sh get <plan> ticket`):
+To implement a plan that this session has claimed and that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field, read with `plan-state.sh get <plan> ticket`):
 0. Read the slice: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice <plan>` prints `SLICE <k>/<n> tasks <list|all>`. Keep `<k>` and `<n>`.
    `<ID>` is the line `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id <plan>` prints: it names the review report, `plans/pr-review-<ID>.md`.
    A plan with no slices section is `1/1`, exactly as before. One run does ONE slice per plan: one branch, one PR.
@@ -106,29 +141,39 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
    - A plan with no branch yet gets a new `feature/<KEY>-<slug>` (`feature/<KEY>-<slug>-s<k>` for slice 2 and later) off an up-to-date
      `<TARGET_BRANCH>`, recorded in the plan. A plan whose earlier run crashed resumes on the
      branch it recorded, with that run's work.
-   - `start-branch` exit 12 (uncommitted changes outside the plan's own branch) → STOP Phase A and report it.
+   - `start-branch` exit 12 (uncommitted changes outside the plan's own branch) → report it; *Release the plan*; STOP Phase A.
    - `start-branch` exit 13 (the branch exists but this plan didn't create it) or 14 (the plan's branch is gone)
-     → report what it says, next plan. Never delete, reset or reuse a branch yourself.
-   - `start-branch` exit 15 (progress logged on a gone or cleared branch) → report it, next plan. The plan needs
+     → report what it says; *Release the plan*, next plan. Never delete, reset or reuse a branch yourself.
+   - `start-branch` exit 15 (progress logged on a gone or cleared branch) → report it; *Release the plan*, next plan. The plan needs
      a re-stamp and my re-approval; never clear its log or branch yourself.
-   - `start-branch`, any other non-zero exit (2 refusal, 1 git failure) → report what it says, next plan.
+   - `start-branch` exit 10 (another session claims this plan live) → report "<KEY>: claimed by <label>"; *Release the plan*, next plan.
+   - `start-branch` exit 18 (another session holds a build claim on a different plan) → report "<KEY>: not run — another
+     session is building in this checkout (parallel builds need asdlc 1.15.0)"; *Release the plan*; stop Phase A and go on to
+     Phase B, which still plans.
+   - `start-branch`, any other non-zero exit (2 refusal, 1 git failure) → report what it says; *Release the plan*, next plan.
 2. Move the ticket to In Progress (under `mcp`, use the "Transition" of "Jira over MCP"):
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :in-progress`. A failed move (exit 1, or exit 3
    `NOT MOVED`) → report "<KEY>: not moved", with what it printed, and go on with step 3; never mark the plan `failed` for it.
-3. Run `/asdlc:implement-prd <plan> --execute` (Skill tool). It re-runs the gate and itself sets the
+3. Run `/asdlc:implement-prd <plan> --execute --claimed` (Skill tool). `--claimed` tells it that this session already holds the
+   plan's build claim: it checks the claim is `mine` and never claims or releases it. It re-runs the gate and itself sets the
    plan to `executing`; you don't set it. It runs only the current slice's tasks and leaves the plan `executing`
    (you set `waiting` or `done` in step 6, once the PR exists). On a resumed plan it skips the tasks its Progress
    section already shows as passed.
-   - Gate failure (it reports a status other than RUNNABLE and STOPs) → report it, next plan.
+   - Gate failure (it reports a status other than RUNNABLE, or a claim that is not `mine`, and STOPs) → report it;
+     *Release the plan*, next plan.
+   - One build per checkout (it says "another session is building <ID> in this checkout") → as `start-branch` exit 18.
    - Test environment stop before it started (`BASELINE ENVIRONMENT`: a tool the tests need is missing) → report
-     "<KEY>: test environment: <reason>", next plan. The plan is still approved.
+     "<KEY>: test environment: <reason>"; *Release the plan*, next plan. The plan is still approved.
    - Test baseline stop before it started (the working tree already has changes outside `plans/` and `prds/`, or progress exists with no
-     baseline file) → report "<KEY>: test baseline: <reason>", next plan; never `failed`. The plan is still approved.
+     baseline file) → report "<KEY>: test baseline: <reason>", *Release the plan*, next plan; never `failed`. The plan is still approved.
    - Test environment stop after it started (a `TEST FAIL` whose note starts with `environment:`) → report
-     "<KEY>: test environment: <reason>", next plan. It put the plan back to approved itself, so the next run resumes it;
+     "<KEY>: test environment: <reason>"; *Release the plan*, next plan. It put the plan back to approved itself, so the next run resumes it;
      this is never BLOCKED, and never `failed`.
    - BLOCKED after it started → `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status failed`
-     (allowed because the status is `executing`), report, next plan.
+     (allowed because the status is `executing`), report; *Release the plan*, next plan.
+   On success, keep the claim through steps 4, 5 and 6 (commit, push, PR, review): the plan stays `executing` until step 6,
+   and the claim is what keeps another session's `reset-executing` off it. If I decline a commit, push or PR, or a review
+   escalates, keep the claim while you wait for me.
 4. Commit, push, open PR (confirm each first). Every part checks first, so this step is safe to
    re-run after a crash at any point:
    - Read `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> pr`. If it is non-empty, the PR
@@ -171,6 +216,7 @@ To implement a plan that is RUNNABLE, VALID and FRESH (KEY = its `ticket` field,
    comma-joined `reasons` (or `none`). For tier `high`, add: "suggest a teammate's approval on Bitbucket too".
    When `<n>` > 1 add ` — slice <k> of <n>`; for `<k>` < `<n>` also "next slice starts in a later run, after this PR is merged".
    The ticket moves to Testing on MERGE (Jira automation), not here.
+   Only now, with the status `waiting` or `done`, *Release the plan*; then the next plan.
 
 ### After APPROVE: brief, then AI summary
 Reached from step 5 of *Run a plan* on APPROVE. The reviewer brief first, then the AI summary. The brief must be the FIRST PR comment: nothing
@@ -191,6 +237,33 @@ earlier in this run posts a comment on the PR. Never Read the brief or the diff;
 
 Then go on to step 6 of *Run a plan*.
 
+### Release the plan
+Every way out of a plan this session claimed ends here, once: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`.
+It removes only this session's own claim. Exit 10 → another session holds the claim: report "<KEY>: claim held by <label>,
+not released" and go on; never run `force-release`: only the user runs it. Then go to the next plan, or to Phase B where the
+path stops Phase A. Never release a plan that reached step 4 before step 6 has set it `waiting` or `done`: until then it is
+`executing`, and only the claim keeps another session's `reset-executing` off it.
+The paths that reach it:
+- review queue full: *Claim the plan* step 2, exit 18 (stops Phase A).
+- review queue error: *Claim the plan* step 2, exit 2 (stops Phase A).
+- `next-slice` not moved: *Claim the plan* step 3, any non-zero exit.
+- `INVALID`: *Claim the plan* step 4.
+- `STALE`: the *Stale check*, exit 17.
+- `UNCHECKED`: the *Stale check*, exit 21.
+- stale-check exit 2: the *Stale check*.
+- every `start-branch` exit other than 0: step 1; 12 (stops Phase A), 13, 14, 15, 10, 18 (another session is building in this checkout; stops Phase A), 2 and 1.
+- gate failure: step 3, implement-prd stopped at its gate or its claim check.
+- one build per checkout: step 3, "another session is building <ID> in this checkout" (stops Phase A).
+- `BASELINE ENVIRONMENT`: step 3.
+- test-baseline stop: step 3.
+- environment `TEST FAIL` reset: step 3, after implement-prd put the plan back to approved.
+- `BLOCKED`: step 3, after setting `failed`.
+- `failed`: any other plan this run marks `failed`.
+- `waiting` after a PR: step 6, a slice before the last.
+- `done`: step 6, the last slice.
+
+The run's final `run-state.sh unlock <RUN_ID>` (*Report*) also releases any claim this session still holds, as a safety net.
+
 ## Phase B — plan new tickets   (skip if --execute-only)
 - Fetch tickets, where `<selection>` is the arguments with the phase flags removed. (No selection →
   my `STATUS_DEFAULT` tickets in `JIRA_PROJECT_KEY`.)
@@ -198,11 +271,15 @@ Then go on to step 6 of *Run a plan*.
   - `mcp`: do the "Search" of "Jira over MCP", with this selection.
 - The work list is every plan that is STALE (from Phase A, or any `./plans/*.plan.md` for which
   `plan-state.sh check` prints `STALE`), whatever the selection says, plus each jira-mine ticket
-  whose plan file `./plans/<KEY>.plan.md` does NOT exist.
+  whose plan file `./plans/<KEY>.plan.md` does NOT exist. With `--key K`, the work list is only K, when its plan is STALE
+  or missing (a change in 1.13.0): other STALE plans wait for a run without `--key`.
 - For EACH key on the work list:
+  0. Claim it for planning: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim ./plans/<KEY>.plan.md plan`.
+     Exit 10 → another session is planning or building it: skip it; report "<KEY>: claimed by <label>". Exit 2 → report
+     what it says, next key. Exit 0 → this session holds it until step 4.
   1. Fetch the ticket → `./plans/<KEY>/context.md` (the script prints the path and counts, no ticket
      text). A STALE plan is moved to `.prev` and its `changes.md` kept. Exit 2 → skip it quietly: a
-     plan that is not STALE already exists. Any other failure → report it, next key.
+     plan that is not STALE already exists. Any other failure → report it. Either way, go to step 4.
      - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch <KEY>`.
      - `mcp`: do the "Fetch" of "Jira over MCP".
   2. Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD `./plans/<KEY>/context.md`
@@ -210,6 +287,8 @@ Then go on to step 6 of *Run a plan*.
      handles `changes.md`). Where the flow says STOP, it ends for this key: go on to step 3.
   3. Report: `<KEY> planned — answer open questions, then /asdlc:plan approve <KEY>`
      (a re-plan: `<KEY> re-planned after ticket change — ...`).
+  4. Release it, after the stamp or on any way out of steps 1-3:
+     `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release ./plans/<KEY>.plan.md`. Then the next key.
 - A plan that is not STALE is left alone, whatever its status — planning never clobbers an approval.
 - Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself, nor `pr-description.md`: ticket text is for the
   planner, critic, brief writer and reviewers. Report from what the scripts print (counts, verdict lines) only.
@@ -279,10 +358,12 @@ unchanged, never read raw output. The steps above name the part they use.
   command before every commit, push and Bitbucket write (open PR, post comment), then wait for my go.
   The harness also prompts for them unless my own permission settings allow them.
 - `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh force-unlock` is mine alone: never run it unless I tell you to.
+  So is `plan-state.sh force-release`, which drops another session's claim.
 - Plan approval is NEVER yours to give — Phase A only runs plans that already check RUNNABLE and validate VALID.
 
 ## Report
-Finish with a summary. Always start with the review queue lines from `review-queue.sh` (`QUEUE <waiting>/<max>` and each
-waiting PR), run again at the end of Phase A so it includes the PRs this run opened (under `--plan-only`, run it once for the report). Then: executed (with PR links), newly planned (awaiting approval), skipped
-(edited / stale / unchecked / invalid / executing / blocked / waiting for a slice PR to merge). If both phases did nothing, say so. Then release the lock:
-`${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock <RUN_ID>`.
+Finish with a summary. Always start with the review queue lines from `review-queue.sh` (`QUEUE <n>/<max>`, each
+waiting PR and each `BUILDING` line), run again at the end of Phase A so it includes the PRs this run opened (under `--plan-only`, run it once for the report). Then: executed (with PR links), newly planned (awaiting approval), skipped
+(edited / stale / unchecked / invalid / executing / claimed by another session / blocked / waiting for a slice PR to merge). If both phases did nothing, say so. Then end the run:
+`${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock <RUN_ID>`. It removes this session's registration and, as a safety
+net, releases any plan claim this session still holds (every plan should already have gone through *Release the plan*).

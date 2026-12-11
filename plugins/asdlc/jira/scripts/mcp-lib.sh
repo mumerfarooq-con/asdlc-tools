@@ -6,6 +6,8 @@
 #
 # Openers:   asdlc_mcp_ticket_request (kind fetch|check|transition|comment), jira-mine.sh (search),
 #            asdlc_bb_mcp_open in lib.sh (bb). All three go through mcp_request_open.
+# Slots:     one request per directory: plans/<KEY>/.mcp (a ticket), plans/.mcp/search/<session> (a
+#            search, per session) and plans/.mcp/bb/pr-<id> or plans/.mcp/bb/open-<branch slug> (bb).
 # Consumers: asdlc_mcp_take (the ticket requests), jira-mine.sh --from-mcp and asdlc_bb_mcp_take.
 #            All three go through mcp_request_load and mcp_pick_capture.
 
@@ -36,9 +38,9 @@ mcp_path_clean() {  # <relative path>
   done
 }
 
-# Open a request in <dir>: drop the earlier request and captures there, write <dir>/request.json
-# with the fields every request carries (v, kind, server, nonce, created_epoch, expires_epoch) plus
-# the members of <extra-json>. Returns 2 (MCP_WHY set) for a symbolic link, 1 for a failed write.
+# Open a request in <dir> (one slot): drop the earlier request and captures of that slot only, never a
+# neighbour's, and write <dir>/request.json with the fields every request carries (v, kind, server,
+# nonce, created_epoch, expires_epoch) plus the members of <extra-json>. Returns 2 (MCP_WHY set) for a symbolic link, 1 for a failed write.
 mcp_request_open() {  # <dir> <kind> <server> <extra-json>
   local dir="$1" kind="$2" server="$3" extra="$4" now nonce tmp
   MCP_WHY=""

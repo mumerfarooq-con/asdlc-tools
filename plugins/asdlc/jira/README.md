@@ -43,7 +43,8 @@ export BITBUCKET_TOKEN="..."            # workspace/repo access token or user AP
 Add these lines to `.gitignore`: `plans/.jira-run.lock`, `plans/*.plan.md`, `plans/*/`,
 `plans/*.plan.prev.md` and `prds/`. Plans and PRDs hold ticket text, `plans/<ID>/impact.md` can
 quote code, and `.plan.prev.md` holds an old plan. A run stages only the files the executor
-reports, never these. `jira-setup.sh check` warns when any of them is not ignored.
+reports, never these. `plans/*/` also covers the claims and run registrations (`plans/<ID>/.run.lock`,
+`plans/.runs/`). `jira-setup.sh check` warns when any of them is not ignored.
 
 ### Where your token goes
 Your Jira token is sent only to `JIRA_BASE_URL`, so that URL is checked before every call. It must
@@ -183,8 +184,8 @@ and its comments again (no parent body, no downloads; only GETs) and compares:
 
 Exit 2 means the check refused: the plan isn't runnable, isn't a Jira plan, or has no fingerprint.
 
-Phase B re-plans every STALE plan in the same run, even one outside this run's `--key` or
-`--sprint` selection: it fetches again (the old plan is kept as `.prev`, with `changes.md`) and
+Phase B re-plans every STALE plan in the same run, even one outside this run's `--sprint` or
+`--status` selection (under `--key`, only the keys it names): it fetches again (the old plan is kept as `.prev`, with `changes.md`) and
 plans with the planner's answers from `.prev`, re-opening only those the change affects. You then
 read the new plan and approve it again. If the ticket can't be reached, nothing runs.
 
@@ -243,9 +244,12 @@ So that ticket text never reaches the orchestrator model, the plugin ships a hoo
 (`hooks/mcp-capture.sh`, registered in `hooks/hooks.json`) for MCP calls. A script opens a request
 first (`jira-context.sh mcp-request`, `jira-mine.sh --mcp-args`, `jira-transition.sh --mcp-args`,
 `jira-notify.sh --adf`, or the Bitbucket equivalents). While a request is open, the hook:
-- writes the response of the matching tool call to a capture file: `plans/<KEY>/.mcp/` for a
-  ticket, `plans/.mcp/search/` for a ticket search, `plans/.mcp/bb/` for a Bitbucket call (and
-  only the PR id and URL for a Bitbucket call, only the comment id for a Jira comment);
+- writes the response of the matching tool call to a capture file next to the request:
+  `plans/<KEY>/.mcp/` for a ticket, `plans/.mcp/search/<session>/` for a ticket search (one per
+  Claude Code session), `plans/.mcp/bb/pr-<id>/` or `plans/.mcp/bb/open-<branch>/` for a Bitbucket
+  call (and only the PR id and URL for a Bitbucket call, only the comment id for a Jira comment). A
+  call that matches several open requests (two sessions running the same search, or two sessions'
+  tickets that share a parent) is stored in each of them;
 - replaces the tool output the model sees with a short receipt (a count or an id, no ticket text),
   so the orchestrator gets "captured" and the script reads the capture;
 - refuses a call that does not match the open request (another key, other arguments, a stringified
@@ -253,8 +257,8 @@ first (`jira-context.sh mcp-request`, `jira-mine.sh --mcp-args`, `jira-transitio
 - blocks, before it runs, a comment that does not start with the marker, and any edit of an issue
   while a request for it is open.
 
-A request expires after 10 minutes. A capture is used up when a script reads it, and the run lock
-sweeps leftovers. With no open request the hook does nothing: it exits after one file test and
+A request expires after 10 minutes. A capture is used up when a script reads it, and `run-state.sh lock`
+and `unlock` sweep leftovers. With no open request the hook does nothing: it exits after a few glob tests and
 the tool output is untouched. It is registered for the Jira read, transition and comment tools, and
 for Bitbucket only on servers whose name contains `bitbucket` (any case, for example `bitbucket`,
 `claude_ai_Bitbucket` or `my-bitbucket-server`), so other connectors (mail, drive and so on) never
@@ -270,18 +274,25 @@ to confirm.
 One channel of ticket text stays open on purpose: `jira-context.sh meta <KEY>` gives `jira-run` the
 issue type and labels for `review-mode.sh`. It passes at most 199 bytes of letters, digits, spaces and
 `._:+/-`, with no leading `-`, so a reporter-set label can still read like an instruction. The values are
-only ever arguments to `review-mode.sh`, and no pre-approved command reaches `approve` or `force-unlock`.
+only ever arguments to `review-mode.sh`, and no pre-approved command reaches `approve`, `force-unlock` or `force-release`.
 
 ### Capture protocol
 The one description of how a script, the hook and `jira-run.md` hand an MCP call to each other. The
 scripts (`jira/scripts/mcp-lib.sh`, `jira-mine.sh`), the hook header (`hooks/mcp-capture.sh`) and
 `commands/jira-run.md` each cite this section in one line and do not repeat it.
 
-**Request.** `plans/<KEY>/.mcp/request.json` (a ticket), `plans/.mcp/search/request.json` (a search)
-or `plans/.mcp/bb/request.json` (a Bitbucket call). One JSON object, written by `mcp_request_open`
-(`jira/scripts/mcp-lib.sh`) through a temp file and `mv`, and never through a symbolic link
-(`plans/`, `plans/<KEY>` or the `.mcp` directory). Opening a request drops the earlier request and
-captures in the same directory.
+**Request.** One request per directory (a slot), so parallel sessions never share one:
+`plans/<KEY>/.mcp/request.json` (a ticket), `plans/.mcp/search/<session>/request.json` (a search;
+`<session>` is the session's `CLAUDE_CODE_SESSION_ID`, or `pid-<pid>` of its `claude` process
+when that is unset; outside a Claude Code session `jira-mine.sh` refuses rather than share a
+slot), `plans/.mcp/bb/pr-<id>/request.json` (a comment on PR `<id>`) or
+`plans/.mcp/bb/open-<branch>/request.json` (opening a PR from `<branch>`, in a `[A-Za-z0-9._-]`
+form with a checksum added when the name had to change). One JSON object, written by
+`mcp_request_open` (`jira/scripts/mcp-lib.sh`) through a temp file and `mv`, and never through a
+symbolic link (`plans/`, `plans/<KEY>`, the `.mcp` directory or the slot). Opening a request drops
+the earlier request and captures in its own slot only. Requests and captures of 1.12.x and older,
+directly in `plans/.mcp/search/` or `plans/.mcp/bb/`, are no longer read; `run-state.sh lock` sweeps
+them once they expire.
 
 | Field | Meaning |
 |---|---|
@@ -297,7 +308,8 @@ captures in the same directory.
 **Capture.** While a request is open, the hook checks the call against it (server, key, cloud id,
 exact arguments, not expired, under the size cap), and stores
 `{nonce, tool_name, session_id, captured_epoch, role, response}` as `cap-<epoch>-<random>.json` next
-to the request. `role` is `issue`, `parent`, `getTransitionsForJiraIssue`, `transitionJiraIssue`,
+to the request. Every open request is checked on its own, and the capture goes to each one the call
+matches, under that request's nonce. `role` is `issue`, `parent`, `getTransitionsForJiraIssue`, `transitionJiraIssue`,
 `addCommentToJiraIssue`, `search` or `bb`. A comment keeps only its id, a Bitbucket answer only the
 PR id and URL, a transition nothing. The model sees a receipt.
 
@@ -314,7 +326,7 @@ next step it names a real script command (`jira-context.sh fetch|check|mcp-reque
 | `transition` | `jira-transition.sh --mcp-args` | `jira-transition.sh --from-mcp` (the request stays open for the write), then `--verify-args` (one more status read) and `--verify-from-mcp` (reads it, closes the request; `MOVED`, or `NOT MOVED` and exit 3) |
 | `comment` | `jira-notify.sh --adf` | `jira-notify.sh --from-mcp` |
 | `search` | `jira-mine.sh --mcp-args` | `jira-mine.sh --from-mcp` |
-| `bb` | `bb-open-pr.sh` or `bb-pr-comment.sh` with `--mcp-args` | the same script with `--from-mcp` |
+| `bb` | `bb-open-pr.sh --mcp-args <branch> …` or `bb-pr-comment.sh --mcp-args <pr-id> …` | the same script with `--from-mcp` and the same branch (`bb-open-pr.sh --from-mcp <branch>`) or PR id (`bb-pr-comment.sh --from-mcp <pr-id>`) |
 
 A consumer takes a capture only if its nonce is the request's, it came from the request's server and
 tool, it is not older than the request, and its content fits (the issue is the right key). The newest
@@ -331,19 +343,43 @@ changes the plan. The hook always exits 0, except `guard`, which exits 2 to bloc
 /asdlc:jira-run                         # execute approved, then plan my new tickets
 /asdlc:jira-run --plan-only             # only plan (the "kick it off and walk away" run)
 /asdlc:jira-run --execute-only          # only execute already-approved plans
-/asdlc:jira-run --key PROJ-142          # plan a specific ticket (any sprint/assignee)
+/asdlc:jira-run --key PROJ-142          # only this ticket: build its approved plan, or plan it
 /asdlc:jira-run --sprint active         # scope planning to the open sprint
 /asdlc:jira-run --sprint 42 --status "To Do,Idea"   # other sprints often start as Idea
 /asdlc:jira-run --reset-executing       # put plans stuck in `executing` back to approved
 ```
-Selection flags (`--key/--sprint/--status/--any-status/--anyone`) scope the planning of new
-tickets only; Phase A checks and runs every approved plan regardless, and Phase B re-plans every
-STALE plan regardless. Each plan runs on its own branch,
+The selection flags `--sprint/--status/--any-status/--anyone` scope the planning of new tickets
+only; Phase A checks and runs every approved plan regardless, and Phase B re-plans every STALE plan
+regardless. `--key` is different. Since 1.13.0, `--key` also limits Phase A: with `--key PROJ-142`,
+Phase A builds only that ticket's plan (if it is runnable), and Phase B plans only that ticket. Up
+to 1.12.x, `--key` scoped Phase B alone and Phase A ran every approved plan. Each plan runs on its own branch,
 `feature/<KEY>-<slug>`, cut from an up-to-date `TARGET_BRANCH` and recorded in the plan. A new
-plan needs a clean working tree (tracked files). Runs are serialized by a lock
-(`./plans/.jira-run.lock`) that records which run holds it and since when.
+plan needs a clean working tree (tracked files).
 
-**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, the lock and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there. A plan tracked in git (so the worktree holds its own copy) counts once, as the main checkout's copy.
+**Several sessions, one checkout.** Since 1.13.0 plans are claimed per Claude Code session, not
+locked per repo. Several sessions can run `/asdlc:jira-run` in the main checkout at once: while
+one builds a plan, others plan new tickets, run `--reset-executing`, or wait. A session claims a
+plan before it builds it (`plans/<ID>/.run.lock`, purpose `build`) and before it plans a key
+(purpose `plan`), and releases it when it is done with it. A plan another session holds is skipped
+and reported as "claimed by <label>", where the label is the first 8 characters of that session's
+id, `@`, and the host name. Builds stay one per checkout until 1.15.0, which builds each plan in its
+own git worktree: while another session is building, `start-branch` refuses (exit 18) and the run
+stops Phase A but still plans. `/asdlc:implement-prd` refuses too, before its baseline: "another
+session is building <ID> in this checkout; parallel builds need 1.15.0". A build in progress counts
+toward `REVIEW_QUEUE_MAX`.
+
+The run lock is now a run registration. `run-state.sh lock` records the session in
+`plans/.runs/<session>/owner` and prints its label; it no longer keeps other runs out. It also
+creates `plans/.jira-run.lock/` with a `version` file and never removes it, so a session still on
+asdlc 1.12.x always finds the repo "locked" and is told to update. Every session in a checkout must
+run 1.13.0 or later. A `plans/.jira-run.lock/` without that file is a lock left by an older run:
+`lock` refuses with exit 17 until that run finishes or you run `run-state.sh force-unlock`.
+`run-state.sh status` lists the registered runs and every plan claim with its holder (read-only).
+It exits 0, or 17 when an older run's lock is present. A claim records the session id, the
+`claude` process id and its start time, the host name, the purpose and the time; plain `key: value`
+lines, read as data. Only the session that holds a claim can release it or write the plan.
+
+**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, their claims, the run registrations and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off; several sessions there is the parallel flow, not one session per worktree. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there. A plan tracked in git (so the worktree holds its own copy) counts once, as the main checkout's copy.
 
 The plugin pre-approves no commit, push or Bitbucket write. The command tells the agent to show
 each one and wait for your go, and the harness prompts for them unless your own permission
@@ -359,17 +395,29 @@ did not show it.)
 it reads a known path or calls a script (for example `plan-state.sh find-branch <branch>`). The plugin
 pre-approves neither `rg` nor `find`: `rg --pre <program>` runs a program.
 
-### After a crash
-A crashed run leaves the lock held, and its plan `executing` on its branch with partial work.
-1. Clear the lock once you're sure no run is going. `run-state.sh status` shows who holds it and
-   since when; `run-state.sh force-unlock` removes it. The agent never runs `force-unlock` on its
-   own: run it yourself, or tell the agent to.
-2. `/asdlc:jira-run --reset-executing` puts each `executing` plan back to `approved`, as long as
-   the plan above the Progress line is unchanged. What the run logged doesn't count.
-3. The next run resumes each plan on the branch it recorded. Tasks whose Progress already shows
+### Recovering a crashed run
+A crashed run leaves its plan `executing` on its branch with partial work, and leaves its claim and
+run registration behind. A claim belongs to the session's `claude` process: once that process is
+gone, the claim is dead.
+1. **Same host: nothing to clear.** The next session to claim the plan takes over the dead claim
+   and says "took over a dead claim from <label>". `--reset-executing` releases the dead claim on
+   each plan it resets.
+2. **A resumed session takes its claim back.** `claude --resume` keeps the session id and gets a
+   new process; its next claim prints "resumed claim", and nobody else's claim is touched.
+3. `/asdlc:jira-run --reset-executing` puts each `executing` plan back to `approved`, as long as
+   the plan above the Progress line is unchanged and no live session holds its claim. What the run
+   logged doesn't count. A plan another session is building is reported as `skipped`, not reset.
+4. The next run resumes each plan on the branch it recorded. Tasks whose Progress already shows
    `TEST PASS` are skipped, and the rest restart with the crashed run's partial work in place.
    The recorded branch must be a `feature/<KEY>-*` branch for that plan's own ticket, never
    `TARGET_BRANCH`.
+
+Two cases need you. A claim recorded on **another host** (a shared or synced folder) is never judged
+dead automatically: once you are sure that session is gone, run
+`plan-state.sh force-release <ID>`. A lock left by **asdlc 1.12.x or older** makes `lock` exit 17:
+let that run finish, or run `run-state.sh force-unlock`, which removes it and the dead
+registrations. `run-state.sh status` shows who holds what. The agent never runs `force-release` or
+`force-unlock` on its own: run them yourself, or tell the agent to.
 
 A branch that exists but wasn't recorded by the plan is never reused or reset: that plan stops
 and is reported. So is a plan whose recorded branch is gone, and a plan whose Progress section has
@@ -396,12 +444,17 @@ than its author has approved it on Bitbucket. It leaves the queue when it is mer
 a human-review record matches its head, or when a teammate approves.
 
 `REVIEW_QUEUE_MAX` (config, default `3`, whole number, `0` turns the cap off) is how many may wait.
-At or above it, `review-queue.sh` exits **18**, and `/asdlc:jira-run` Phase A executes nothing: plans
-stay `approved`, the report lists the waiting PRs, and Phase B still plans. The queue is checked
-before the first branch is cut and again after every PR a run opens, so one run never overshoots. A
-bad value is refused (exit 2), not defaulted. Every run prints the queue (`QUEUE <waiting>/<max>`, then one
-line per waiting PR with its state, record, teammate approval, risk tier and reasons; never a PR
-title or ticket text).
+Since 1.13.0, builds in progress count too: a plan some session has claimed for a build, with no PR
+recorded yet, is **building**. A plan with a PR counts only as a PR, never twice. The cap is waiting +
+building ≤ max. `review-queue.sh` exits **18** when the waiting PRs plus the other sessions' builds
+are at or over the cap (the caller's own build is the one being checked), and `/asdlc:jira-run`
+Phase A executes nothing more: plans stay `approved`, the report lists the waiting PRs, and Phase B
+still plans. The queue is checked before the first plan is claimed, and again for each plan right
+after the run claims it, so two sessions can't both take the last place and one run never overshoots.
+A bad value is refused (exit 2), not defaulted, and so are build claims that cannot be listed: exit 2
+fails closed and Phase A builds nothing. Every run prints the queue (`QUEUE <waiting + building>/<max>`,
+then one line per waiting PR with its state, record, teammate approval, risk tier and reasons, and one
+`BUILDING <ID> <mine|live|other-host> <label>` line per build; never a PR title or ticket text).
 
 - **PRs opened by earlier versions count too**, from the first run, if their plan still records a `pr`.
 - **The gone-branch rule.** PRs are opened with `close_source_branch`, so the queue lists origin once
@@ -522,10 +575,15 @@ confirm a merge or empty the review queue.
   the ticket context, the fingerprint and the stale check (see above).
 - `ticket-to-prd.sh` — **deprecated**, `jira-run` no longer uses it. One ticket → `./prds/<KEY>.md`
   (description only; no comments, parent or images).
-- `run-state.sh` — run lock and recovery: `lock | unlock <run-id> | status | force-unlock |
-  reset-executing | list | start-branch <plan> <summary> | next-slice <plan>`.
-- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | replan | progress | slice | report-id | log | find-branch | find-pr`. It
+- `run-state.sh` — run registration and recovery: `lock | unlock [<run-id>] | status | force-unlock |
+  reset-executing | list | start-branch <plan> <summary> | next-slice <plan>`. New exit codes in 1.13.0:
+  17 from `lock` and `status` (an older run's lock), 10 from `start-branch` and `next-slice` (another
+  session holds the plan), 18 from `start-branch` (another session is building in this checkout).
+  `reset-executing` reports a plan another session holds as `skipped`.
+- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | replan | progress | slice | report-id | log | find-branch | find-pr`, and the claims: `claim <plan> build|plan | release | claimed | holds-build`, plus the human-only `force-release`. It
   lives in the plugin's shared `scripts/`, because `/asdlc:implement-prd` uses it outside Jira too.
+  The writers (`stamp`, `set`, `log`, `replan`, `reset-executing`) exit 10 on a plan another session
+  holds, and write through a temp file in the plan's own directory.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. Refuses invalid, edited and STALE plans.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.

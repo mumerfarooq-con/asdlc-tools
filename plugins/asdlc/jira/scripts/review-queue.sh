@@ -5,13 +5,22 @@
 #   Counts every <plans-dir>/*.plan.md whose `pr` is https://bitbucket.org/<BB_WORKSPACE>/<BB_REPO>/pull-requests/<id>
 #   (D-H1: PRs this plugin opened, not every PR the user authored). Any other host is skipped with a warning.
 # Output:
-#   QUEUE <waiting>/<max>
+#   QUEUE <waiting + building>/<max>
 #   PR <id> <KEY> <state> human=<none|current|stale> teammate=<yes|no> tier=<high|normal|skim|unknown> reasons=<csv or ->
+#   BUILDING <ID> <mine|live|other-host> <run label>
 #   Only waiting PRs get a PR line; --all prints every PR (merged and declined too).
 # Waiting = state OPEN or UNKNOWN, and human is not current, and teammate=no (D-H3).
+# Building (D-P5, parallel builds) = a plan with a build claim held by a session not known dead
+#   (plan-state.sh holds-build: mine, live, or on another host) AND no `pr` recorded in plans/<ID>.plan.md
+#   (claims live under ./plans, whatever --plans-dir says). A plan with a PR recorded is counted only as a
+#   PR (waiting or not), never also as building, so no build is counted twice.
 # Exit: 0 under the cap (or REVIEW_QUEUE_MAX=0, which never caps), 18 at or over it, 2 on a config error
-#   (REVIEW_QUEUE_MAX not a whole number, BB_WORKSPACE/BB_REPO unset or refused). A bad cap fails closed:
-#   it is refused rather than guessed.
+#   (REVIEW_QUEUE_MAX not a whole number, BB_WORKSPACE/BB_REPO unset or refused, or the build claims could
+#   not be listed). A bad cap fails closed: it is refused rather than guessed.
+#   The cap: waiting + building <= max. QUEUE counts every build, the caller's own included. The caller's
+#   own builds (mine) are the builds being checked, so exit 18 means waiting + the other sessions' builds
+#   >= max: no room for one more build, before claiming one (none of them mine yet) or after (jira-run
+#   claims a plan, then asks; its own claim is then the one that must fit).
 # Where each fact comes from:
 #   REST (when BITBUCKET_TOKEN is set, or under --fixtures), GET /repositories/{ws}/{repo}/pullrequests/{id}:
 #     .state (OPEN|MERGED|DECLINED|SUPERSEDED), .source.commit.hash (a SHORT hash), .author.account_id,
@@ -223,7 +232,21 @@ for plan in "$PLANS"/*.plan.md; do
   fi
 done
 
-echo "QUEUE $waiting/$MAX"
+# Builds in progress (D-P5): a build claim and no PR yet. One holds-build call lists every claim.
+hb="$("$PS" holds-build 2>/dev/null)" || die2 "could not list the build claims (plan-state.sh holds-build); run it to see why"
+building=0; building_mine=0; blines=""
+while read -r b_id b_state b_label _; do
+  [ -n "${b_id:-}" ] || continue
+  b_pr="$("$PS" get "plans/$b_id.plan.md" pr 2>/dev/null || true)"; b_pr="$(asdlc_trim "$b_pr")"
+  [ -z "$b_pr" ] || continue          # it has a PR: counted above as a PR, if it waits
+  building=$((building + 1))
+  [ "$b_state" != mine ] || building_mine=$((building_mine + 1))
+  blines="$blines$(printf 'BUILDING %s %s %s' "$(printable "$b_id")" "$b_state" "$(printable "$b_label")")
+"
+done <<<"$hb"
+
+echo "QUEUE $((waiting + building))/$MAX"
 printf '%s' "$lines"
-if [ "$MAX" -gt 0 ] && [ "$waiting" -ge "$MAX" ]; then exit 18; fi
+printf '%s' "$blines"
+if [ "$MAX" -gt 0 ] && [ "$((waiting + building - building_mine))" -ge "$MAX" ]; then exit 18; fi
 exit 0

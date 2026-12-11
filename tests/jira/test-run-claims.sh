@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# run-state.sh with claims (parallel builds S1 Task 2): run registration, the version-2 sentinel and
+# the legacy lock, unlock/status/force-unlock, both reset-executing forms, the start-branch guard and
+# next-slice on a claimed plan. Synthetic sessions only, as in test-claims.sh: every call sets its own
+# CLAUDE_PID and CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); other live sessions are
+# "holder" processes (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`.
+. "$(dirname "$0")/helpers.sh"
+RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"
+rs_() { "$BASH" "$RS" "$@"; }
+ps_() { "$BASH" "$PS" "$@"; }
+
+HOLDERS=()
+claims_cleanup() {
+  local p
+  for p in ${HOLDERS[@]+"${HOLDERS[@]}"}; do kill "$p" 2>/dev/null; done
+  for p in ${HOLDERS[@]+"${HOLDERS[@]}"}; do wait "$p" 2>/dev/null; done
+  cleanup
+}
+trap claims_cleanup EXIT
+
+SID_A="aaaa1111-test-session-a"; SID_B="bbbb2222-test-session-b"; SID_C="cccc3333-test-session-c"
+export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A"
+unset ASDLC_SESSION_COMM
+HOST="$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"
+LABEL_A="aaaa1111@${HOST%%.*}"; LABEL_B="bbbb2222@${HOST%%.*}"
+
+FIFO_DIR="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$FIFO_DIR"); mkfifo "$FIFO_DIR/hold"
+new_holder() { cat "$FIFO_DIR/hold" >/dev/null 2>&1 & HOLDERS+=($!); HOLDER=$!; }
+new_holder; PID_B="$HOLDER"
+new_holder; PID_C="$HOLDER"
+true & DEAD=$!; wait "$DEAD"
+
+as_a() { CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
+as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
+as_c() { CLAUDE_PID="$PID_C" CLAUDE_CODE_SESSION_ID="$SID_C" "$@"; }
+no_session() { env -u CLAUDE_PID ASDLC_SESSION_COMM=asdlc-no-such-process CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
+
+# A sandbox repo with one commit on main, pushed to a local bare "origin".
+git_sandbox() {
+  sandbox "$@"
+  echo base > README; git add README; git commit -qm base
+  git init -q --bare "$SB/origin.git"; git remote add origin "$SB/origin.git"; git push -q -u origin main
+  mkdir -p plans
+}
+human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+}
+executing() { plan "$1"; as_a ps_ set "plans/$1.plan.md" status executing >/dev/null; }
+branch_now() { git symbolic-ref --short -q HEAD; }
+reg() { printf 'plans/.runs/%s/owner' "$1"; }
+field() { awk -v k="$2:" '$1 == k {sub(/^[^:]*: /, ""); print; exit}' "$1"; }
+rec_set() {  # <owner file> <key> <value>: what a crash, a resume or another host leaves behind
+  K="$2:" V="$3" awk '$1 == ENVIRON["K"] {print ENVIRON["K"] " " ENVIRON["V"]; next} {print}' "$1" > "$1.t" && mv "$1.t" "$1"
+}
+lstart_of() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }   # as session-lib.sh
+LOCK=plans/.jira-run.lock
+
+# ---- registration and the sentinel ---------------------------------------------------------------
+
+t "two sessions' locks both succeed; each run is registered under plans/.runs/<session>/owner"
+git_sandbox
+run as_a rs_ lock; assert_eq "$CODE/$OUT" "0/$LABEL_A" "A's lock prints its run id"
+run as_b rs_ lock; assert_eq "$CODE/$OUT" "0/$LABEL_B" "B's lock is not excluded"
+assert_eq "$(field "$(reg "$SID_A")" pid)/$(field "$(reg "$SID_A")" purpose)" "$$/run" "A's registration: session pid, purpose run"
+assert_eq "$(field "$(reg "$SID_A")" lstart)" "$(lstart_of $$)" "A's lstart"
+assert_eq "$(field "$(reg "$SID_B")" pid)/$(field "$(reg "$SID_B")" session)" "$PID_B/$SID_B" "B's registration"
+assert_eq "$(cat $LOCK/version)" "version: 2" "the sentinel carries version 2"
+run as_a rs_ lock; assert_eq "$CODE/$OUT" "0/$LABEL_A" "the same session again: no-op"
+assert_contains "$ERR" "already registered"
+run as_a rs_ status; assert_eq "$CODE" "0" "status exit"
+assert_contains "$OUT" "run $LABEL_A live (this session)"; assert_contains "$OUT" "run $LABEL_B live since"
+
+t "a 1.12.x-style mkdir lock always fails against the sentinel, and its message says to update"
+mkdir "$LOCK" 2>/dev/null && nok "a 1.12.x lock was taken" || ok
+# 1.12.x printed "held by run <run_id> since <started> ... on <host>" from the owner file.
+assert_contains "$(field $LOCK/owner run_id)" "update the asdlc plugin" "the holder line a 1.12.x session prints"
+rmdir "$LOCK" 2>/dev/null && nok "a 1.12.x force-unlock (rm owner; rmdir) would remove the sentinel" || ok
+[ -d "$LOCK" ] && ok || nok "the sentinel is gone"
+
+t "unlock releases only the caller's own claims and registration; the sentinel stays"
+plan K1; plan K2; plan K3
+as_a ps_ claim K1 build >/dev/null; as_a ps_ claim K3 plan >/dev/null; as_b ps_ claim K2 build >/dev/null
+run as_b rs_ unlock "$LABEL_A"; assert_eq "$CODE" "2" "B naming A's run id is refused"
+[ -d plans/K1/.run.lock ] && [ -f "$(reg "$SID_A")" ] && ok || nok "B's unlock touched A's run"
+run as_a rs_ unlock "$LABEL_A"
+assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "released K1"; assert_contains "$OUT" "released K3"; assert_contains "$OUT" "unlocked (run $LABEL_A)"
+[ ! -e plans/K1/.run.lock ] && [ ! -e plans/K3/.run.lock ] && ok || nok "A's claims left"
+[ -d plans/K2/.run.lock ] && ok || nok "B's claim was released by A"
+[ ! -e "plans/.runs/$SID_A" ] && ok || nok "A's registration left"
+[ -f "$(reg "$SID_B")" ] && ok || nok "B's registration removed"
+assert_eq "$(cat $LOCK/version)" "version: 2" "the sentinel stays"
+run as_a rs_ unlock "$LABEL_A"; assert_eq "$CODE/$OUT" "0/not locked" "idempotent"
+as_a rs_ lock >/dev/null
+run as_a rs_ unlock "someone-else"; assert_eq "$CODE" "2" "a wrong run id is refused"
+[ -f "$(reg "$SID_A")" ] && ok || nok "the registration was removed on a refused unlock"
+run as_a rs_ unlock; assert_eq "$CODE" "0" "unlock with no run id"
+run as_b rs_ unlock "$LABEL_B"; assert_eq "$CODE" "0" "B unlocks"
+[ ! -e plans/K2/.run.lock ] && ok || nok "B's claim left"
+[ -d "$LOCK" ] && ok || nok "unlock removed the sentinel"
+run as_a rs_ status; assert_eq "$CODE/$OUT" "0/no run registered, no plan claimed" "nothing left"
+
+t "no session (no CLAUDE_PID, no claude ancestor): lock and unlock refuse and write nothing"
+run no_session "$BASH" "$RS" lock; assert_eq "$CODE" "2" "lock"; assert_contains "$ERR" "no Claude Code session"
+[ ! -e plans/.runs ] && ok || nok "a registration was written with no session"
+run no_session "$BASH" "$RS" unlock; assert_eq "$CODE" "2" "unlock"
+
+t "a resumed session takes its registration back; the same id under another live PID is refused (10)"
+as_a rs_ lock >/dev/null; rec_set "$(reg "$SID_A")" pid "$DEAD"
+run as_a rs_ status; assert_contains "$OUT" "run $LABEL_A dead" "dead before the resume"
+run as_a rs_ lock; assert_eq "$CODE/$OUT" "0/$LABEL_A" "resumed"; assert_contains "$ERR" "resumed"
+assert_eq "$(field "$(reg "$SID_A")" pid)" "$$" "pid rewritten"
+rec_set "$(reg "$SID_A")" pid "$PID_B"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of "$PID_B")"
+run as_a rs_ lock; assert_eq "$CODE" "10" "another live process of the same session id"
+run as_a rs_ unlock; assert_eq "$CODE" "2" "and unlock leaves it alone"
+[ -f "$(reg "$SID_A")" ] && ok || nok "the other process's registration was removed"
+rec_set "$(reg "$SID_A")" pid "$$"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of $$)"
+as_a rs_ unlock >/dev/null
+
+t "a host-name change: unlock still works with the label lock printed, and releases this session's claims"
+as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; plan H1; plan H2
+as_a ps_ claim H1 build >/dev/null; as_b ps_ claim H2 build >/dev/null
+OLD_LABEL="aaaa1111@oldhost"                # lock printed this before uname -n changed
+rec_set "$(reg "$SID_A")" host oldhost.example; rec_set "$(reg "$SID_A")" run "$OLD_LABEL"
+rec_set plans/H1/.run.lock/owner host oldhost.example; rec_set plans/H1/.run.lock/owner run "$OLD_LABEL"
+run as_a rs_ status; assert_contains "$OUT" "run $OLD_LABEL live (this session)" "own registration: this session"
+assert_contains "$OUT" "claim H1 build mine $OLD_LABEL oldhost.example" "own claim: mine"
+run as_a ps_ claimed H1; assert_eq "$OUT" "mine" "claimed: mine"
+run as_b ps_ claimed H1; assert_eq "$OUT" "other-host $OLD_LABEL oldhost.example" "another session: other-host"
+run as_b rs_ unlock "$OLD_LABEL"; assert_eq "$CODE" "2" "B naming A's old label is refused"
+[ -d plans/H1/.run.lock ] && [ -f "$(reg "$SID_A")" ] && ok || nok "B's unlock touched A's run"
+run as_a rs_ unlock "$OLD_LABEL"; assert_eq "$CODE" "0" "unlock with the old label"
+assert_contains "$OUT" "released H1"; assert_contains "$OUT" "unlocked (run "
+[ ! -e plans/H1/.run.lock ] && ok || nok "A's claim left"
+[ ! -e "plans/.runs/$SID_A" ] && ok || nok "A's registration left"
+[ -d plans/H2/.run.lock ] && [ -f "$(reg "$SID_B")" ] && ok || nok "A's unlock touched B's run"
+run as_b rs_ unlock "$LABEL_B"; assert_eq "$CODE" "0" "B unlocks with its own label"
+[ ! -e plans/H2/.run.lock ] && ok || nok "B's claim left"
+t "a host-name change: a registration under this id held by another live process stays other-host"
+as_a rs_ lock >/dev/null
+rec_set "$(reg "$SID_A")" host oldhost.example
+rec_set "$(reg "$SID_A")" pid "$PID_B"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of "$PID_B")"
+run as_a rs_ unlock; assert_eq "$CODE" "2" "unlock refused"; assert_contains "$ERR" "another host"
+[ -f "$(reg "$SID_A")" ] && ok || nok "the other process's registration was removed"
+rec_set "$(reg "$SID_A")" host "$HOST"; rec_set "$(reg "$SID_A")" pid "$$"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of $$)"
+as_a rs_ unlock >/dev/null
+
+# ---- the legacy lock ------------------------------------------------------------------------------
+
+t "a legacy lock (no version 2) is refused with exit 17 and cleared by force-unlock"
+git_sandbox
+mkdir "$LOCK"; printf 'run_id: 20261201T000000Z-1-1\nstarted: 2026-12-01T00:00:00Z\nstarted_epoch: 1764547200\nhost: oldhost\n' > "$LOCK/owner"
+run as_a rs_ lock; assert_eq "$CODE" "17" "exit"
+assert_contains "$ERR" "an older asdlc run holds the repo lock"; assert_contains "$ERR" "held by run 20261201T000000Z-1-1"
+assert_contains "$ERR" "force-unlock" "names the human way out"
+[ ! -e plans/.runs ] && ok || nok "a refused lock registered the run"
+run as_a rs_ status; assert_eq "$CODE" "17" "status exit"; assert_contains "$OUT" "legacy lock"
+run as_a rs_ force-unlock; assert_eq "$CODE" "0" "force-unlock"; assert_contains "$OUT" "removing a legacy lock held by run 20261201T000000Z-1-1"
+[ ! -e "$LOCK" ] && ok || nok "legacy lock left"
+run as_a rs_ lock; assert_eq "$CODE" "0" "lock after force-unlock"
+assert_eq "$(cat $LOCK/version)" "version: 2" "sentinel made"
+as_a rs_ unlock >/dev/null
+t "a legacy lock with no owner record (a crash while locking) is legacy too"
+rm -rf "$LOCK"; mkdir "$LOCK"
+run as_a rs_ lock; assert_eq "$CODE" "17" "exit"; assert_contains "$ERR" "no owner record"
+run as_a rs_ force-unlock; assert_eq "$CODE" "0"; [ ! -e "$LOCK" ] && ok || nok "left"
+t "a version file that does not say version 2 is not a sentinel"
+mkdir "$LOCK"; echo "version: 3" > "$LOCK/version"
+run as_a rs_ lock; assert_eq "$CODE" "17" "exit"
+rm -rf "$LOCK"
+t "a symlinked lock path is refused"
+ln -s "$SB" "$LOCK"; run as_a rs_ lock; assert_eq "$CODE" "2" "symlinked sentinel path"; rm "$LOCK"
+
+t "force-unlock: dead registrations go; the sentinel stays while a run is registered live (or on another host)"
+as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; as_c rs_ lock >/dev/null
+rec_set "$(reg "$SID_B")" pid "$DEAD"
+rec_set "$(reg "$SID_C")" host elsewhere.example; rec_set "$(reg "$SID_C")" pid "$DEAD"
+run as_a rs_ force-unlock; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "removed a dead run registration: $LABEL_B"
+assert_contains "$OUT" "kept the version-2 sentinel ./$LOCK: 2 run(s) still registered" "never removed, not even for a moment"
+[ ! -e "plans/.runs/$SID_B" ] && ok || nok "dead registration left"
+[ -f "$(reg "$SID_A")" ] && ok || nok "a live registration was removed"
+[ -f "$(reg "$SID_C")" ] && ok || nok "another host's registration was judged dead"
+assert_eq "$(cat $LOCK/version)" "version: 2" "sentinel kept"
+as_a rs_ unlock >/dev/null
+run as_a rs_ force-unlock; assert_contains "$OUT" "kept the version-2 sentinel ./$LOCK: 1 run(s) still registered" "another host's run still keeps it"
+rm -rf "plans/.runs/$SID_C"
+run as_a rs_ force-unlock; assert_contains "$OUT" "removed the version-2 sentinel" "no run left: removed"
+[ ! -e "$LOCK" ] && ok || nok "sentinel left"
+run as_a rs_ force-unlock; assert_eq "$CODE/$OUT" "0/not locked" "nothing to do"
+
+# ---- reset-executing, both forms --------------------------------------------------------------------
+
+t "run-state.sh reset-executing skips a live claim by another session, resets and releases a dead one"
+git_sandbox
+executing X1; as_b ps_ claim X1 build >/dev/null
+executing X2; as_b ps_ claim X2 build >/dev/null; rec_set plans/X2/.run.lock/owner pid "$DEAD"
+executing X3
+executing X4; as_a ps_ claim X4 build >/dev/null
+cp plans/X1.plan.md "$SB/x1.before"
+run as_a rs_ reset-executing
+assert_eq "$CODE" "0" "a skip is not a refusal"
+assert_contains "$OUT" "skipped X1: another session holds its claim live"
+assert_contains "$OUT" "$LABEL_B" "names the holder"
+cmp -s plans/X1.plan.md "$SB/x1.before" && ok || nok "X1 was written"
+[ -d plans/X1/.run.lock ] && ok || nok "X1's live claim was removed"
+assert_contains "$OUT" "reset X2: executing -> approved"; assert_contains "$OUT" "X2: released a dead claim from $LABEL_B"
+[ ! -e plans/X2/.run.lock ] && ok || nok "X2's dead claim left"
+assert_contains "$OUT" "reset X3: executing -> approved"
+assert_contains "$OUT" "reset X4: executing -> approved"
+run as_a ps_ claimed X4; assert_eq "$OUT" "mine" "the caller's own claim is kept"
+for k in X2 X3 X4; do assert_eq "$(ps_ check "plans/$k.plan.md" 2>/dev/null)" "RUNNABLE" "$k"; done
+assert_eq "$(ps_ get plans/X1.plan.md status)" "executing" "X1 still executing"
+
+t "plan-state.sh reset-executing <plan>: the same rules"
+executing Y1; as_b ps_ claim Y1 build >/dev/null
+executing Y2; as_b ps_ claim Y2 plan >/dev/null; rec_set plans/Y2/.run.lock/owner pid "$DEAD"
+executing Y3; mkdir -p plans/Y3/.run.lock; touch -t 202001010000 plans/Y3/.run.lock    # dead, no record
+run as_a ps_ reset-executing Y1; assert_eq "$CODE" "10" "live claim: refused"
+assert_eq "$(ps_ get plans/Y1.plan.md status)" "executing" "Y1 untouched"
+run as_a ps_ reset-executing Y2; assert_eq "$CODE" "0" "dead claim: reset"
+assert_contains "$OUT" "released a dead claim from $LABEL_B on Y2"
+[ ! -e plans/Y2/.run.lock ] && ok || nok "Y2's dead claim left"
+run as_a ps_ reset-executing Y3; assert_eq "$CODE" "0" "dead claim with no record: reset"
+[ ! -e plans/Y3/.run.lock ] && ok || nok "Y3's dead lock left"
+t "a dead claim is not released when the reset is refused"
+executing Y4; as_b ps_ claim Y4 build >/dev/null; rec_set plans/Y4/.run.lock/owner pid "$DEAD"
+sed 's/^Do it\.$/Do something else./' plans/Y4.plan.md > "$SB/y4" && mv "$SB/y4" plans/Y4.plan.md
+run as_a ps_ reset-executing Y4; assert_eq "$CODE" "11" "changed plan"
+[ -d plans/Y4/.run.lock ] && ok || nok "the claim went although nothing was reset"
+
+# ---- start-branch: one build per checkout ----------------------------------------------------------
+
+t "start-branch refuses (18) while another session holds a build claim on a different plan"
+git_sandbox; plan S1; plan S9
+as_b ps_ claim S9 build >/dev/null
+run as_a rs_ start-branch plans/S1.plan.md "do it"
+assert_eq "$CODE" "18" "exit"; assert_contains "$ERR" "another session is building in this checkout: S9 ($LABEL_B"
+assert_contains "$ERR" "1.15.0"
+assert_eq "$(branch_now)" "main" "nothing checked out"; assert_eq "$(ps_ get plans/S1.plan.md branch)" "" "nothing recorded"
+t "start-branch: an other-host build claim counts; a plan claim and a dead build claim do not"
+rec_set plans/S9/.run.lock/owner host elsewhere.example
+run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "18" "other host"
+as_a ps_ force-release S9 >/dev/null
+as_b ps_ claim S9 plan >/dev/null
+run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "0" "a plan (planning) claim does not block"
+git checkout -q main
+as_b ps_ release S9 >/dev/null; as_b ps_ claim S9 build >/dev/null; rec_set plans/S9/.run.lock/owner pid "$DEAD"
+plan S2
+run as_a rs_ start-branch plans/S2.plan.md "do it"; assert_eq "$CODE" "0" "a dead build claim does not block"
+git checkout -q main; as_a ps_ force-release S9 >/dev/null
+
+t "start-branch ignores the caller's own claims (on this plan and on another)"
+plan S3; plan S4
+as_a ps_ claim S3 build >/dev/null; as_a ps_ claim S4 build >/dev/null
+run as_a rs_ start-branch plans/S3.plan.md "mine"; assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "feature/S3-mine" "branch"
+git checkout -q main
+as_a ps_ release S3 >/dev/null; as_a ps_ release S4 >/dev/null
+
+t "start-branch refuses (10) a plan another session claims live, before any git step"
+plan S5; as_b ps_ claim S5 build >/dev/null
+run as_a rs_ start-branch plans/S5.plan.md "x"; assert_eq "$CODE" "10" "exit"
+assert_contains "$ERR" "claimed by $LABEL_B"
+assert_eq "$(branch_now)" "main" "nothing checked out"
+run as_a rs_ start-branch S5 "x"; assert_eq "$CODE" "10" "a bare id is the same plan"
+as_b ps_ release S5 >/dev/null
+
+# ---- next-slice -------------------------------------------------------------------------------------
+
+t "next-slice refuses (10) a plan another session claims live, and writes nothing"
+plan N1 waiting; cp plans/N1.plan.md "$SB/n1.before"
+as_b ps_ claim N1 build >/dev/null
+run as_a rs_ next-slice plans/N1.plan.md; assert_eq "$CODE" "10" "exit"; assert_contains "$ERR" "claimed by $LABEL_B"
+run as_a rs_ next-slice N1; assert_eq "$CODE" "10" "bare id"
+cmp -s plans/N1.plan.md "$SB/n1.before" && ok || nok "N1 changed"
+as_b ps_ release N1 >/dev/null
+run as_a rs_ next-slice plans/N1.plan.md; assert_eq "$CODE" "2" "unclaimed: the usual checks run (no later slice)"
+
+finish

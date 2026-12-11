@@ -9,7 +9,8 @@
 #   bb-open-pr.sh --mcp-args [--description-file <path>] <source-branch> <title> [dest-branch]
 #                                                                    # opens a request, prints the one call to make
 #                                    (the profile's optional {description} placeholder takes the file text)
-#   bb-open-pr.sh --from-mcp                                         # prints "<pr_id> <pr_url>" from the capture
+#   bb-open-pr.sh --from-mcp <source-branch>                         # prints "<pr_id> <pr_url>" from the capture
+#   (the request lives in plans/.mcp/bb/open-<branch slug>/, so --from-mcp names the same source branch)
 # Auth: BB_AUTH=bearer (default; workspace/repo access tokens and user API tokens)
 #       or BB_AUTH=basic with BITBUCKET_EMAIL, for personal API tokens Bearer rejects.
 set -euo pipefail
@@ -27,7 +28,9 @@ done
 set -- ${POS[@]+"${POS[@]}"}
 if [ "$MCP" = from ]; then
   [ -z "$DESC_FILE" ] || { echo "--description-file belongs to --mcp-args, not --from-mcp" >&2; exit 2; }
-  asdlc_bb_mcp_take open_pr || exit 1; exit 0
+  [ -n "${1:-}" ] || { echo "usage: bb-open-pr.sh --from-mcp <source-branch> (the branch given to --mcp-args)" >&2; exit 2; }
+  SLOT="$(asdlc_bb_slot_open "$1")" || exit 2
+  asdlc_bb_mcp_take "$SLOT" open_pr || exit 1; exit 0
 fi
 # The description file is read before any request, so a bad one never opens a PR without a description.
 desc_refuse() { echo "--description-file: $1" >&2; exit 2; }
@@ -48,7 +51,8 @@ if [ "$MCP" = args ]; then
     asdlc_bb_mcp_check || exit 2
     grep -q '{description}' "$BBM_PROFILE_FILE" 2>/dev/null || echo "profile has no {description}; the PR opens without one" >&2
   fi
-  asdlc_bb_mcp_open open_pr "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" \
+  SLOT="$(asdlc_bb_slot_open "$SRC")" || exit 2
+  asdlc_bb_mcp_open "$SLOT" open_pr "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" \
     '{workspace:$w, repo:$r, title:$t, source:$s, dest:$d, description:$desc}')"
   exit 0
 fi

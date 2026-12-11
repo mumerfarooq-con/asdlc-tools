@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-state.sh: run lock, crash recovery across plans, feature-branch create/resume.
+# run-state.sh: run registration, crash recovery across plans, feature-branch create/resume.
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"
 
@@ -17,32 +17,33 @@ plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved
 }
 branch_now() { git symbolic-ref --short -q HEAD; }
 
-# ---- lock --------------------------------------------------------------------------------
+# ---- lock ----------------------------------------------------------------------------------------
+# Every call runs as one synthetic session (this test shell): the real session's CLAUDE_PID and id leak
+# into a developer's shell and must never count. test-run-claims.sh covers several sessions.
+export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="rs000000-test-session"
+unset ASDLC_SESSION_COMM
 
-t "lock prints a run id; status names the holder; a second lock is refused"
+t "lock prints this session's run id and registers it; status lists it"
 git_sandbox
 run "$RS" lock; assert_eq "$CODE" "0" "exit"; ID="$OUT"
-assert_contains "$ID" "-" "run id"
-run "$RS" status; assert_eq "$CODE" "10" "status exit"
-assert_contains "$OUT" "held by run $ID"
-run "$RS" lock; assert_eq "$CODE" "10" "second lock"
-assert_contains "$ERR" "held by run $ID"; assert_contains "$ERR" "force-unlock" "hint"
+assert_contains "$ID" "rs000000@" "run id"
+assert_file "plans/.runs/$CLAUDE_CODE_SESSION_ID/owner"
+run "$RS" status; assert_eq "$CODE" "0" "status exit"
+assert_contains "$OUT" "run $ID live (this session)"
+run "$RS" lock; assert_eq "$CODE/$OUT" "0/$ID" "a second lock by the same session is a no-op"
 
-t "unlock only releases the run that took the lock"
+t "unlock only releases this session's run"
 run "$RS" unlock "someone-else"; assert_eq "$CODE" "2" "wrong id"
-assert_contains "$ERR" "refusing"; [ -d plans/.jira-run.lock ] && ok || nok "lock removed by the wrong id"
+assert_contains "$ERR" "refusing"; [ -f "plans/.runs/$CLAUDE_CODE_SESSION_ID/owner" ] && ok || nok "registration removed by the wrong id"
 run "$RS" unlock "$ID"; assert_eq "$CODE/$OUT" "0/unlocked (run $ID)"
-[ ! -e plans/.jira-run.lock ] && ok || nok "lock still there"
+[ ! -e "plans/.runs/$CLAUDE_CODE_SESSION_ID" ] && ok || nok "registration still there"
 run "$RS" unlock "$ID"; assert_eq "$CODE/$OUT" "0/not locked" "idempotent"
-run "$RS" status; assert_eq "$CODE/$OUT" "0/unlocked"
+run "$RS" status; assert_eq "$CODE/$OUT" "0/no run registered, no plan claimed"
 
-t "force-unlock clears a crashed run's lock, including one with no owner record"
-"$RS" lock >/dev/null
-run "$RS" force-unlock; assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "removing a lock held by run"
-[ ! -e plans/.jira-run.lock ] && ok || nok "lock still there"
-mkdir plans/.jira-run.lock                              # what the older version left behind
-run "$RS" status; assert_contains "$OUT" "no owner record"
-run "$RS" unlock anything; assert_eq "$CODE" "2" "unlock without an owner record"
+t "force-unlock clears a legacy lock, including one with no owner record"
+rm -rf plans/.jira-run.lock; mkdir plans/.jira-run.lock     # what the older version left behind
+run "$RS" status; assert_eq "$CODE" "17" "status exit"; assert_contains "$OUT" "no owner record"
+run "$RS" lock; assert_eq "$CODE" "17" "lock refused"
 run "$RS" force-unlock; assert_eq "$CODE" "0" "force-unlock"; [ ! -e plans/.jira-run.lock ] && ok || nok "legacy lock kept"
 
 # ---- reset-executing across plans ----------------------------------------------------------

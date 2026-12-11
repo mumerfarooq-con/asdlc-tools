@@ -9,6 +9,7 @@
 # Over a Bitbucket MCP server (BB_TRANSPORT=mcp, see lib.sh and jira/mcp/bitbucket-<profile>.json):
 #   bb-pr-comment.sh --mcp-args <pr-id> "text"   # opens a request, prints the one call to make
 #   bb-pr-comment.sh --from-mcp <pr-id>          # prints "Posted comment to PR <id>" once the capture is there
+#   (the request lives in plans/.mcp/bb/pr-<pr-id>/, one per PR)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
@@ -31,7 +32,7 @@ if [ -z "$MCP" ]; then
 fi
 PR="${1:?usage: bb-pr-comment.sh <pr-id> [text | --file <path>]}"
 if [ -n "$MCP" ]; then [[ $PR =~ ^[0-9]{1,18}$ ]] || { echo "pr-id must be a number" >&2; exit 2; }; fi
-if [ "$MCP" = from ]; then asdlc_bb_mcp_take pr_comment >/dev/null || exit 1; echo "Posted comment to PR $PR"; exit 0; fi
+if [ "$MCP" = from ]; then asdlc_bb_mcp_take "$(asdlc_bb_slot_pr "$PR")" pr_comment >/dev/null || exit 1; echo "Posted comment to PR $PR"; exit 0; fi
 
 # --file: a regular file under plans/, reached without a symlink or a ../ step.
 file_refuse() { echo "--file: $1" >&2; exit 2; }
@@ -51,7 +52,7 @@ case "$FIRST" in
 esac
 
 if [ "$MCP" = args ]; then
-  asdlc_bb_mcp_open pr_comment "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg p "$PR" --arg t "$TEXT" '{workspace:$w, repo:$r, pr:$p, text:$t}')"
+  asdlc_bb_mcp_open "$(asdlc_bb_slot_pr "$PR")" pr_comment "$(jq -nc --arg w "$BB_WORKSPACE" --arg r "$BB_REPO" --arg p "$PR" --arg t "$TEXT" '{workspace:$w, repo:$r, pr:$p, text:$t}')"
   exit 0
 fi
 
