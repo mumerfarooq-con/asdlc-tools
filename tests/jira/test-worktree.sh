@@ -200,11 +200,11 @@ assert_eq "$(cd "$P/wt" && PATH="$FB:$PATH" bash -c '. "$1/lib.sh"; if asdlc_lin
 
 # A bare "origin" in the sandbox's parent, with main pushed to it.
 wt_origin() {
-  git init -q --bare "$P/origin.git"; git -C "$M" remote add origin "$P/origin.git"; git -C "$M" push -q -u origin main
+  git init -q --bare "$P/origin.git" && git -C "$P/origin.git" symbolic-ref HEAD refs/heads/main; git -C "$M" remote add origin "$P/origin.git"; git -C "$M" push -q -u origin main
 }
 # A commit on origin's main that the main checkout does not have.
 upstream_commit() {
-  git clone -q "$P/origin.git" "$P/up" && (cd "$P/up" && echo up > upstream.txt && git add upstream.txt \
+  git clone -q -b main "$P/origin.git" "$P/up" && (cd "$P/up" && echo up > upstream.txt && git add upstream.txt \
     && git commit -qm upstream && git push -q origin main); rm -rf "$P/up"
 }
 head_of() { git -C "$1" symbolic-ref --short -q HEAD; }
