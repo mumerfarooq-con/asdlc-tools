@@ -10,11 +10,13 @@
 #                                                                    # opens a request, prints the one call to make
 #                                    (the profile's optional {description} placeholder takes the file text)
 #   bb-open-pr.sh --from-mcp <source-branch>                         # prints "<pr_id> <pr_url>" from the capture
-#   (the request lives in plans/.mcp/bb/open-<branch slug>/, so --from-mcp names the same source branch)
+#   (the request lives in plans/.mcp/bb/open-<branch slug>@<session>/, this session's own slot, so --from-mcp
+#   names the same source branch, from the same session)
 # Auth: BB_AUTH=bearer (default; workspace/repo access tokens and user API tokens)
 #       or BB_AUTH=basic with BITBUCKET_EMAIL, for personal API tokens Bearer rejects.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 MCP=""; DESC_FILE=""; POS=()
 while [ $# -gt 0 ]; do

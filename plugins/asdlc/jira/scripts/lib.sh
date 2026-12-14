@@ -262,24 +262,34 @@ asdlc_test_env_lines() {
 # looks at the settings, conftest, .env* and test-config files of <tree> (git ls-files: tracked, or
 # untracked and not ignored; plus the .env* files at the top, which are usually ignored) and prints,
 # one per line relative to <tree>, each one that holds one of the literal strings .asdlc/test.env,
-# ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT. Returns 1 when none does. Read-only: git ls-files and
+# ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT. It also looks at every other text file under the top-level
+# tests/, test/ and spec/ directories (a test helper such as tests/asdlc_env.py that loads the file,
+# 1.15.0), for the literal .asdlc/test.env only. Returns 1 when none does. Read-only: git ls-files and
 # grep -F, nothing else. Used by scripts/test-env.sh write (its warning) and jira-setup.sh check.
 asdlc_test_env_refs() {
-  local tree="$1" f seen=" " found=1
+  local tree="$1" f seen=" " found=1 test_dir
   while IFS= read -r -d '' f; do
     case "$seen" in *" $f "*) continue ;; esac
     seen="$seen$f "
+    test_dir=0
     case "${f##*/}" in
       conftest.py|*settings*.py|.env|.env.*|pytest.ini|tox.ini|setup.cfg|pyproject.toml|package.json) ;;
       jest.config.*|jest.setup.*|vitest.config.*|vitest.setup.*|playwright.config.*|cypress.config.*) ;;
       .mocharc*|karma.conf.*|setupTests.*|setup-tests.*|test-setup.*|test_setup.*|phpunit.xml*) ;;
       spec_helper.rb|rails_helper.rb) ;;
-      *) case "$f" in */settings/*.py) ;; *) continue ;; esac ;;
+      *) case "$f" in
+           */settings/*.py) ;;
+           tests/*|test/*|spec/*) test_dir=1 ;;
+           *) continue ;;
+         esac ;;
     esac
     [ -f "$tree/$f" ] || continue
-    if grep -qF -e '.asdlc/test.env' -e 'ASDLC_TEST_DB_SUFFIX' -e 'ASDLC_TEST_PORT' -- "$tree/$f" 2>/dev/null; then
-      printf '%s\n' "$f"; found=0
+    if [ "$test_dir" = 1 ]; then
+      grep -qIF -e '.asdlc/test.env' -- "$tree/$f" 2>/dev/null || continue
+    elif ! grep -qF -e '.asdlc/test.env' -e 'ASDLC_TEST_DB_SUFFIX' -e 'ASDLC_TEST_PORT' -- "$tree/$f" 2>/dev/null; then
+      continue
     fi
+    printf '%s\n' "$f"; found=0
   done < <(git -C "$tree" ls-files -z -co --exclude-standard 2>/dev/null
            for f in "$tree"/.env "$tree"/.env.*; do if [ -f "$f" ]; then printf '%s\0' "${f##*/}"; fi; done)
   return "$found"

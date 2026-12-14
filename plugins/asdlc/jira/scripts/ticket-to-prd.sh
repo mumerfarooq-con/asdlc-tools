@@ -5,6 +5,7 @@
 set -euo pipefail
 echo "ticket-to-prd.sh is deprecated; jira-run uses jira-context.sh" >&2
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_need_jira
 KEY="${1:?usage: ticket-to-prd.sh <ISSUE-KEY>}"

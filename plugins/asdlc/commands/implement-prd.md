@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
-argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(git status:*), Read
+argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed] [--tree <abs path>]
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -17,6 +17,10 @@ if more than one is present, say so and STOP.
 
 `--claimed` is not a mode flag. The caller (`/asdlc:jira-run`) passes it when this session already holds the plan's build
 claim; see *Build claim* below.
+
+`--tree <WT>` is not a mode flag either. The caller (`/asdlc:jira-run`) passes it with the absolute path of the plan's git
+worktree (a value in single quotes is one path, without the quotes), where this build's code, git and tests run; see *Build tree* below. It is valid only in Execute mode: with any
+other mode, say so and STOP. Without it, the build runs in this checkout, as before.
 
 You coordinate only — route all planning, coding, review, and testing through subagents to keep your context small.
 
@@ -43,6 +47,7 @@ the command with `--pipeline` themselves.
    - Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice <plan>`. It prints `SLICE <k>/<n> tasks <list|all>`: the slice
      to run now (`all` = the plan has no `## PR slices` section, so every task). Keep `<k>`, `<n>` and the task list.
      A non-zero exit → report it and STOP.
+   - With `--tree`: check the *Build tree* below.
    - Take the *Build claim* below.
    - Write the *Test env file* below.
    - Run the *Test baseline* below. `BASELINE ENVIRONMENT` → STOP there: the plan is still approved.
@@ -85,6 +90,31 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
    `plan-state.sh slice <plan>` prints `SLICE <k>/<n>` with `<n>` above 1, also say "the plan lists <n> PR slices; all were built on this branch".
    Leave the status `pending`.
 
+## Build tree (`--tree`, Execute mode)
+With `--tree <WT>`, the plan's code, git and tests live in `<WT>`, the plan's git worktree. This session stays in the main
+checkout `<MAIN>` (the current directory), which keeps `plans/`, the config and the claims. Without `--tree`, skip this
+section: the build runs in this checkout, as before.
+- **Check:** before the *Build claim*, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path <plan>`. Its first line
+  must be exactly `<WT>`. A different path or a non-zero exit → report what it printed and STOP. A second line `LEGACY` means
+  `<WT>` is the main checkout itself (a build started before 1.15.0 that resumed in place): say so, and skip the *Drift check*.
+- **The tree rule.** Put this paragraph, with `<WT>` and `<MAIN>` filled in, into every prompt to `prd-executor`,
+  `prd-reviewer` and `prd-tester` (baseline mode included):
+  > Tree rule: the code is in the git worktree `<WT>`, not in the current directory. Every code path (the plan's files, the tests, root `CLAUDE.md`) is under `<WT>`, and `<tree>` in the test env rule is `<WT>`. Plans stay in `<MAIN>/plans`. Use absolute paths for Read, Edit and Write. Run git as `git -C <WT> <args>`, never `cd <WT> && git`. Run every other command as `cd <WT> && <cmd>`. In a command, put `<WT>` in single quotes (`git -C '<WT>'`, `cd '<WT>' &&`): the path may hold a space.
+- **Where this run uses `<WT>`:** the *Test env file* (`write <plan> --tree <WT>`, `show <plan>`, `clear <plan>`), the
+  *Test baseline*'s clean-tree check (`run-state.sh tree-status <plan>`), every agent prompt (the tree rule) and the
+  *Wrap-up* suite (`cd <WT> && <cmd>`).
+- **Drift check** (skipped in `LEGACY`). An agent that forgets the tree rule writes to the main checkout. Before the first
+  agent of this run, record the main checkout's fingerprint: run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status`
+  and keep its whole output. It always looks at `<MAIN>`, whatever the current directory, and changes with a new file, a
+  second edit to a file that was already changed, or any other change outside `plans/`, `prds/` and `.worktrees/`.
+  After every `prd-executor`, `prd-reviewer` and `prd-tester` returns (baseline mode included), run `run-state.sh main-status` again. If its output
+  differs from the recorded output, or the command fails or is denied, STOP and report "drift: an agent changed the main
+  checkout:" with the status lines that differ (the changed paths; a changed `diff` or `untracked` line alone means a
+  file already listed changed again). Log the agent's verdict first, as usual (never in baseline mode). In Execute mode,
+  once the status is `executing`, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so a re-run after the
+  cleanup resumes the plan. Then *Release* (see *Build claim*), unless `--claimed`. Never undo the changes yourself: a
+  person checks them.
+
 ## Build claim (Execute and Pipeline modes)
 A build holds this session's claim on the plan (`plans/<ID>/.run.lock`), so no other Claude Code session builds, resets or
 writes the plan meanwhile. Take it after the gate and before the *Test baseline*:
@@ -93,34 +123,33 @@ writes the plan meanwhile. Take it after the gate and before the *Test baseline*
   - Exit 0 → the claim is this session's. If it prints "took over a dead claim from <label>" or "resumed claim", say so.
   - Exit 10 → another session holds the plan: report the holder it names and STOP. Nothing is logged.
   - Exit 2 → report what it says and STOP.
-- One build per checkout, until plan worktrees (asdlc 1.15.0): run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh holds-build`.
-  It prints one line `<ID> mine|live|other-host <label> <host>` per build claim. A line for another plan whose second word
-  is not `mine` → say "another session is building <ID> in this checkout; parallel builds need 1.15.0" and STOP. A non-zero
-  exit → report it and STOP.
-- Release: without `--claimed`, once the claim is taken, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>` before every
-  STOP of this run (the one-build refusal above, every *Test baseline* stop, a refused `set`, an environment `TEST FAIL`, a
-  refused `log`) and at the end of the *Wrap-up*. A BLOCKED task or an escalation keeps the claim while you wait for the
-  user; release it if the run ends there. With `--claimed`, never release. Once this run has written the *Test env file*,
-  every one of these releases runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` just before it.
+- **Release** = clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear <plan>`, then release the build claim,
+  `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`. Skip the `clear` while this run has not written the *Test env file*.
+  `clear` exit 10 (the file names another session's build) or 2 → report what it says and release all the same.
+  This is the only definition; every other place says *Release*.
+- When: without `--claimed`, once the claim is taken, run *Release* before every STOP of this run (every *Test baseline*
+  stop, a refused `set`, an environment `TEST FAIL`, a drift stop, a refused `log`) and at the end of the *Wrap-up*. A BLOCKED
+  task or an escalation keeps the claim while you wait for the user; run *Release* if the run ends there. With `--claimed`,
+  never run it: the caller clears the file and releases the claim.
 
 ## Test env file (Execute and Pipeline modes)
-A build's tests get their own test database name and port from `<tree>/.asdlc/test.env` (`<tree>` is the repository root):
-`KEY=value` lines (`ASDLC_RUN_KEY`, `ASDLC_TEST_DB_SUFFIX`, `ASDLC_TEST_PORT`, then the project's `TEST_ENV` lines) that the
-project's own test settings read. Write it after the *Build claim* and before the *Test baseline*:
+A build's tests get their own test database name and port from `<tree>/.asdlc/test.env` (`<tree>` is the tree the build
+works in: `<WT>` with `--tree`, else the repository root): `KEY=value` lines (`ASDLC_RUN_KEY`, `ASDLC_TEST_DB_SUFFIX`, `ASDLC_TEST_PORT`, then the project's
+`TEST_ENV` lines) that the project's own test settings read. Write it after the *Build claim* and before the *Test baseline*:
 - The caller holds the claim (`--claimed`): the caller wrote the file and clears it, so never run `test-env.sh write` or
-  `clear` in this run. Run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show` and keep its `ASDLC_RUN_KEY` and
-  `ASDLC_TEST_PORT`. Exit 1 (no file) → say "no test env file: the tests use the project's own settings" and go on.
-- This run took the claim: run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>`.
+  `clear` in this run. Run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show` (with `--tree`: `test-env.sh show <plan>`, which reads the
+  tree the claim records) and keep its `ASDLC_RUN_KEY` and `ASDLC_TEST_PORT`. Exit 1 (no file) → say "no test env file: the
+  tests use the project's own settings" and go on.
+- This run took the claim: run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>` (with `--tree`:
+  `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan> --tree <WT>`, which also records the tree in the claim).
   - Exit 0 → it prints `path: <file>`, `key: <key>` and `port: <port>`; keep the key and port. A fourth line starting
     `warn:` → repeat it once, as it is, and go on.
-  - Exit 10 or 2 → report what it says, release the build claim (no `clear`: this run wrote nothing) and STOP. Nothing is logged.
-- Clear: every later release of the claim runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` first (see *Build claim*),
-  so a test run after the build never reads a stale key. Exit 10 (the file names another session's build) or 2 → report
-  what it says and release all the same.
-- **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
+  - Exit 10 or 2 → report what it says, *Release* (see *Build claim*; no `clear`: this run wrote nothing) and STOP. Nothing is logged.
+- Clear: *Release* clears the file before it releases the claim (see *Build claim*), so a test run after the build never
+  reads a stale key.
 
 ## Test baseline (Execute and Pipeline modes)
-Every STOP in this section clears the test env file and releases the build claim first, unless `--claimed` (see *Build claim*).
+Every STOP in this section runs *Release* (see *Build claim*) first, unless `--claimed`.
 Before the first task of a run, record how the test suite behaves before the build, so each task is compared with it:
 - If `./plans/<ID>/test-baseline.md` exists, reuse it, always: never take the baseline again or overwrite it, whether or not
   `plan-state.sh progress <plan>` printed lines. Say "reusing the test baseline from <its commit line>". To take a new
@@ -128,12 +157,14 @@ Before the first task of a run, record how the test suite behaves before the bui
 - If there is no file, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress <plan>` here if this run has not yet, then check the
   working tree with one command: `git status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds'`. In Pipeline mode started from a PRD
   outside `prds/` but inside the repository, add `':(exclude)<that PRD path>'` too. Untracked files are ignored, as `run-state.sh start-branch` ignores them; the accepted limit is that files a crashed task only created are not detected, so delete the baseline file to retake it after cleaning up.
+  With `--tree`, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status <plan>` instead: it runs that same command in `<WT>`.
   If the command fails or is denied (for example, not a git repository), report what it printed and STOP; never treat it as a clean tree.
   - It prints nothing AND `plan-state.sh progress <plan>` printed no line → invoke `prd-tester` in baseline mode with the
     plan path and `<ID>`. It writes `./plans/<ID>/test-baseline.md` and returns `BASELINE OK` or `BASELINE ENVIRONMENT`.
     Never log its reply with `plan-state.sh log`.
   - Otherwise STOP before building anything; nothing is logged. Say why: "the working tree already has changes outside
     `plans/` and `prds/`, so a baseline taken now would count them as pre-existing. Commit them, stash them with `git stash push -- . ':(exclude)plans' ':(exclude)prds'`, or move them, then run this again".
+    With `--tree`, the changes are in `<WT>`: say so, and name `git -C <WT> stash push -- . ':(exclude)plans' ':(exclude)prds'` instead.
     When progress printed a line, say instead: "this run already logged progress and its baseline file is gone, so a baseline
     taken now would count the earlier tasks' changes as pre-existing. Restore the baseline file, or re-approve the plan (a re-stamp
     empties its progress log) and run it again on a clean tree".
@@ -143,6 +174,7 @@ Before the first task of a run, record how the test suite behaves before the bui
   `- Expected skip: <reason>` under `## Test environment` in root `CLAUDE.md`; then run this again". STOP: nothing was built.
 
 ## Build loop (Execute and Pipeline modes)
+With `--tree`, every agent prompt carries the tree rule, and the *Drift check* runs after each `prd-executor`, `prd-reviewer` and `prd-tester` (see *Build tree*).
 For each task in dependency order:
    a. Invoke `prd-executor` with the plan path and task name.
       - If BLOCKED, surface to the user and pause.
@@ -157,7 +189,7 @@ For each task in dependency order:
         in root `CLAUDE.md`, but never for the UI screenshot check, which is never skipped), and STOP the run. In Execute mode,
         first run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so the plan is approved again and
         a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says. Then, without
-        `--claimed`, clear the test env file and release the build claim.
+        `--claimed`, *Release* (see *Build claim*).
       - On any other `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
    d. On `TEST: PASS`, proceed to the next task.
 
@@ -178,7 +210,8 @@ For each task in dependency order:
 When the tasks of this run are DONE + APPROVED + PASS:
    - Run the full test suite once from the main session as a sanity check, with skip reasons shown, and compare its
      counts with `./plans/<ID>/test-baseline.md`: a test failing that passed at baseline, more skips that are not accepted
-     skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run. **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
+     skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run. With `--tree`, run it as
+     `cd <WT> && <cmd>`, and `<tree>` below is `<WT>`. **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the tree the build works in: `<WT>` when a tree rule names one, else the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
    - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged, and
      `Test env: <key>, port <port>` when there was a test env file.
    - Say where the test signal came from, as one line: `Test signal: <passed>/<failed>/<skipped> now vs baseline
@@ -188,8 +221,8 @@ When the tasks of this run are DONE + APPROVED + PASS:
      tester's eye is a first pass, and a person judges the layout.
    - Suggest a commit message (do not commit unless asked), unless the wrap-up counts break the run: then say so plainly
      and suggest none.
-   - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`", where `<PRD path>` is relative to the repo root: in Pipeline mode started from a PRD, the PRD path. In Execute mode, or Pipeline mode resumed from a plan file, you do not know which candidate exists, so suggest both, as `--contract plans/<ID>/context.md --contract prds/<ticket>.md` (`--contract` is repeatable; a missing source is only a scope line). If the plan's ticket field is empty, suggest only `--contract plans/<ID>/context.md`. `review-pr` refuses an absolute path, and any path with characters outside `A-Za-z0-9._/-`: if the path you were given is absolute, convert it to a repo-relative path; if it lies outside the repo or has other characters, leave `--contract` out and tell the user why.
-   - Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim, `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`. With `--claimed`, keep both: the caller clears the file and releases the claim after its PR and review.
+   - End with: "Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`", where `<PRD path>` is relative to the repo root: in Pipeline mode started from a PRD, the PRD path. In Execute mode, or Pipeline mode resumed from a plan file, you do not know which candidate exists, so suggest both, as `--contract plans/<ID>/context.md --contract prds/<ticket>.md` (`--contract` is repeatable; a missing source is only a scope line). If the plan's ticket field is empty, suggest only `--contract plans/<ID>/context.md`. `review-pr` refuses an absolute path, and any path with characters outside `A-Za-z0-9._/-`: if the path you were given is absolute, convert it to a repo-relative path; if it lies outside the repo or has other characters, leave `--contract` out and tell the user why. With `--tree`, add `--tree <WT>`.
+   - Last, without `--claimed`: *Release* (see *Build claim*). With `--claimed`, keep the file and the claim: the caller runs its own release after its PR and review.
 
 ## Retrospective mode (--review-only, already-completed PRD)
 
@@ -202,7 +235,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
 ## Rules
 - Plan-only mode, the default, never implements and never approves. Only the user's own `--pipeline` builds a plan nobody approved. Execute mode never runs a plan that is not RUNNABLE and VALID.
 - Never implement code yourself in this session; all changes go through `prd-executor`.
-- A build (Execute or Pipeline mode) runs only under this session's build claim, and releases it at every stop and at the end, unless `--claimed`; once its test env file is written, it clears the file just before each release. Never run `plan-state.sh force-release`: it is the user's alone.
+- A build (Execute or Pipeline mode) runs only under this session's build claim, and runs *Release* (see *Build claim*) at every stop and at the end, unless `--claimed`. Never run `plan-state.sh force-release`: it is the user's alone.
 - Run subagents in the foreground and wait for each result (parallel calls in one message are fine). Don't background them: a turn that ends while a subagent works drops the calling command's pre-approved tools, and later steps stall on permission prompts.
 - Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 - Keep per-task commentary to 2–3 lines; plan and review files in ./plans/ are the source of truth for state.

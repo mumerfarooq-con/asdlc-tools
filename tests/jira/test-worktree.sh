@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # W-1: asdlc_linked_worktree, the refusal in run-state.sh lock/start-branch and jira-setup.sh,
-# the missing-config hint, and find-branch/find-pr from a worktree.
+# the missing-config hint, and find-branch/find-pr from a worktree. Plan worktrees (1.15.0): start-branch,
+# tree-path, tree-status, stage, WORKTREE_LINKS, and the S2 council fixes: every script called from inside
+# a plan worktree acts on the main checkout (F1), run-state.sh main-status (F2), the recorded-branch check
+# (F3), stage's .env* and case rules (F4) and the migration dirty check (F7). One synthetic session (this
+# shell, its own CLAUDE_PID and CLAUDE_CODE_SESSION_ID below).
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"; JC="$S/jira-conf.sh"; JS="$S/jira-setup.sh"
 # lock registers the calling session: one synthetic session (this shell), never the real one's values.
@@ -441,5 +445,227 @@ assert_contains "$OUT" "set WORKTREE_LINKS=.venv,node_modules" "the suggestion k
 printf 'WORKTREE_LINKS=../x\n' >> .asdlc/jira.conf
 run "$JS" check
 assert_contains "$OUT" "FAIL  WORKTREE_LINKS path '../x' is refused: it has a '..' segment"; assert_eq "$CODE" "1" "exit"
+
+# ---- stage: git add in the plan's tree only (1.15.0) ---------------------------------------------------
+staged_in() { git -C "$1" diff --cached --name-only; }
+
+t "case 16: stage adds the named paths in the plan's worktree only; the main checkout's index is untouched"
+wt_box PROJ-30; run "$RS" start-branch plans/PROJ-30.plan.md "stage"; WT="$M/.worktrees/PROJ-30"
+mkdir -p "$WT/src"; echo a > "$WT/src/a.txt"; echo b > "$WT/b.txt"; echo wip >> "$WT/README"; echo other > "$WT/other.txt"
+echo a > "$M/src-a-in-main.txt"; mkdir -p "$M/src"; echo a > "$M/src/a.txt"; echo main >> "$M/README"
+run "$RS" stage PROJ-30 -- src/a.txt b.txt README
+assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" "staged 3 path(s) in $WT" "output"
+assert_eq "$(staged_in "$WT" | tr '\n' ' ')" "README b.txt src/a.txt " "the three paths staged in the worktree"
+assert_eq "$(staged_in "$M")" "" "nothing staged in the main checkout"
+assert_contains "$(git -C "$WT" status --porcelain)" "?? other.txt" "an unnamed file is not staged"
+git -C "$WT" commit -qm work; rm "$WT/b.txt"
+run "$RS" stage plans/PROJ-30.plan.md -- b.txt; assert_eq "$CODE" "0" "a tracked file deleted in the worktree"
+assert_eq "$(git -C "$WT" diff --cached --name-status)" "D	b.txt" "the deletion is staged"
+echo '*' > "$WT/glob*"; echo g > "$WT/g1"
+run "$RS" stage PROJ-30 -- 'glob*'; assert_eq "$CODE" "0" "a name with a glob character"
+assert_not_contains "$(staged_in "$WT")" "g1" "the pathspec is literal: no glob"
+
+t "case 16: stage refuses (2) a bad path, before anything is staged"
+git -C "$WT" reset -q
+for bad in "../x" "src/../b.txt" "-x" "--all" "plans/x" "prds/y.md" "plans" "$WT/src/a.txt" "/etc/passwd" "./src/a.txt" "src//a.txt" "src/" "." ".git/config" ".asdlc/test.env" ".worktrees/x" ""; do
+  run "$RS" stage PROJ-30 -- src/a.txt "$bad"
+  assert_eq "$CODE" "2" "refused [$bad]"; assert_contains "$ERR" "nothing staged" "says nothing was staged [$bad]"
+  assert_eq "$(staged_in "$WT")" "" "nothing staged [$bad]"
+done
+run "$RS" stage PROJ-30 -- src; assert_eq "$CODE" "2" "a directory"; assert_contains "$ERR" "a directory"
+run "$RS" stage PROJ-30 -- nope.txt; assert_eq "$CODE" "2" "a path that is not there"
+run "$RS" stage PROJ-30 -- src-a-in-main.txt; assert_eq "$CODE" "2" "a file only in the main checkout"
+assert_eq "$(staged_in "$M")" "" "the main checkout's index untouched"
+run "$RS" stage PROJ-30 --; assert_eq "$CODE" "2" "no path"; assert_contains "$ERR" "no path to stage"
+run "$RS" stage PROJ-30 src/a.txt; assert_eq "$CODE" "2" "no --"
+run "$RS" stage PROJ-30; assert_eq "$CODE" "2" "usage"
+run "$RS" stage '../x' -- src/a.txt; assert_eq "$CODE" "2" "a bad plan id"
+assert_eq "$(staged_in "$WT")" "" "still nothing staged"
+
+t "case 16: stage: a plan with no worktree is exit 1; legacy mode stages in the main checkout"
+plan_in "$M" PROJ-31
+run "$RS" stage PROJ-31 -- README; assert_eq "$CODE" "1" "no branch, no worktree"; assert_contains "$ERR" "records no branch"
+git -C "$M" checkout -q -- README; rm -rf "$M/src" "$M/src-a-in-main.txt"
+git -C "$M" checkout -q -b feature/PROJ-31-old; "$PS" set plans/PROJ-31.plan.md branch feature/PROJ-31-old >/dev/null
+echo legacy >> "$M/README"
+run "$RS" start-branch plans/PROJ-31.plan.md "old"; assert_eq "$(line "$OUT" 3)" "LEGACY" "legacy mode"
+run "$RS" stage PROJ-31 -- README
+assert_eq "$CODE|$OUT" "0|staged 1 path(s) in $M (legacy: the main checkout)" "staged in the main checkout"
+assert_eq "$(staged_in "$M")" "README" "the main checkout's index"
+assert_eq "$(staged_in "$WT")" "" "not in another plan's worktree"
+
+
+# ---- 1.15.0 council F1: from inside a plan worktree, every script still acts on the main checkout --------------
+# Claude Code keeps a session's directory after `cd <WT> && <cmd>` when <WT> is inside the project. So every
+# call below runs from inside .worktrees/<id>, with the relative plan paths jira-run and implement-prd use.
+RQ="$S/review-queue.sh"; TE="$SHARED/test-env.sh"
+TOOLS="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$TOOLS")
+printf '#!/bin/sh\nexit 1\n' > "$TOOLS/probe"; chmod +x "$TOOLS/probe"     # every port free: no lsof, no network
+export ASDLC_PORT_PROBE="$TOOLS/probe"
+
+t "F1: from inside .worktrees/<id>, the whole build sequence acts on the main checkout's plans/"
+wt_box PROJ-40; plan_in "$M" PROJ-41
+run "$RS" lock; assert_eq "$CODE" "0" "lock (main checkout)"; RUN_ID="$OUT"
+run "$PS" claim plans/PROJ-40.plan.md build; assert_eq "$CODE" "0" "claim (main checkout)"
+run "$RS" start-branch plans/PROJ-40.plan.md "first"; WT40="$M/.worktrees/PROJ-40"
+assert_eq "$CODE/$(line "$OUT" 2)" "0/WORKTREE $WT40" "start-branch (main checkout)"
+run "$TE" write plans/PROJ-40.plan.md --tree "$WT40"; assert_eq "$CODE" "0" "test env written in the worktree"
+ms_main="$("$RS" main-status)"
+cd "$WT40"                                       # the session's directory is now the plan worktree
+run "$PS" claimed plans/PROJ-40.plan.md; assert_eq "$CODE/$OUT" "0/mine" "claimed"
+run "$PS" get plans/PROJ-40.plan.md branch; assert_eq "$CODE/$OUT" "0/feature/PROJ-40-first" "get"
+run "$PS" set plans/PROJ-40.plan.md status executing; assert_eq "$CODE" "0" "set"
+assert_eq "$("$PS" get "$M/plans/PROJ-40.plan.md" status)" "executing" "set wrote the main checkout's plan"
+run "$PS" log plans/PROJ-40.plan.md 1 EXECUTOR DONE "from the worktree"; assert_eq "$CODE" "0" "log"
+assert_contains "$(cat "$M/plans/PROJ-40.plan.md")" "- Task 1: EXECUTOR DONE — from the worktree" "log wrote the main checkout's plan"
+run "$RS" tree-path plans/PROJ-40.plan.md; assert_eq "$CODE/$OUT" "0/$WT40" "tree-path"
+mkdir -p "$WT40/src"; echo a > "$WT40/src/a.txt"; echo wip >> "$WT40/README"
+run "$RS" tree-status plans/PROJ-40.plan.md; assert_eq "$CODE/$OUT" "0/ M README" "tree-status"
+run "$RS" main-status; assert_eq "$CODE/$OUT" "0/$ms_main" "main-status: the main checkout's, unchanged by the worktree's edits"
+run "$TE" show plans/PROJ-40.plan.md; assert_eq "$CODE" "0" "test-env.sh show"
+assert_contains "$OUT" "ASDLC_RUN_KEY=PROJ-40" "show prints the worktree's file"
+run "$RS" stage plans/PROJ-40.plan.md -- src/a.txt README
+assert_eq "$CODE/$OUT" "0/staged 2 path(s) in $WT40" "stage"
+run "$RQ"; assert_eq "$CODE" "0" "review-queue.sh"; assert_contains "$OUT" "BUILDING PROJ-40 mine" "the queue counts the build from the main checkout's claims"
+run "$RS" next-slice plans/PROJ-40.plan.md; assert_eq "$CODE" "2" "next-slice reads the main checkout's plan"
+assert_contains "$ERR" "not WAITING" "next-slice: refused as not WAITING (the plan was found)"
+t "F1: from inside the worktree, the NEXT plan is claimed and gets its own worktree"
+run "$PS" claim plans/PROJ-41.plan.md build; assert_eq "$CODE" "0" "claim the next plan"
+[ -d "$M/plans/PROJ-41/.run.lock" ] && ok || nok "the claim is not in the main checkout's plans/"
+run "$RS" start-branch plans/PROJ-41.plan.md "second"; WT41="$M/.worktrees/PROJ-41"
+assert_eq "$CODE" "0" "start-branch for the next plan (not refused by W-1)"
+assert_eq "$(line "$OUT" 1)/$(line "$OUT" 2)" "feature/PROJ-41-second/WORKTREE $WT41" "its own worktree, not nested in this one"
+assert_eq "$("$PS" get "$M/plans/PROJ-41.plan.md" branch)" "feature/PROJ-41-second" "recorded in the main checkout's plan"
+assert_eq "$(head_of "$WT41")" "feature/PROJ-41-second" "the next plan's worktree has its branch"
+run "$TE" write plans/PROJ-41.plan.md --tree "$WT41"; assert_eq "$CODE" "0" "test-env.sh write for the next plan"
+run "$TE" clear plans/PROJ-41.plan.md; assert_eq "$CODE/$OUT" "0/cleared $WT41/.asdlc/test.env (PROJ-41)" "test-env.sh clear"
+run "$PS" release plans/PROJ-41.plan.md; assert_eq "$CODE" "0" "release"
+assert_eq "$("$PS" claimed "$M/plans/PROJ-41.plan.md")" "not claimed" "released in the main checkout"
+t "F1: from inside the worktree, unlock keeps the executing claim and reset-executing releases it"
+run "$RS" unlock "$RUN_ID"; assert_eq "$CODE" "0" "unlock"
+assert_contains "$OUT" "kept the claim on PROJ-40: still executing" "unlock read the main checkout's claims"
+assert_contains "$OUT" "unlocked (run $RUN_ID)" "and removed the main checkout's registration"
+run "$RS" reset-executing; assert_eq "$CODE" "0" "reset-executing"
+assert_contains "$OUT" "reset PROJ-40: executing -> approved" "reset the main checkout's plan"
+assert_contains "$OUT" "cleared $WT40/.asdlc/test.env (PROJ-40)" "cleared its test env file"
+assert_contains "$OUT" "PROJ-40: released this session's claim" "released this session's own claim"
+assert_eq "$("$PS" claimed "$M/plans/PROJ-40.plan.md")" "not claimed" "no claim left"
+run "$RS" lock; assert_eq "$CODE" "0" "lock from the worktree"; [ -d "$M/plans/.runs" ] && ok || nok "lock registered outside the main checkout"
+run "$RS" unlock; assert_eq "$CODE/$OUT" "0/unlocked (run $RUN_ID)" "unlock from the worktree"
+t "F1: a relative --tree is the caller's; a subdirectory of the worktree works too; nothing is written in the worktree"
+run "$PS" claim PROJ-40 build; assert_eq "$CODE" "0" "claim, bare id"
+run "$TE" write PROJ-40 --tree .; assert_eq "$CODE/$(line "$OUT" 1)" "0/path: $WT40/.asdlc/test.env" "--tree . is the worktree the call came from"
+run "$TE" clear PROJ-40; assert_contains "$OUT" "cleared $WT40/.asdlc/test.env" "cleared"
+cd "$WT40/src"
+run "$PS" get ./plans/PROJ-40.plan.md status; assert_eq "$CODE/$OUT" "0/approved" "from a subdirectory"
+run "$PS" release plans/PROJ-40.plan.md; assert_eq "$CODE" "0" "release from a subdirectory"
+echo 'REVIEW_QUEUE_MAX=7' >> "$M/.asdlc/jira.conf"      # the main checkout's config, not on the worktree's branch
+run "$S/jira-conf.sh" REVIEW_QUEUE_MAX; assert_eq "$CODE/$OUT" "0/7" "jira-conf.sh reads the main checkout's config"
+git -C "$M" checkout -q -- .asdlc/jira.conf
+[ ! -e "$WT40/plans" ] && [ ! -e "$WT40/src/plans" ] && ok || nok "a plans/ was written inside the worktree"
+assert_eq "$(head_of "$M")" "main" "the main checkout stays on main"
+cd "$M"
+
+t "F1: a linked worktree that is not a plan worktree is still refused (W-1), and is not moved to the main checkout"
+git -C "$M" worktree add -q "$P/other" -b other-x 2>/dev/null
+git -C "$M" worktree add -q "$P/.worktrees/PROJ-40" -b outside-x 2>/dev/null     # .worktrees/, but not the main checkout's
+mkdir -p "$M/.worktrees/a"; git -C "$M" worktree add -q "$M/.worktrees/a/b" -b nested-x 2>/dev/null   # two levels deep
+for d in "$P/other" "$P/.worktrees/PROJ-40" "$M/.worktrees/a/b"; do
+  cd "$d"
+  run "$RS" lock; assert_eq "$CODE" "2" "lock refused in $d"; assert_contains "$ERR" "git worktree" "W-1 message in $d"
+  run "$RS" start-branch plans/PROJ-41.plan.md "x"; assert_eq "$CODE" "2" "start-branch refused in $d"
+  run "$PS" get plans/PROJ-41.plan.md branch; assert_eq "$CODE" "2" "relative plan paths stay relative in $d (no such plan there)"
+done
+cd "$M"
+
+# ---- 1.15.0 council F2: run-state.sh main-status, the drift check --------------------------------------------
+porc() { printf '%s\n' "$1" | grep -vE '^(diff|untracked) sha256:'; }      # the git status lines of a main-status output
+
+t "F2: main-status: the status, then a diff line and an untracked line, the same from the main checkout and a plan worktree"
+wt_box PROJ-50; mkdir -p "$M/prds"; echo p > "$M/prds/PROJ-50.md"; git -C "$M" add prds/PROJ-50.md; git -C "$M" commit -qm prd
+git -C "$M" push -q origin main
+run "$RS" start-branch plans/PROJ-50.plan.md "drift"; WT50="$M/.worktrees/PROJ-50"; assert_eq "$CODE" "0" "start-branch"
+cd "$WT50"
+run "$RS" main-status; assert_eq "$CODE" "0" "exit"; B0="$OUT"
+assert_eq "$(printf '%s\n' "$B0" | sed -n 1p | grep -cE '^diff sha256:[0-9a-f]{64}$')" "1" "a clean main checkout: line 1 is the diff hash"
+assert_eq "$(printf '%s\n' "$B0" | sed -n 2p | grep -cE '^untracked sha256:[0-9a-f]{64}$')" "1" "line 2 is the untracked hash"
+assert_eq "$(nlines "$B0")" "2" "and nothing else"
+assert_eq "$(cd "$M" && "$RS" main-status)" "$B0" "the same from the main checkout"
+t "F2: a new untracked file in the main checkout is caught, and named"
+echo n > "$M/new_service.py"; mkdir -p "$M/tests"; echo t > "$M/tests/test_new.py"
+run "$RS" main-status; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "?? new_service.py" "a new file is listed"
+assert_contains "$OUT" "?? tests/test_new.py" "a new file in a new directory is listed by name (untracked files: all)"
+[ "$OUT" != "$B0" ] && ok || nok "a new file did not change main-status"
+rm -rf "$M/new_service.py" "$M/tests"
+assert_eq "$("$RS" main-status)" "$B0" "back to the start once it is gone"
+t "F2: a second edit to a file that was already dirty is caught (tracked and untracked)"
+echo a >> "$M/README"; run "$RS" main-status; B1="$OUT"; assert_contains "$B1" " M README" "the first edit"
+echo b >> "$M/README"; run "$RS" main-status; B2="$OUT"
+assert_eq "$(porc "$B2")" "$(porc "$B1")" "git status alone looks the same"
+[ "$B2" != "$B1" ] && ok || nok "a second edit to a dirty tracked file did not change main-status"
+echo u > "$M/notes.txt"; run "$RS" main-status; B3="$OUT"
+echo v >> "$M/notes.txt"; run "$RS" main-status; B4="$OUT"
+assert_eq "$(porc "$B4")" "$(porc "$B3")" "the same ?? line"
+[ "$B4" != "$B3" ] && ok || nok "a second edit to an untracked file did not change main-status"
+git -C "$M" checkout -q -- README; rm -f "$M/notes.txt"
+t "F2: edits in plans/, prds/ and .worktrees/ are ignored"
+echo x > "$M/plans/extra.md"; echo y >> "$M/plans/PROJ-50.plan.md"; echo z >> "$M/prds/PROJ-50.md"
+echo w > "$WT50/new.txt"; echo w >> "$WT50/README"; mkdir -p "$M/.worktrees/junk"; echo j > "$M/.worktrees/junk/f"
+run "$RS" main-status; assert_eq "$CODE/$OUT" "0/$B0" "unchanged"
+git -C "$M" checkout -q -- prds/PROJ-50.md; rm -rf "$M/plans/extra.md" "$M/.worktrees/junk" "$WT50/new.txt"; git -C "$WT50" checkout -q -- README
+t "F2: main-status: usage (2), and outside git it fails, never prints a fingerprint"
+run "$RS" main-status extra; assert_eq "$CODE" "2" "usage"
+cd "$OUTSIDE"; run "$RS" main-status; [ "$CODE" -ne 0 ] && ok || nok "main-status outside git exited 0"
+assert_not_contains "$OUT" "sha256:" "no fingerprint outside git"
+cd "$M"
+
+# ---- 1.15.0 council F3 and F4: tree_of_plan checks the recorded branch; stage refuses .env* and case variants -----
+t "F3: tree-path, tree-status and stage refuse (2) a recorded branch that fails start-branch's rules; nothing staged"
+plan_in "$M" PROJ-51; echo s > "$M/staged-in-main.txt"
+for b in main feature/PROJ-99-x other; do
+  "$PS" set "$M/plans/PROJ-51.plan.md" branch "$b" >/dev/null
+  run "$RS" stage PROJ-51 -- staged-in-main.txt; assert_eq "$CODE" "2" "stage, branch $b"
+  assert_eq "$(staged_in "$M")" "" "nothing staged in the main checkout (branch $b)"
+  run "$RS" tree-path PROJ-51; assert_eq "$CODE/$OUT" "2/" "tree-path, branch $b"
+  run "$RS" tree-status PROJ-51; assert_eq "$CODE/$OUT" "2/" "tree-status, branch $b"
+done
+assert_contains "$ERR" "recorded branch 'other' is not a feature/PROJ-51-* branch" "says why"
+"$PS" set "$M/plans/PROJ-51.plan.md" branch main >/dev/null
+run "$RS" stage PROJ-51 -- staged-in-main.txt; assert_contains "$ERR" "recorded branch 'main' is not a feature/PROJ-51-* branch" "branch: main is refused by the rules, not taken as legacy"
+rm -f "$M/staged-in-main.txt"
+t "F4: stage refuses a .env* file at any depth and in any case, and PLANS/x; nothing is staged"
+mkdir -p "$WT50/config" "$WT50/PLANS" "$WT50/sub"; echo ok > "$WT50/ok.txt"
+for f in .env .env.test config/.ENV.local sub/.Env PLANS/x; do echo secret > "$WT50/$f"; done
+for bad in .env .env.test config/.ENV.local sub/.Env PLANS/x Prds/y .GIT/config .Worktrees/x; do
+  run "$RS" stage PROJ-50 -- ok.txt "$bad"
+  assert_eq "$CODE" "2" "refused [$bad]"; assert_contains "$ERR" "nothing staged" "says nothing was staged [$bad]"
+  assert_eq "$(staged_in "$WT50")" "" "nothing staged [$bad]"
+done
+run "$RS" stage PROJ-50 -- config/.ENV.local; assert_contains "$ERR" "a .env file (never staged" "the .env reason"
+run "$RS" stage PROJ-50 -- PLANS/x; assert_contains "$ERR" "a path under PLANS/ (never staged)" "the case-insensitive deny list"
+run "$RS" stage PROJ-50 -- ok.txt config/envoy.txt 2>/dev/null; assert_eq "$CODE" "2" "(config/envoy.txt does not exist)"
+echo e > "$WT50/config/envoy.txt"; echo e > "$WT50/my.env"
+run "$RS" stage PROJ-50 -- ok.txt config/envoy.txt my.env; assert_eq "$CODE/$OUT" "0/staged 3 path(s) in $WT50" "names that only contain env are staged"
+git -C "$WT50" reset -q
+
+# ---- 1.15.0 council F7: the migration dirty check ignores plans/, prds/ and .worktrees/ -----------------------
+t "F7: migration: a modified tracked prds/ file in the main checkout does not force legacy mode"
+wt_box PROJ-60; mkdir -p "$M/prds"; echo p > "$M/prds/PROJ-60.md"; git add prds/PROJ-60.md; git commit -qm prd
+git checkout -q -b feature/PROJ-60-old; echo old > old.txt; git add old.txt; git commit -qm old; old_sha="$(sha_of "$M")"
+"$PS" set plans/PROJ-60.plan.md branch feature/PROJ-60-old >/dev/null
+echo edit >> "$M/prds/PROJ-60.md"
+run "$RS" start-branch plans/PROJ-60.plan.md "old"
+assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "feature/PROJ-60-old
+WORKTREE $M/.worktrees/PROJ-60" "moved into its worktree, no LEGACY"
+assert_eq "$(head_of "$M")" "main" "the main checkout is on the target branch"
+assert_eq "$(head_of "$M/.worktrees/PROJ-60")/$(sha_of "$M/.worktrees/PROJ-60")" "feature/PROJ-60-old/$old_sha" "the worktree has the branch"
+assert_eq "$(git -C "$M" diff --name-only)" "prds/PROJ-60.md" "the prds/ edit is kept"
+t "F7: a modified tracked file elsewhere still means legacy mode"
+wt_box PROJ-61; git checkout -q -b feature/PROJ-61-old; echo old > old.txt; git add old.txt; git commit -qm old
+"$PS" set plans/PROJ-61.plan.md branch feature/PROJ-61-old >/dev/null
+echo wip >> "$M/README"
+run "$RS" start-branch plans/PROJ-61.plan.md "old"; assert_eq "$CODE/$(line "$OUT" 3)" "0/LEGACY" "legacy"
 
 finish

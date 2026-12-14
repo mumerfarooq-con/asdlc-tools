@@ -363,8 +363,9 @@ only; Phase A checks and runs every approved plan regardless, and Phase B re-pla
 regardless. `--key` is different. Since 1.13.0, `--key` also limits Phase A: with `--key PROJ-142`,
 Phase A builds only that ticket's plan (if it is runnable), and Phase B plans only that ticket. Up
 to 1.12.x, `--key` scoped Phase B alone and Phase A ran every approved plan. Each plan runs on its own branch,
-`feature/<KEY>-<slug>`, cut from an up-to-date `TARGET_BRANCH` and recorded in the plan. A new
-plan needs a clean working tree (tracked files).
+`feature/<KEY>-<slug>`, cut from a freshly fetched `origin/<TARGET_BRANCH>` and recorded in the plan, in
+its own git worktree (since 1.15.0, below). The main checkout is never switched, so its own
+uncommitted changes don't stop a build.
 
 **Several sessions, one checkout.** Since 1.13.0 plans are claimed per Claude Code session, not
 locked per repo. Several sessions can run `/asdlc:jira-run` in the main checkout at once: while
@@ -372,11 +373,64 @@ one builds a plan, others plan new tickets, run `--reset-executing`, or wait. A 
 plan before it builds it (`plans/<ID>/.run.lock`, purpose `build`) and before it plans a key
 (purpose `plan`), and releases it when it is done with it. A plan another session holds is skipped
 and reported as "claimed by <label>", where the label is the first 8 characters of that session's
-id, `@`, and the host name. Builds stay one per checkout until 1.15.0, which builds each plan in its
-own git worktree: while another session is building, `start-branch` refuses (exit 18) and the run
-stops Phase A but still plans. `/asdlc:implement-prd` refuses too, before its baseline: "another
-session is building <ID> in this checkout; parallel builds need 1.15.0". A build in progress counts
-toward `REVIEW_QUEUE_MAX`.
+id, `@`, and the host name. Since 1.15.0 several sessions also build at once, each a different plan
+in its own worktree (below). A build in progress counts toward `REVIEW_QUEUE_MAX`; when two sessions
+claim at the same moment and together cross the cap, the claim taken first (the older `since`) goes on
+and the other refuses, so they never both refuse.
+
+**Plan worktrees (1.15.0).** `run-state.sh start-branch <plan> <summary>` makes, or reuses, the
+plan's worktree `.worktrees/<id>` in the main checkout, where `<id>` is the plan's report id (`<KEY>`,
+or `<KEY>-s<k>` for a later slice). It runs `git fetch origin <TARGET_BRANCH>`, then `git worktree add
+--no-track -b <branch> .worktrees/<id> origin/<TARGET_BRANCH>`. It prints the branch on line 1 and
+`WORKTREE <absolute path>` on line 2. The build's code, git and tests run there; the plans, claims and
+config stay in the main checkout's `plans/` and `.asdlc/`. `/.worktrees/` is added to
+`.git/info/exclude` on first use, so the main checkout's `git status` never lists the worktrees. On a
+resume `start-branch` reuses the worktree, or re-adds it for the recorded branch if you removed it by
+hand. Exit codes: 12 the plan's worktree has uncommitted changes on another branch; 13 the branch
+exists but the plan did not record it; 14 the recorded branch is gone; 15 progress logged with no
+branch; 10 another session claims the plan live; 20 a worktree is in the way (the path exists but is
+not this plan's, or the branch is checked out in another worktree; nothing is removed or reset, you
+move it); 1 a git step failed; 2 refused (a linked worktree, a bad `WORKTREE_LINKS`, a symlinked or
+tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1.14, is retired.
+- **Legacy mode.** A plan started under 1.13 or 1.14 has its branch checked out in the main checkout.
+  If the main checkout has uncommitted changes, `start-branch` resumes there and prints a third line,
+  `LEGACY`: that build stays in the main checkout until it is committed, one per checkout as before.
+  If it is clean, `start-branch` switches the main checkout back to `TARGET_BRANCH` and moves the branch
+  into its worktree.
+- **`WORKTREE_LINKS`.** A new worktree is a fresh checkout with none of the main checkout's untracked
+  files: no `.venv`, no `node_modules`, no `.env`. List them in `.asdlc/jira.conf`, comma-separated and
+  relative (`WORKTREE_LINKS=.venv,.env,node_modules`), and each is symlinked from the main checkout
+  into every new worktree and git-excluded there. Each must exist in the main checkout and be untracked
+  or ignored; `plans`, `prds`, `.asdlc`, `.git`, `.worktrees`, an absolute path and `..` are refused
+  (exit 2, before any git step). The links share one copy across branches, so an install made in one
+  build is seen by every build. `jira-setup.sh check` suggests the ones it finds, and warns when root
+  `CLAUDE.md` or `ACCESS_RULES_PATH` is untracked: agents working in a worktree would not see it.
+- **Read-only helpers.** `run-state.sh tree-path <plan>` prints the tree the plan's branch is checked
+  out in (its worktree, or the main checkout and `LEGACY`). `run-state.sh tree-status <plan>` prints
+  `git status --porcelain --untracked-files=no` of that tree, without `plans/` and `prds/`. Both exit 1
+  when the plan has no worktree now (no branch recorded, or none has it checked out), and 2 when the
+  plan's recorded branch fails `start-branch`'s rules (not this ticket's `feature/<KEY>-…` branch, or
+  the target branch).
+- **Staging.** `run-state.sh stage <plan> -- <path>...` runs `git add` of those paths in the plan's
+  tree only (the main checkout in legacy mode), with literal pathspecs. Each path must be relative to
+  the tree, with no `..`, `.` or empty segment, no leading `-`, not under `plans/`, `prds/`,
+  `.asdlc/`, `.git/` or `.worktrees/` (in any case), and no `.env*` file at any depth; each must exist
+  there as a file or link, or be a tracked file deleted there. Exit 2 (nothing staged) for no path or a bad one; 1 when the plan has no worktree.
+  `jira-run` stages through it, so no `git -C` rule is needed for staging.
+- **The drift check.** An agent that writes to the main checkout by mistake (a relative path) would
+  change what every other build started from. `run-state.sh main-status` prints a fingerprint of the
+  main checkout, computed there whatever the current directory: `git status --porcelain
+  --untracked-files=all` without `plans/`, `prds/` and `.worktrees/`, then the sha256 of `git diff HEAD`
+  and of the untracked files' paths and contents. `/asdlc:implement-prd --tree` and `jira-run` record it
+  when the build starts and compare after each executor, reviewer and tester, so a new file and a second
+  edit to an already-changed file are both caught. Any difference stops the build, names the paths and
+  puts the plan back to approved. `jira-run` then stops Phase A until you clean the main checkout.
+- **From inside a plan worktree.** Claude Code keeps a session's directory after `cd <WT> && <cmd>`.
+  Called from inside `.worktrees/<id>`, the plan and Jira scripts move to the main checkout first, so a
+  relative `plans/…` path, the claims and `start-branch` for the next plan still act on the main
+  checkout. Any other linked worktree is still refused (below).
+- **Cleanup.** `/asdlc:merged` removes a merged plan's worktree (only when it is clean), after it
+  clears its test env file. A failed or skipped plan keeps its worktree until you remove it.
 
 The run lock is now a run registration. `run-state.sh lock` records the session in
 `plans/.runs/<session>/owner` and prints its label; it no longer keeps other runs out. It also
@@ -389,11 +443,21 @@ It exits 0, or 17 when an older run's lock is present. A claim records the sessi
 `claude` process id and its start time, the host name, the purpose and the time; plain `key: value`
 lines, read as data. Only the session that holds a claim can release it or write the plan.
 
-**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, their claims, the run registrations and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off; several sessions there is the parallel flow, not one session per worktree. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there. A plan tracked in git (so the worktree holds its own copy) counts once, as the main checkout's copy.
+**Not in a git worktree.** `jira-run` and `jira-setup` refuse in a linked worktree (exit 2: "refused: this is a git worktree", with the main checkout's path), because the plans, their claims, the run registrations and the Progress log live in the main checkout's `plans/`, which is not in git. Run them from the main checkout, with worktree isolation off. To work on several plans at once (the parallel flow), start more Claude Code sessions in the main checkout: each run claims its own plan, and the plan worktrees under `.worktrees/` are driven from there. Never start a session inside a plan worktree. A repo kept as a bare clone with only worktrees has no main checkout and works as before. `jira-conf.sh`, `/asdlc:ship` and `/asdlc:merged` still work in a worktree that has a committed config. `plan-state.sh find-branch` and `find-pr` also search the main checkout's `plans/` from a worktree, and exit 3 when they find no plan there. A plan tracked in git (so the worktree holds its own copy) counts once, as the main checkout's copy.
 
 The plugin pre-approves no commit, push or Bitbucket write. The command tells the agent to show
 each one and wait for your go, and the harness prompts for them unless your own permission
-settings allow them.
+settings allow them. Nor does it pre-approve any `git -C` command: a rule for `git -C <WT>` needs a
+wildcard before the subcommand, which would also approve a git option such as `-c`. So the ahead
+check (`git -C <WT> status -sb`) prompts too, and a rule like `Bash(git push:*)` in your settings does
+not match `git -C <WT> push`. Staging goes through `run-state.sh stage`, which is pre-approved.
+
+**Unlock.** The run ends with `run-state.sh unlock`, which removes the session's registration and
+releases its claims, clearing a build's test env file first (in the tree the claim records). It keeps
+the claim on a plan still `executing`, prints "kept the claim on <ID>: still executing (finish or
+reset it)" and leaves its test env file: that claim keeps another session's `--reset-executing` off
+work not yet committed, pushed or reviewed. It releases the session's claims before it can refuse a
+registration that is not this process's, so a refused unlock never leaves claims held.
 
 **Permission prompts after a pause.** A `jira-run` that resumes with `-p --resume` after its first
 confirmation pause may stop applying the command's `allowed-tools`, so the harness can prompt for scripts
@@ -442,10 +506,12 @@ Finding a sprint ID: a bare number in `--sprint N` is the sprint's internal ID, 
 label. List IDs with `jira-sprints.sh`, or pass the exact name in quotes.
 
 ### Per-run test settings
-Since 1.14.0 each build has its own test settings, in `.asdlc/test.env` at the repository root
-(in 1.15.0, at the root of the build's worktree). `/asdlc:jira-run` and `/asdlc:implement-prd` write
-it after they claim the plan and before the test baseline, and remove it on every way out of the
-build, so a test you run by hand later never reads an old key. It is `KEY=value` lines, data only:
+Since 1.14.0 each build has its own test settings, in `.asdlc/test.env`. Since 1.15.0 the file is
+per worktree: it sits at the root of the build's worktree (`.worktrees/<id>/.asdlc/test.env`; the main
+checkout's root in legacy mode, or for `/asdlc:implement-prd` without `--tree`). `/asdlc:jira-run` and
+`/asdlc:implement-prd` write it after they claim the plan and before the test baseline, and remove it
+on every way out of the build, so a test you run by hand later never reads an old key. It is
+`KEY=value` lines, data only:
 ```
 ASDLC_RUN_KEY=PROJ-142
 ASDLC_TEST_DB_SUFFIX=_proj_142
@@ -679,20 +745,26 @@ confirm a merge or empty the review queue.
   the ticket context, the fingerprint and the stale check (see above).
 - `ticket-to-prd.sh` — **deprecated**, `jira-run` no longer uses it. One ticket → `./prds/<KEY>.md`
   (description only; no comments, parent or images).
-- `run-state.sh` — run registration and recovery: `lock | unlock [<run-id>] | status | force-unlock |
-  reset-executing | list | start-branch <plan> <summary> | next-slice <plan>`. New exit codes in 1.13.0:
-  17 from `lock` and `status` (an older run's lock), 10 from `start-branch` and `next-slice` (another
-  session holds the plan), 18 from `start-branch` (another session is building in this checkout).
-  `reset-executing` reports a plan another session holds as `skipped`.
-- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | replan | progress | slice | report-id | log | find-branch | find-pr`, and the claims: `claim <plan> build|plan | release | claimed | holds-build`, plus the human-only `force-release`. It
+- `run-state.sh` — run registration, recovery and plan worktrees: `lock | unlock [<run-id>] | status |
+  force-unlock | reset-executing | list | start-branch <plan> <summary> | tree-path <plan> |
+  tree-status <plan> | stage <plan> -- <path>... | next-slice <plan>` (see Run it). Exit codes: 17 from
+  `lock` and `status` (an older run's lock); 10 from `start-branch` and `next-slice` (another session
+  holds the plan); 20 from `start-branch` (a worktree is in the way, 1.15.0); 18 from `start-branch` is
+  retired in 1.15.0. `reset-executing` reports a plan another session holds as `skipped`. `unlock` keeps
+  a claim on a plan still `executing`.
+- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | replan | progress | slice | report-id | log | find-branch | find-pr`, and the claims: `claim <plan> build|plan | release | claimed | holds-build` (`holds-build` is read-only and no command pre-approves it since 1.15.0), plus the human-only `force-release`. It
   lives in the plugin's shared `scripts/`, because `/asdlc:implement-prd` uses it outside Jira too.
   The writers (`stamp`, `set`, `log`, `replan`, `reset-executing`) exit 10 on a plan another session
-  holds, and write through a temp file in the plan's own directory.
-- `test-env.sh` — `write <plan> | clear | show`, each with an optional `--tree <dir>`: the build's
+  holds, and write through a temp file in the plan's own directory. Since 1.15.0 each looks at the
+  claim again right before the move that replaces the plan, so a claim another session takes while
+  the write is being made also refuses it (exit 10, the plan unchanged).
+- `test-env.sh` — `write <plan> | clear [<plan>] | show [<plan>]`, each with an optional `--tree <dir>`: the build's
   `.asdlc/test.env` (see Per-run test settings). `write` needs this session's build claim (else exit 10), picks the
-  port, records it in the claim, and prints `path:`, `key:` and `port:` lines, plus a `warn:` line when
-  another build holds a claim and nothing keeps their tests apart. `clear` leaves a file another live build owns
-  (exit 10). `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
+  port, records the port, the run key and the tree in the claim, and prints `path:`, `key:` and `port:` lines, plus a `warn:` line when
+  another build holds a claim and nothing keeps their tests apart. `clear` and `show` default to the tree
+  this session's claim records (with `<plan>`, that plan's claim), else the current checkout; a recorded
+  tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
+  `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. Refuses invalid, edited and STALE plans.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.

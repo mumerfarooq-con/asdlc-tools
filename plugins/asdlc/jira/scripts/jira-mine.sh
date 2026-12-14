@@ -17,6 +17,7 @@
 # Shared options: --conf <file> | --fixtures <dir>
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 MCP=""
 for a in "$@"; do case "$a" in --mcp-args) MCP=args ;; --from-mcp) MCP=from ;; esac; done

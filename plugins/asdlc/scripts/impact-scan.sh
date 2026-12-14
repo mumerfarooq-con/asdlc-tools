@@ -31,6 +31,7 @@ args=()
 for a in "$@"; do
   case "$a" in --reset) reset=1 ;; *) args+=("$a") ;; esac
 done
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init ${args[@]+"${args[@]}"}
 set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 id="${1:-}"

@@ -86,13 +86,17 @@ assert_not_contains "$fm" "bb-pr-comment.sh" "bb-pr-comment"
 assert_not_contains "$fm" "Bash(git:*)" "blanket git"
 assert_not_contains "$fm" "git commit" "git commit"
 assert_not_contains "$fm" "git push" "git push"
-assert_contains "$fm" "Bash(git add:*)" "explicit git add"
+assert_not_contains "$fm" "Bash(git add:*)" "no plain git add: since 1.15.0 jira-run stages in the plan's worktree through run-state.sh stage"
 assert_not_contains "$fm" "git log" "git log"
 assert_not_contains "$fm" "git diff" "git diff"
 assert_not_contains "$fm" "git pull" "git pull"
 # A new git grant must be added here on purpose.
 for g in $(printf '%s' "$fm" | grep -oE 'Bash\(git [a-z-]+' | sed 's/Bash(git //'); do
-  case "$g" in status|add) ok ;; *) nok "unexpected git grant: $g" ;; esac
+  case "$g" in status) ok ;; worktree) ok ;; *) nok "unexpected git grant: $g" ;; esac
+done
+# The worktree grant is the exact read-only list review-pr's --tree check runs (1.15.0, F6), never a wildcard.
+for g in $(printf '%s' "$fm" | grep -oE 'Bash\(git worktree[^)]*\)' | tr ' ' '_'); do
+  assert_eq "$g" "Bash(git_worktree_list_--porcelain)" "jira-run's git worktree grant is exactly git worktree list --porcelain"
 done
 
 # Plan approval (plan-approve.sh; plan-state.sh no longer has approve), clearing another run's lock and dropping
@@ -339,7 +343,6 @@ for f in "$P"/commands/*.md "$P"/agents/*.md; do
   [ -f "$f" ] || continue
   bare="$(sed -n '/^allowed-tools:/p;/^tools:/p' "$f" | grep -o 'Bash(git [a-z-]*:\*)' | grep -v -e 'Bash(git status:\*)' || true)"
   case "$(basename "$f")" in
-    jira-run.md)   bare="$(printf '%s\n' "$bare" | grep -v -e 'Bash(git add:\*)' || true)" ;;
     jira-setup.md) bare="$(printf '%s\n' "$bare" | grep -v -e 'Bash(git rev-parse:\*)' || true)" ;;
   esac
   assert_eq "$bare" "" "$(basename "$f") has no bare git pre-approval"
@@ -435,7 +438,7 @@ assert_not_contains "$ip" 'TESTER ' "implement-prd never calls a role TESTER"
 # jira-run pre-approves log (the skill it runs needs it), but its own steps never call it.
 assert_not_contains "$(awk 'f>=2; /^---$/{f++}' "$P/commands/jira-run.md")" 'plan-state.sh log' "jira-run's steps do not log: the implement-prd skill does"
 assert_contains "$jr" 'jira-context.sh meta <KEY>' "jira-run step 5 gets the type and labels from meta"
-assert_contains "$jr" 'review-mode.sh <TARGET_BRANCH> HEAD "<issue_type>" "<labels_csv>"' "and passes them to review-mode.sh"
+assert_contains "$jr" 'review-mode.sh <TARGET_BRANCH> <BRANCH> "<issue_type>" "<labels_csv>"' "and passes them to review-mode.sh, with the branch (1.15.0: not HEAD, which is the main checkout's)"
 assert_not_contains "$(grep -rn 'plan-state.sh log\|asdlc:progress' "$P/docs/plan-only-flow.md" | grep -v 'stamp')" 'plan-state.sh log' "the plan-only flow never logs"
 
 t "unstamped plans: the build loop never stamps and stops on one, and each agent says what it does there (PR #10 SF-1, P-2)"
@@ -596,7 +599,7 @@ assert_not_contains "$jr" 'exit 10 means another run holds the lock' "step 0: th
 assert_contains "$jr" 'It prints this session'"'"'s run id, a label like' "step 0: lock prints the run label"
 assert_contains "$(cat "$P/commands/jira-setup.md")" "Exit 2 naming a git worktree → relay it and STOP" "jira-setup relays the worktree refusal"
 assert_eq "$(grep -E '^allowed-tools:' "$P/commands/ship.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "ship.md allowed-tools unchanged from 1.8.1"
-assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*)' "merged.md allowed-tools unchanged from 1.8.1"
+assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)' "merged.md allowed-tools: 1.8.1's, plus test-env.sh clear (1.15.0)"
 ms="$(sed -n '/^## 2\./,/^## 3\./p' "$P/commands/merged.md")"
 assert_contains "$ms" "find-branch" "merged step 2 finds the plan with find-branch"
 assert_contains "$ms" "find-pr" "and find-pr"
@@ -788,7 +791,7 @@ assert_contains "$ipc" 'Before merging, run `/asdlc:review-pr <branch> <base> --
 assert_contains "$ipc" '`--contract plans/<ID>/context.md --contract prds/<ticket>.md`' "implement-prd's Execute-mode wrap-up suggests both contract candidates"
 assert_contains "$ipc" 'if the ticket field is empty, pass only `plans/<ID>/context.md`' "implement-prd passes no prds/ candidate when the plan has no ticket"
 assert_contains "$ipc" 'If the plan'"'"'s ticket field is empty, suggest only `--contract plans/<ID>/context.md`' "implement-prd's wrap-up suggests no prds/ candidate when the plan has no ticket"
-assert_contains "$jr" '--id <ID> --contract plans/<KEY>/context.md`' "jira-run passes the ticket as a contract source"
+assert_contains "$jr" '--id <ID> --contract plans/<KEY>/context.md --tree <WT>`' "jira-run passes the ticket as a contract source"
 assert_contains "$jr" 'planner, critic, brief writer and reviewers' "jira-run lists the reviewers among the ticket-text readers"
 
 t "review depths: --solo, --security, --council and the automatic depth; the security depth; SHAs as <rev> (P-1 Task 5)"
@@ -803,9 +806,10 @@ assert_contains "$rp" '`--council` → **Council mode**' "review-pr maps --counc
 assert_contains "$rp" 'More than one depth flag → refuse the whole command' "review-pr refuses two depth flags"
 assert_contains "$rp" 'and start nothing' "and starts nothing then"
 assert_contains "$rp" 'No depth flag → **Automatic depth**' "no flag means the automatic depth"
-# allowed-tools: exactly the one script, nothing else (no gh, no git fetch, no bb-*).
+# allowed-tools: exactly the one script and the read-only --tree membership check (1.15.0, F6), nothing else (no gh,
+# no git fetch, no bb-*).
 assert_eq "$(printf '%s\n' "$rpfm" | grep -c '^allowed-tools:' || true)" "1" "review-pr has one allowed-tools line"
-assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*)' "review-pr pre-approves review-mode.sh only"
+assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain)' "review-pr pre-approves review-mode.sh and git worktree list --porcelain only"
 for f in "$P"/commands/*.md; do
   at="$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)"
   for w in 'Bash(gh' 'Bash(git fetch' 'bb-'; do
@@ -1079,6 +1083,7 @@ assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.2]' "the CHANGELOG has 1
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.13.0]' "the CHANGELOG has 1.13.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.14.0]' "the CHANGELOG has 1.14.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.14.1]' "the CHANGELOG has 1.14.1"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.15.0]' "the CHANGELOG has 1.15.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '**`bb-open-pr.sh --from-mcp` now needs `<source-branch>`**' "the CHANGELOG names the bb-open-pr --from-mcp break"
 # 1.12.1: an MCP transition is verified by reading the status back (issue #21 item 3).
 JT="$(sed -n '/^- Transition (step 2/,/^- Comment with a mention/p' "$P/commands/jira-run.md")"
@@ -1123,11 +1128,14 @@ assert_contains "$ts" 'This phrase list is a heuristic and may need new entries.
 t "parallel builds S1 Task 6: commands use claims (--claimed, Release the plan, one build per checkout, claim before next-slice, --key)"
 ip="$(cat "$P/commands/implement-prd.md")"; ipfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")"
 jr="$(cat "$P/commands/jira-run.md")"; jrfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")"
-# Pre-approved: claim, release, claimed and holds-build only (force-release is pinned human-only above).
-for sub in claim release claimed holds-build; do
+# Pre-approved: claim, release and claimed only (force-release is pinned human-only above). holds-build went with the
+# one-build guard in 1.15.0.
+for sub in claim release claimed; do
   assert_contains "$ipfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh $sub:*)" "implement-prd pre-approves plan-state.sh $sub"
   assert_contains "$jrfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh $sub:*)" "jira-run pre-approves plan-state.sh $sub"
 done
+assert_not_contains "$ipfm" "plan-state.sh holds-build" "implement-prd no longer pre-approves holds-build"
+assert_not_contains "$jrfm" "plan-state.sh holds-build" "jira-run no longer pre-approves holds-build"
 # --claimed: implement-prd checks the caller's claim and never claims or releases it.
 assert_contains "$ipfm" '[--plan-only | --execute | --pipeline | --review-only] [--claimed]' "implement-prd's argument hint names --claimed"
 bc="$(sed -n '/^## Build claim/,/^## Test baseline/p' "$P/commands/implement-prd.md")"
@@ -1140,23 +1148,22 @@ assert_not_contains "$cl_line" 'plan-state.sh release <plan>' "--claimed runs no
 nc_line="$(printf '%s\n' "$bc" | grep -F -- '- Without `--claimed`: run' || true)"
 assert_contains "$nc_line" 'plan-state.sh claim <plan> build`' "without --claimed, implement-prd claims the plan"
 assert_contains "$bc" 'Exit 10 → another session holds the plan: report the holder it names and STOP. Nothing is logged.' "a plan held by another session stops, nothing logged"
-assert_contains "$bc" 'before every
-  STOP of this run' "without --claimed, every stop releases"
+assert_contains "$bc" 'run *Release* before every STOP of this run' "without --claimed, every stop runs Release"
 assert_contains "$bc" 'and at the end of the *Wrap-up*' "and the wrap-up releases"
-assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim' "the wrap-up releases last, without --claimed (after clearing the test env file, 1.14.0)"
+assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'Last, without `--claimed`: *Release* (see *Build claim*).' "the wrap-up runs Release last, without --claimed (1.15.0, D13)"
 ex="$(sed -n '/^## Execute mode/,/^## Pipeline mode/p' "$P/commands/implement-prd.md")"
 c_ln="$(printf '%s\n' "$ex" | grep -n 'Take the \*Build claim\* below' | head -n1 | cut -d: -f1)"
 b_ln="$(printf '%s\n' "$ex" | grep -n 'Run the \*Test baseline\* below' | head -n1 | cut -d: -f1)"
 if [ -n "$c_ln" ] && [ -n "$b_ln" ] && [ "$c_ln" -lt "$b_ln" ]; then ok; else nok "Execute takes the build claim before the Test baseline"; fi
 assert_contains "$(sed -n '/^## Pipeline mode/,/^## Build claim/p' "$P/commands/implement-prd.md")" 'Take the *Build claim* below.' "Pipeline takes the build claim too"
-# One build per checkout until plan worktrees (1.15.0).
-assert_contains "$bc" 'plan-state.sh holds-build`' "the one-build check lists build claims"
-assert_contains "$bc" '"another session is building <ID> in this checkout; parallel builds need 1.15.0"' "the one-build-per-checkout message"
-assert_contains "$jr" 'another
-     session is building in this checkout (parallel builds need asdlc 1.15.0)' "jira-run reports start-branch exit 18"
-assert_contains "$jr" '`start-branch` exit 18 (another session holds a build claim on a different plan)' "jira-run handles start-branch exit 18"
-assert_contains "$jr" 'stop Phase A and go on to
-     Phase B, which still plans.' "exit 18 stops Phase A and keeps planning"
+# 1.15.0: the one-build-per-checkout guard is gone (plan worktrees); start-branch exit 18 is retired, exit 20 is new.
+for f in "$P"/commands/*.md; do
+  assert_not_contains "$(cat "$f")" 'parallel builds need' "$(basename "$f") still has the one-build guard's refusal"
+  assert_not_contains "$(cat "$f")" 'holds-build' "$(basename "$f") still runs the one-build check"
+done
+assert_not_contains "$jr" '`start-branch` exit 18' "jira-run no longer handles the retired start-branch exit 18"
+assert_contains "$jr" '`start-branch` exit 20 (a worktree is in the way:' "jira-run handles start-branch exit 20"
+assert_contains "$jr" 'Never remove, reset or switch a worktree yourself.' "exit 20: never remove a worktree"
 assert_contains "$jr" '`start-branch` exit 10 (another session claims this plan live)' "jira-run handles start-branch exit 10"
 assert_contains "$jr" '`next-slice` exit 10 → another session holds the plan'"'"'s claim' "jira-run handles next-slice exit 10"
 assert_contains "$jr" 'A `skipped <ID>` line is a plan another session holds live' "jira-run reports reset-executing's skipped lines"
@@ -1188,22 +1195,33 @@ assert_not_contains "$s45" 'plan-state.sh release' "steps 4-5 run no release"
 s6="$(printf '%s\n' "$rap" | sed -n '/^6\. Status/,$p')"
 assert_contains "$s6" 'Only now, with the status `waiting` or `done`, *Release the plan*' "step 6 releases, after the status"
 assert_contains "$rap" 'keep the claim through steps 4, 5 and 6 (commit, push, PR, review)' "the claim is held through steps 4-6"
-assert_contains "$rap" 'Run `/asdlc:implement-prd <plan> --execute --claimed` (Skill tool)' "jira-run hands its claim to implement-prd"
+assert_contains "$rap" 'Run `/asdlc:implement-prd <plan> --execute --claimed --tree <WT>` (Skill tool)' "jira-run hands its claim and its worktree to implement-prd"
 # One named Release the plan step, and every path that reaches it (one pin per path).
 rel="$(sed -n '/^### Release the plan/,/^## Phase B/p' "$P/commands/jira-run.md")"
 assert_contains "$rel" '`${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`' "Release the plan runs release"
 assert_contains "$rel" 'never run `force-release`' "Release the plan never force-releases"
 assert_contains "$rel" 'Never release a plan that reached step 4 before step 6' "Release the plan: never before step 6"
-assert_contains "$rel" 'run-state.sh unlock <RUN_ID>` (*Report*) also releases any claim' "unlock is the safety net"
+assert_contains "$rel" 'run-state.sh unlock <RUN_ID>` (*Report*) also releases, as a safety net, any claim this session still holds on a
+plan that is not `executing`; it keeps the claim on a plan still `executing`.' "unlock is the safety net, and keeps an executing claim (D1)"
+# unlock (1.15.0, D1): the final unlock keeps an executing claim, and the report relays its kept lines.
+assert_not_contains "$jr" 'releases any plan claim this session still holds' "jira-run no longer says unlock releases every claim"
+assert_not_contains "$jr" 'releases
+    this session'"'"'s registration and any plan claim' "step 0 no longer says unlock releases every claim"
+assert_contains "$jr" 'It keeps a claim on a
+    plan that is still `executing`' "step 0: unlock keeps an executing claim"
+rpt="$(sed -n '/^## Report/,$p' "$P/commands/jira-run.md")"
+assert_contains "$rpt" 'It keeps a claim on a plan still `executing`, and leaves its test env file' "Report: unlock keeps an executing claim"
+assert_contains "$rpt" '`kept the claim on <ID>: still executing (finish or reset it)` line it prints in the report' "Report relays unlock's kept lines"
 for path in \
   '- review queue full:' '- review queue error:' '- `next-slice` not moved:' '- `INVALID`:' '- `STALE`:' '- `UNCHECKED`:' \
-  '- stale-check exit 2:' '- every `start-branch` exit other than 0:' '- gate failure:' '- one build per checkout:' \
+  '- stale-check exit 2:' '- every `start-branch` exit other than 0:' '- gate failure:' '- drift stop:' \
   '- `BASELINE ENVIRONMENT`:' '- test-baseline stop:' '- environment `TEST FAIL` reset:' '- `BLOCKED`:' '- `failed`:' \
-  '- `waiting` after a PR:' '- `done`:' '- test env not written:'; do
+  '- `waiting` after a PR:' '- `done`:' '- test env not written:' '- drift check unavailable:'; do
   assert_contains "$rel" "$path" "Release the plan lists the path [$path]"
 done
-assert_contains "$(printf '%s\n' "$rel" | grep -F -- '- every `start-branch` exit other than 0:' || true)" '12 (stops Phase A), 13, 14, 15, 10, 18' "the start-branch path names every exit, the new guard included"
-assert_eq "$(printf '%s\n' "$rel" | grep -c '^- ' | tr -d ' ')" "18" "Release the plan lists exactly the 18 paths (17 from 1.13.0, and the test env write from 1.14.0)"
+assert_contains "$(printf '%s\n' "$rel" | grep -F -- '- every `start-branch` exit other than 0:' || true)" '12, 13, 14, 15, 10, 20, 2 and 1' "the start-branch path names every exit (1.15.0: 20 in, 18 retired)"
+assert_not_contains "$rel" '- one build per checkout:' "the one-build path is gone (1.15.0)"
+assert_eq "$(printf '%s\n' "$rel" | grep -c '^- ' | tr -d ' ')" "19" "Release the plan lists exactly the 19 paths (1.15.0: the drift stop replaced one build per checkout; main-status failing at build start)"
 # Phase B claims each key for planning, skips one another session holds, and releases after stamping.
 phb="$(sed -n '/^## Phase B/,/^## Jira over MCP/p' "$P/commands/jira-run.md")"
 assert_contains "$phb" 'plan-state.sh claim ./plans/<KEY>.plan.md plan`' "Phase B claims each key for planning"
@@ -1232,6 +1250,8 @@ for cmdfile in "$P"/commands/*.md; do
       assert_eq "$rules" 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*)' "$name pre-approves exactly test-env.sh write, clear and show" ;;
+    merged)
+      assert_eq "$rules" 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)' "merged pre-approves exactly test-env.sh clear (1.15.0)" ;;
     *) assert_eq "$rules" "" "$name pre-approves no test-env.sh rule" ;;
   esac
   while IFS= read -r rule; do
@@ -1243,13 +1263,13 @@ $(sed -n 's/^allowed-tools: //p' "$cmdfile" | grep -oE 'Bash\([^)]*\)' | sed -E 
 EOF
 done
 # The agents' rule: one sentence, identical in the executor, the tester and implement-prd (its section and the wrap-up suite).
-rule='**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project'"'"'s test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.'
+rule='**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the tree the build works in: `<WT>` when a tree rule names one, else the repository root), the project'"'"'s test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.'
 for f in agents/prd-executor.md agents/prd-tester.md; do
   assert_contains "$(cat "$P/$f")" "$rule" "$f carries the test env rule"
 done
 tes="$(sed -n '/^## Test env file/,/^## Test baseline/p' "$P/commands/implement-prd.md")"
 wu="$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")"
-assert_contains "$tes" "$rule" "implement-prd's Test env file section carries the rule"
+assert_not_contains "$tes" "$rule" "implement-prd's Test env file section no longer carries the agents' rule (the S3 council's stray bullet, D13)"
 assert_contains "$wu" "$rule" "the wrap-up suite carries the rule"
 assert_eq "$(grep -rnE 'export ASDLC_|env ASDLC_|ASDLC_TEST_[A-Z_]+=[^ ]+ [a-z]' "$P/commands" "$P/agents" || true)" "" "no command or agent exports or prefixes an ASDLC_ variable"
 # implement-prd: write after the claim and before the baseline, in Execute and Pipeline modes.
@@ -1265,39 +1285,45 @@ b_ln="$(printf '%s\n' "$ex" | grep -n 'Run the \*Test baseline\* below' | head -
 if [ -n "$c_ln" ] && [ -n "$w_ln" ] && [ -n "$b_ln" ] && [ "$c_ln" -lt "$w_ln" ] && [ "$w_ln" -lt "$b_ln" ]; then ok; else nok "Execute writes the test env file after the claim and before the baseline (claim $c_ln, write $w_ln, baseline $b_ln)"; fi
 assert_contains "$(sed -n '/^## Pipeline mode/,/^## Build claim/p' "$P/commands/implement-prd.md")" 'Take the *Build claim* below.
    Write the *Test env file* below. Then run the *Test baseline* below.' "Pipeline writes it after the claim and before the baseline"
-assert_contains "$tes" 'run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>`.' "the section runs write"
-assert_contains "$tes" 'Exit 10 or 2 → report what it says, release the build claim (no `clear`: this run wrote nothing) and STOP.' "a failed write releases and stops"
+assert_contains "$tes" 'run `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan>` (with `--tree`:' "the section runs write"
+assert_contains "$tes" '`${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan> --tree <WT>`, which also records the tree in the claim' "with --tree, write records the worktree"
+assert_contains "$tes" 'Exit 10 or 2 → report what it says, *Release* (see *Build claim*; no `clear`: this run wrote nothing) and STOP.' "a failed write releases and stops"
 assert_contains "$tes" 'A fourth line starting
     `warn:` → repeat it once, as it is, and go on.' "the warning is relayed, once"
 assert_contains "$tes" 'the caller wrote the file and clears it, so never run `test-env.sh write` or
   `clear` in this run.' "--claimed: the caller writes and clears"
-# implement-prd: clear at every release point and at the wrap-up.
+# implement-prd: clear at every release point and at the wrap-up, through the one Release definition (D13, 1.15.0).
 bc="$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")"
-assert_contains "$bc" 'every one of these releases runs `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear` just before it.' "every release point clears first"
-assert_contains "$(sed -n '/^## Test baseline/,/^## Build loop/p' "$P/commands/implement-prd.md")" 'Every STOP in this section clears the test env file and releases the build claim first' "the baseline stops clear"
-assert_contains "$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")" '`--claimed`, clear the test env file and release the build claim.' "the environment TEST FAIL stop clears"
-assert_contains "$wu" 'Last, without `--claimed`: clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear`, then release the build claim' "the wrap-up clears, then releases"
-assert_contains "$ip" 'once its test env file is written, it clears the file just before each release.' "the Rules say so"
+assert_contains "$bc" '- **Release** = clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear <plan>`, then release the build claim,
+  `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release <plan>`.' "Build claim defines Release: clear, then release"
+assert_contains "$(sed -n '/^## Test baseline/,/^## Build loop/p' "$P/commands/implement-prd.md")" 'Every STOP in this section runs *Release* (see *Build claim*) first, unless `--claimed`.' "the baseline stops clear"
+assert_contains "$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")" '`--claimed`, *Release* (see *Build claim*).' "the environment TEST FAIL stop clears"
+assert_contains "$wu" 'Last, without `--claimed`: *Release* (see *Build claim*).' "the wrap-up clears, then releases"
+assert_contains "$ip" 'runs *Release* (see *Build claim*) at every stop and at the end, unless `--claimed`.' "the Rules say so"
 # jira-run: write after the claim, the cap check and next-slice, after start-branch, before implement-prd.
-wr_ln="$(grep -n 'scripts/test-env.sh write <plan>`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+wr_ln="$(grep -n 'scripts/test-env.sh write <plan> --tree <WT>`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
 cl_ln="$(grep -n 'plan-state.sh claim <plan> build`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
 cq_ln="$(grep -n 'review-queue.sh` again' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
 ns_ln="$(grep -n 'run-state.sh next-slice <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
 sb_ln="$(grep -n 'run-state.sh start-branch <plan>' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
-ip_ln="$(grep -n 'Run `/asdlc:implement-prd <plan> --execute --claimed`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
+ip_ln="$(grep -n 'Run `/asdlc:implement-prd <plan> --execute --claimed --tree <WT>`' "$P/commands/jira-run.md" | head -n1 | cut -d: -f1)"
 if [ -n "$wr_ln" ] && [ -n "$cl_ln" ] && [ -n "$cq_ln" ] && [ -n "$ns_ln" ] && [ -n "$sb_ln" ] && [ -n "$ip_ln" ] \
    && [ "$cl_ln" -lt "$wr_ln" ] && [ "$cq_ln" -lt "$wr_ln" ] && [ "$ns_ln" -lt "$wr_ln" ] && [ "$sb_ln" -lt "$wr_ln" ] && [ "$wr_ln" -lt "$ip_ln" ]; then ok
 else nok "jira-run writes the test env file (line '$wr_ln') after the claim, the cap, next-slice and start-branch, and before implement-prd (line '$ip_ln')"; fi
 assert_contains "$jr" 'report "<KEY>: test env not written — <what it
      says>"; *Release the plan*, next plan.' "a failed write goes to Release the plan"
-assert_contains "$jr" 'it neither writes nor clears the
-   test env file' "jira-run says implement-prd --claimed leaves the file to it"
+assert_contains "$jr" 'and it neither writes nor clears the test env file' "jira-run says implement-prd --claimed leaves the file to it"
 # jira-run: Release the plan clears, then releases, on every path.
 rel="$(sed -n '/^### Release the plan/,/^## Phase B/p' "$P/commands/jira-run.md")"
-rc_ln="$(printf '%s\n' "$rel" | grep -n 'scripts/test-env.sh clear`' | head -n1 | cut -d: -f1)"
+rc_ln="$(printf '%s\n' "$rel" | grep -n 'scripts/test-env.sh clear <plan>`' | head -n1 | cut -d: -f1)"
 rr_ln="$(printf '%s\n' "$rel" | grep -n 'scripts/plan-state.sh release <plan>`' | head -n1 | cut -d: -f1)"
 if [ -n "$rc_ln" ] && [ -n "$rr_ln" ] && [ "$rc_ln" -lt "$rr_ln" ]; then ok; else nok "Release the plan clears the test env file (line '$rc_ln') before it releases (line '$rr_ln')"; fi
-assert_contains "$rel" 'Every way out of a plan this session claimed ends here, once. First clear the test env file:' "every path clears"
+assert_contains "$rel" 'Every way out of a plan this session claimed ends here, once. It is the Release that implement-prd defines in its
+*Build claim*: clear the test env file, then release the claim.' "every path clears, and Release points to implement-prd's one definition (D13)"
+assert_contains "$rel" 'on every path.' "the clear runs on every path"
+assert_contains "$rel" 'if
+this run wrote the plan'"'"'s file (step 1 of *Run a plan*), report "<KEY>: test env file left — <what it says>"; otherwise say
+nothing about it.' "test env file left is said only when this run wrote the file (S3 council)"
 assert_contains "$rel" 'never delete or edit the file yourself' "the file is never removed by hand"
 # The tester: the baseline records the key and port; the UI is served on ASDLC_TEST_PORT.
 ts="$(cat "$P/agents/prd-tester.md")"
@@ -1305,6 +1331,133 @@ assert_contains "$ts" 'the line `Test env: <ASDLC_RUN_KEY>, port <ASDLC_TEST_POR
 assert_contains "$ts" '`<port>` is its `ASDLC_TEST_PORT`: pass it as the dev server'"'"'s port argument' "the UI is served on ASDLC_TEST_PORT, as an argument"
 assert_contains "$ts" 'never as a variable prefix, and screenshot only that port.' "never a prefix; screenshots on that port only"
 assert_contains "$(cat "$SHARED/test-env.sh")" '#   and a fourth, "warn: ...", when another build claim is held in this checkout' "test-env.sh documents the baseline warning"
+
+t "parallel builds S2 Task 4: commands and agents work in the plan's worktree (--tree, the tree rule, git -C, the drift check, D13)"
+ip="$(cat "$P/commands/implement-prd.md")"; ipfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")"
+jr="$(cat "$P/commands/jira-run.md")"; jrfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/jira-run.md")"
+jrb="$(awk 'f>=2; /^---$/{f++}' "$P/commands/jira-run.md")"
+bt="$(sed -n '/^## Build tree/,/^## Build claim/p' "$P/commands/implement-prd.md")"
+# --tree: the argument, Execute mode only, checked against run-state.sh tree-path; both read-only helpers pre-approved.
+assert_contains "$ipfm" '[--claimed] [--tree <abs path>]' "implement-prd's argument hint names --tree"
+assert_contains "$ip" 'It is valid only in Execute mode: with any
+other mode, say so and STOP.' "--tree is Execute mode only"
+assert_contains "$(sed -n '/^## Execute mode/,/^## Pipeline mode/p' "$P/commands/implement-prd.md")" 'With `--tree`: check the *Build tree* below.' "Execute checks the tree"
+assert_contains "$bt" 'run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path <plan>`. Its first line
+  must be exactly `<WT>`.' "the tree is checked against the plan's recorded worktree"
+for sub in tree-path tree-status; do
+  assert_contains "$ipfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh $sub:*)" "implement-prd pre-approves run-state.sh $sub"
+  assert_contains "$jrfm" "Bash(\${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh $sub:*)" "jira-run pre-approves run-state.sh $sub"
+done
+# The tree rule: written once, in implement-prd's Build tree, and given to every agent of the build (the tester too).
+trule='> Tree rule: the code is in the git worktree `<WT>`, not in the current directory. Every code path (the plan'"'"'s files, the tests, root `CLAUDE.md`) is under `<WT>`, and `<tree>` in the test env rule is `<WT>`. Plans stay in `<MAIN>/plans`. Use absolute paths for Read, Edit and Write. Run git as `git -C <WT> <args>`, never `cd <WT> && git`. Run every other command as `cd <WT> && <cmd>`. In a command, put `<WT>` in single quotes (`git -C '"'"'<WT>'"'"'`, `cd '"'"'<WT>'"'"' &&`): the path may hold a space.'
+assert_contains "$bt" "$trule" "implement-prd's Build tree states the tree rule"
+assert_eq "$(grep -rlF 'Tree rule: the code is in the git worktree' "$P" | sed "s#^$P/##")" "commands/implement-prd.md" "the tree rule is written once, in implement-prd"
+assert_contains "$bt" 'into every prompt to `prd-executor`,
+  `prd-reviewer` and `prd-tester` (baseline mode included):' "every agent prompt gets the tree rule, the tester's included"
+for a in prd-executor prd-reviewer prd-tester; do
+  assert_eq "$(grep -c '^\*\*Build tree:\*\* when the caller'"'"'s prompt has a tree rule (the build runs in a git worktree), follow it for every path and command below\.$' "$P/agents/$a.md")" "1" "$a points to the caller's tree rule, in one line"
+done
+for a in pr-reviewer pr-reviewer-security pr-reviewer-architecture pr-reviewer-correctness; do
+  assert_eq "$(grep -c '^\*\*Build tree:\*\* when the caller passes `tree <WT>`, follow its reading rule for every file you read and every command you run\.$' "$P/agents/$a.md")" "1" "$a points to the caller's reading rule, in one line"
+done
+assert_contains "$(cat "$P/agents/pr-review-chair.md")" 'When the caller passes `tree <WT>`, open a referenced file as `<WT>/<path>`' "the chair opens files in the worktree"
+# Where implement-prd uses <WT>: the env file, the clean-tree check, the wrap-up suite.
+assert_contains "$(sed -n '/^## Test baseline/,/^## Build loop/p' "$P/commands/implement-prd.md")" 'With `--tree`, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status <plan>` instead' "the clean-tree check runs in <WT>"
+assert_contains "$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")" 'With `--tree`, run it as
+     `cd <WT> && <cmd>`' "the wrap-up suite runs in <WT>"
+assert_contains "$(sed -n '/^## Test env file/,/^## Test baseline/p' "$P/commands/implement-prd.md")" '(with `--tree`: `test-env.sh show <plan>`, which reads the
+  tree the claim records)' "--claimed with --tree shows the recorded tree's file"
+assert_contains "$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")" 'With `--tree`, every agent prompt carries the tree rule, and the *Drift check* runs after each `prd-executor`, `prd-reviewer` and `prd-tester`' "the build loop gives the rule and runs the drift check after every agent"
+# The drift check (D-P11, 1.15.0 council F2): run-state.sh main-status, recorded at build start and compared after every
+# executor, reviewer and tester, skipped in legacy mode, a STOP. The raw git status drift command is gone from both commands.
+ms='${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status'
+for f in implement-prd jira-run; do
+  fm="$(sed -n '/^---$/,/^---$/p' "$P/commands/$f.md")"
+  assert_contains "$fm" "Bash($ms:*)" "$f pre-approves run-state.sh main-status"
+  assert_not_contains "$(cat "$P/commands/$f.md")" "':(exclude).worktrees'" "$f no longer runs the raw git status drift command"
+  assert_not_contains "$(cat "$P/commands/$f.md")" 'record the main checkout'"'"'s tracked changes' "$f no longer records tracked changes only"
+done
+assert_contains "$bt" 'Before the first
+  agent of this run, record the main checkout'"'"'s fingerprint: run `'"$ms"'`
+  and keep its whole output.' "implement-prd records main-status at build start"
+assert_contains "$bt" 'After every `prd-executor`, `prd-reviewer` and `prd-tester` returns (baseline mode included), run `run-state.sh main-status` again.' "it compares after every executor, reviewer and tester"
+assert_contains "$bt" '**Drift check** (skipped in `LEGACY`).' "it is skipped in legacy mode"
+assert_contains "$bt" 'STOP and report "drift: an agent changed the main
+  checkout:" with the status lines that differ' "a difference stops the run, naming the paths"
+assert_contains "$bt" 'or the command fails or is denied, STOP' "a failed check stops too"
+assert_contains "$bt" 'plan-state.sh reset-executing <plan>`, so a re-run after the
+  cleanup resumes the plan.' "Execute mode puts the plan back to approved"
+assert_contains "$jr" '- Drift stop (it says "drift: an agent changed the main checkout" and names the paths)' "jira-run handles the drift stop"
+sb_step="$(sed -n '/^1\. `\${CLAUDE_PLUGIN_ROOT}\/jira\/scripts\/run-state.sh start-branch/,/^2\. Move the ticket/p' "$P/commands/jira-run.md")"
+assert_contains "$sb_step" '- Then, unless `LEGACY`, record the main checkout'"'"'s fingerprint for this plan'"'"'s *Drift check* (implement-prd'"'"'s *Build
+     tree*): run `'"$ms"'` and keep its whole output as `<MAIN_STATUS>`.' "jira-run records main-status at build start (after start-branch)"
+assert_contains "$jr" 'On success, unless `LEGACY`, run `'"$ms"'` and compare its output with
+   `<MAIN_STATUS>`' "jira-run compares after implement-prd returns"
+assert_contains "$jr" '- Unless `LEGACY`, after every `review-pr` run returns (its reviewers and chair), run its *Drift check*: run
+     `'"$ms"'` and compare its output with `<MAIN_STATUS>`.' "jira-run compares after every review"
+assert_contains "$jr" 'run its *Drift check*
+     after the executor returns: `run-state.sh main-status`, compared with `<MAIN_STATUS>`.' "jira-run's review fixes run the drift check too"
+assert_contains "$jr" 'it runs its drift check after each executor, reviewer and tester.' "jira-run says implement-prd checks after every agent"
+# jira-run: WORKTREE and LEGACY from start-branch; --tree to implement-prd, review-pr and test-env.sh write.
+assert_contains "$jr" 'Line 2 is `WORKTREE <path>`: keep `<path>` as `<WT>`' "jira-run reads WORKTREE from start-branch"
+assert_contains "$jr" '`LEGACY` means `<WT>` is this main checkout' "jira-run reads LEGACY"
+assert_contains "$jr" '`${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write <plan> --tree <WT>`' "jira-run writes the env file in <WT>"
+assert_contains "$jr" '--contract plans/<KEY>/context.md --tree <WT>`' "jira-run passes --tree to review-pr"
+# git -C for every git step of jira-run but staging (commit and push included); no plain git there; no git -C rule anywhere.
+# Staging goes through run-state.sh stage (1.15.0), so it needs no git -C rule.
+assert_contains "$jrb" '`${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage <plan> -- <path> ...`' "jira-run stages with run-state.sh stage"
+assert_contains "$jrfm" 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage:*)' "jira-run pre-approves run-state.sh stage"
+assert_not_contains "$jrb" 'git -C <WT> add' "jira-run no longer stages with git -C"
+assert_contains "$jrb" '`git -C <WT> commit -m "<KEY> <summary>"`' "jira-run commits with git -C"
+assert_contains "$jrb" '`git -C <WT> push -u origin <BRANCH>`' "jira-run pushes with git -C"
+assert_contains "$jrb" '`git -C <WT> status -sb`' "jira-run's ahead check uses git -C"
+assert_eq "$(printf '%s\n' "$jrb" | grep -nE '`git (add|commit|push|status|stash|switch|checkout|reset)' || true)" "" "jira-run runs no plain git command (git -C <WT> only)"
+assert_contains "$jr" 'The plugin pre-approves no `git -C` command either.' "jira-run says why no git -C rule exists"
+for f in "$P"/commands/*.md "$P"/agents/*.md; do
+  assert_not_contains "$(sed -n '/^allowed-tools:/p;/^tools:/p' "$f")" 'git -C' "$(basename "$f") pre-approves a git -C rule (a wildcard before the subcommand also approves -c)"
+done
+# No command or agent runs git after cd: Claude Code refuses it. Only the rule's own "never" phrase may name it.
+hits="$(grep -nE 'cd [^ ]+ && git' "$P"/commands/*.md "$P"/agents/*.md | sed -E 's/never (as )?`cd <WT> && git`//g' | grep -E 'cd [^ ]+ && git' || true)"
+assert_eq "$hits" "" "a cd <dir> && git command in a command or agent"
+# review-pr: --tree, and the reading rule for every agent.
+rp="$(cat "$P/commands/review-pr.md")"
+assert_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/review-pr.md")" '[--id <name>] [--tree <abs path>]' "review-pr's argument hint names --tree"
+assert_contains "$rp" 'Pass `tree <WT>` to every agent you invoke, the chair included' "review-pr passes the tree to every agent"
+assert_contains "$rp" 'Read them as `<WT>/<path>`, or with `git show '"'"'<head-sha>:<path>'"'"'`; never Read the current directory'"'"'s copy' "the reviewers read the worktree or the head"
+# F6 (1.15.0 council): --tree accepts any worktree of this repository, by text and by git worktree list membership.
+rptl="$(grep -F -- '- `--tree <WT>`' "$P/commands/review-pr.md" || true)"
+assert_contains "$rptl" 'Check it BEFORE any agent runs, and refuse the whole command, naming the path, unless both hold:' "review-pr checks the --tree path before any agent"
+assert_contains "$rptl" '(1) by its text, it is an absolute path (starts with `/`) with no control character (a newline, a tab), no quote (`'"'"'`, `"` or a backtick) and no `..` segment' "the text rule: absolute, no control character, quote or .."
+assert_contains "$rptl" '(2) it is a worktree of this repository: run `git worktree list --porcelain` (exactly that) and find a line `worktree <WT>`, the whole path, equal.' "the membership rule: git worktree list"
+assert_not_contains "$rptl" '`^/[A-Za-z0-9._/-]+$`' "the narrow --tree regex is gone (a space, +, @ or ~ in the repo path works)"
+assert_contains "$rptl" 'Spaces, `+`, `@` and `~` in the path are fine' "review-pr says such paths work"
+assert_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/review-pr.md")" 'Bash(git worktree list --porcelain)' "review-pr pre-approves exactly git worktree list --porcelain"
+assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/review-pr.md")" 'git worktree list --porcelain:*' "with no wildcard"
+# merged: clear the env file before the worktree goes.
+m31="$(grep -F 'test-env.sh clear --tree <wt>' "$P/commands/merged.md" || true)"
+assert_contains "$m31" 'before the worktree is gone' "merged clears the env file"
+cl_pos="$(printf '%s' "$m31" | awk '{print index($0, "test-env.sh clear --tree <wt>")}')"
+rm_pos="$(printf '%s' "$m31" | awk '{print index($0, "git worktree remove <wt>")}')"
+if [ "${cl_pos:-0}" -gt 0 ] && [ "${rm_pos:-0}" -gt "${cl_pos:-0}" ]; then ok; else nok "merged clears the env file (at $cl_pos) before git worktree remove (at $rm_pos)"; fi
+# F1 (1.15.0 council): every entry point that reads plans/ or the config moves to the main checkout when called from
+# a plan worktree; jira-setup.sh stays refused in any linked worktree; the libraries are sourced, never run.
+for f in "$P"/jira/scripts/*.sh "$SHARED"/plan-state.sh "$SHARED"/plan-approve.sh "$SHARED"/test-env.sh \
+         "$SHARED"/review-brief.sh "$SHARED"/review-report.sh "$SHARED"/impact-scan.sh; do
+  case "${f##*/}" in lib.sh|*-lib.sh|jira-setup.sh) continue ;; esac
+  assert_eq "$(grep -c '^asdlc_home_from_plan_tree || exit 2' "$f")" "1" "${f##*/} calls asdlc_home_from_plan_tree once"
+done
+assert_eq "$(grep -c 'asdlc_home_from_plan_tree' "$P/jira/scripts/jira-setup.sh")" "0" "jira-setup.sh is not redirected (W-1 refuses it)"
+# F8 (1.15.0 council): no stale "<tree> is the repository root" wording, no pre-1.15 bb request path, and the
+# CHANGELOG says review-queue.sh still uses exit 18.
+assert_eq "$(grep -rnF '(`<tree>` is the repository root)' "$P/commands" "$P/agents" || true)" "" "no stale '<tree> is the repository root' (it is <WT> under a tree rule)"
+assert_eq "$(grep -rnE 'plans/\.mcp/bb/(open-<branch slug>|pr-<pr-id>)/' "$P/jira/scripts" || true)" "" "the bb request paths name their @<session> slot"
+assert_contains "$(awk '/^## \[1\.15\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")" '`review-queue.sh` still exits 18 for a full review queue' "the CHANGELOG says exit 18 lives on in review-queue.sh"
+# D13: Release is defined once, in Build claim; the commands it runs appear nowhere else in implement-prd.
+ipb="$(awk 'f>=2; /^---$/{f++}' "$P/commands/implement-prd.md")"
+assert_eq "$(printf '%s\n' "$ipb" | grep -c 'scripts/test-env.sh clear')" "1" "implement-prd names test-env.sh clear once (the Release definition)"
+assert_eq "$(printf '%s\n' "$ipb" | grep -c 'scripts/plan-state.sh release')" "1" "implement-prd names plan-state.sh release once (the Release definition)"
+assert_contains "$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")" 'This is the only definition; every other place says *Release*.' "Release says it is the one definition"
+assert_eq "$(grep -o '\*Release\* (see \*Build claim\*' "$P/commands/implement-prd.md" | wc -l | tr -d ' ')" "6" "six places point to the Release definition"
 
 t "1.14.1: the EXIT trap's temp variables are never declared local without a value; the guide says the file is data"
 # plan-lib.sh's EXIT trap reads $otmp and $btmp under set -u. A bare `local otmp` in a function leaves

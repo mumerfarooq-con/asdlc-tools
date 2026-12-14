@@ -150,6 +150,15 @@ read_fingerprint() {  # <file>
   printf 'ticket_fingerprint: %s\nfingerprint_at: %s\nfingerprint_source: %s\n' "$fp" "$at" "$src"
 }
 
+# D8: a writer that went through claim_guard looks at the plan's claim again right before its mv
+# (claim_guard_final, claim-lib.sh; exit 10, and the EXIT trap removes $otmp, when another session took
+# the claim meanwhile). Only when claim-lib.sh is loaded: plan-state.sh and run-state.sh load it;
+# plan-approve.sh, which also sources this file, does not, and its writes are a human's approval.
+plan_guard_final() {
+  if declare -F claim_guard_final >/dev/null 2>&1; then claim_guard_final; fi
+  return 0
+}
+
 # Replace one header line and bump "updated". Values go into awk through ENVIRON, not -v,
 # because -v expands backslash escapes ('a\nb' would inject a header line).
 write_field() {  # <field> <val>
@@ -161,6 +170,7 @@ write_field() {  # <field> <val>
     inb && $1=="updated:" {print "updated: " ENVIRON["NOW"]; next}
     {print}
   ' "$plan" > "$otmp"
+  plan_guard_final
   mv "$otmp" "$plan"
 }
 
@@ -191,6 +201,7 @@ restore_approved() {
     {print}
     END { if (ENVIRON["LOGL"] != "") print ENVIRON["LOGL"] }
   ' "$plan" > "$otmp"
+  plan_guard_final
   mv "$otmp" "$plan"
 }
 

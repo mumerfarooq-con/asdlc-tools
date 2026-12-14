@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run registration, crash recovery and branch setup for /asdlc:jira-run. Run from the repo root;
-# plans, claims and registrations live in ./plans.
+# plans, claims and registrations live in ./plans. Called from inside a plan worktree
+# (<MAIN>/.worktrees/<id>), it first moves to the main checkout <MAIN> (asdlc_home_from_plan_tree,
+# worktree-lib.sh; 1.15.0): Claude Code keeps a session's directory after `cd <WT> && <cmd>`, and every
+# subcommand, start-branch for the next plan included, must still act on <MAIN>'s plans/.
 # Usage:
 #   run-state.sh lock                          # register this session's run; prints its run id (a label)
 #   run-state.sh unlock [<run-id>]             # release this session's plan claims and its registration
@@ -11,6 +14,8 @@
 #   run-state.sh start-branch <plan> <summary> # create, or resume, the plan's feature branch in its worktree
 #   run-state.sh tree-path <plan>              # read-only: the plan's worktree (where its branch is checked out)
 #   run-state.sh tree-status <plan>            # read-only: git status --porcelain of the plan's worktree
+#   run-state.sh main-status                   # read-only: the drift check's fingerprint of the main checkout
+#   run-state.sh stage <plan> -- <path>...     # git add those paths in the plan's worktree (only there)
 #   run-state.sh next-slice <plan>             # a WAITING plan whose slice PR is merged -> the next slice
 #
 # force-unlock is deliberately not a prefix of any other subcommand, so a permission rule
@@ -36,13 +41,25 @@
 #             session's claim or registration, nor the sentinel. The optional run id must be this
 #             session's (its current label, or the one its registration records; else refused, 2),
 #             as the run lock's was.
-#   status    lists each registration (live, dead, other-host) and each plan claim with its holder.
+#             It keeps a claim whose plan's status is executing (D1), printing "kept the claim on
+#             <ID>: still executing (finish or reset it)": that claim keeps reset-executing off work not
+#             committed, pushed or reviewed yet; finishing the plan, or this session's run-state.sh
+#             reset-executing, releases it.
+#             Before it releases a build claim it clears the test env file (test-env.sh clear),
+#             never one whose run is a plan still executing. Order (D2): the run id is checked
+#             first (a wrong one changes nothing); then this session's claims are released; only then
+#             is a registration that is not this process's, or cannot be read, refused (2), so a
+#             refusal never leaves claims held.
+#   status   lists each registration (live, dead, other-host) and each plan claim with its holder.
 #   force-unlock (human) removes a legacy lock and the registrations whose process is dead (same host),
 #             and the sentinel only when no registration is left that may be live (then a later lock
 #             makes it again); with a live run registered the sentinel stays.
 #   reset-executing skips a plan another session claims live (reported "skipped", not a refusal); an
 #             executing plan that is unclaimed or claimed dead is reset, and plan-state.sh
-#             reset-executing releases the dead claim.
+#             reset-executing releases the dead claim. A plan this session itself claims (the claim
+#             unlock kept, D1) is reset too, and then its test env file is cleared (test-env.sh clear)
+#             and the claim released, so it no longer counts as a build toward the review cap.
+#             (plan-state.sh reset-executing <plan>, which implement-prd runs mid-build, keeps it.)
 #   start-branch refuses (10) a plan another session claims live, before any git step. Since 1.15.0
 #             each plan builds in its own worktree, so another session's build claim on a different
 #             plan no longer stops it (exit 18 is retired).
@@ -67,8 +84,9 @@
 #   hand is first forgotten with git worktree prune); checked out in <WT> when <WT> holds another
 #   branch with no uncommitted changes (12 when it has some: the dirty check runs in <WT>).
 # - Migration (a plan started under 1.13 or 1.14, its branch checked out in <MAIN>): with uncommitted
-#   changes in <MAIN> it resumes in place, in legacy mode (line 3; one build per checkout until it is
-#   committed); with none, <MAIN> is switched to TARGET_BRANCH and <WT> is added for the branch.
+#   changes in <MAIN> (tracked files outside plans/, prds/ and .worktrees/) it resumes in place, in
+#   legacy mode (line 3; one build per checkout until it is committed); with none, <MAIN> is switched
+#   to TARGET_BRANCH and <WT> is added for the branch.
 # - An existing branch the plan didn't record is never reused or reset (13). A worktree is never
 #   removed or reset: a <WT> path that is in the way, or the branch checked out in another worktree, is 20.
 # - Before any git step: WORKTREE_LINKS is checked (asdlc_worktree_links_check in lib.sh: repo-relative,
@@ -84,10 +102,32 @@
 # tree-path <plan> prints the tree the plan's recorded branch is checked out in: <WT>, or <MAIN> plus a
 # second line LEGACY for a legacy-mode plan. tree-status <plan> prints, for that tree, exactly
 # git status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds' (nothing when it
-# is clean): the command the test baseline's clean-tree check runs, here on the plan's tree (the drift
-# check runs the same command on the main checkout, from the main checkout). Both are read-only (no prune, no add)
-# and exit 1, with the reason, when the plan records no branch or no worktree has it (start-branch
-# re-adds one), or it is checked out somewhere other than <WT> or <MAIN>.
+# is clean): the command the test baseline's clean-tree check runs, here on the plan's tree. Both are
+# read-only (no prune, no add) and exit 1, with the reason, when the plan records no branch or no
+# worktree has it (start-branch re-adds one), or it is checked out somewhere other than <WT> or <MAIN>.
+# The recorded branch is checked first, by start-branch's rules (the plan file is editable): valid
+# branch syntax, this ticket's feature/<KEY>-* branch, not TARGET_BRANCH, the -s<k> suffix from slice
+# 2 on; else exit 2. So tree-path, tree-status and stage never take a plan to a tree it does not own
+# (a plan edited to record `branch: main` gets 2, not <MAIN>).
+# main-status (the drift check, D-P11) prints one fingerprint of the main checkout, always computed
+# in <MAIN>, whatever the current directory (from any linked worktree too):
+#   git status --porcelain --untracked-files=all -- . ':(exclude)plans' ':(exclude)prds' ':(exclude).worktrees'
+#   diff sha256:<hex>        the sha256 of git diff --no-ext-diff --no-textconv --binary HEAD over the same pathspec
+#   untracked sha256:<hex>   the sha256 of the untracked files' paths and contents (not ignored, same pathspec)
+# So a new file, and a second edit to a file that was already dirty, both change it; an edit in
+# plans/, prds/ or .worktrees/ does not. Read-only (git status takes no optional locks). Exit 1 when
+# git fails (not a git checkout, for example): the caller never treats that as unchanged.
+# implement-prd and jira-run record it at build start and compare after every executor, reviewer and
+# tester; a difference stops the build.
+# stage <plan> -- <path>... runs GIT_LITERAL_PATHSPECS=1 git -C <tree> add -- <path>... in the tree
+# tree-path names (legacy mode: <MAIN>), so jira-run stages a build's files without a git -C rule.
+# Each path must be repo-relative and clean: not empty, not absolute, no leading '-', no control
+# character, no empty, '.' or '..' segment (so no trailing '/'), not under plans/, prds/, .asdlc/,
+# .git/ or .worktrees/ (compared case-insensitively: macOS file systems usually are), and no file
+# whose name starts .env (any case, at any depth: it may hold credentials). Each must exist in the tree as a file or a symbolic link (not a
+# directory), or be a tracked file deleted there. Every path is checked before anything is staged.
+# It prints "staged <n> path(s) in <tree>". Exit 2: no path, no "--", or a bad path (nothing
+# staged); 1: the plan has no worktree now (as tree-path), or git add failed.
 #
 # next-slice (item 7, D-H9: a plan can be split into up to 3 sequential PR slices) moves a plan that
 # is `waiting` (a slice's PR is open and later slices remain) back to `approved` for the next slice. It
@@ -106,7 +146,8 @@
 #
 # Exit codes: 0 ok; 1 a git step failed (fetch, worktree add, checkout; start-branch clears a branch it recorded
 # but could not create); 2 bad input or refused (lock and start-branch also refuse in a git worktree; lock and unlock
-# with no session; a bad WORKTREE_LINKS; a symlinked or tracked .worktrees); 10 lock: this session id's registration
+# with no session; unlock with another session's run id, or, after its claims are released, a registration that is not
+# this process's; a bad WORKTREE_LINKS; a symlinked or tracked .worktrees); 10 lock: this session id's registration
 # is held by another live process (the session was resumed twice);
 # start-branch and next-slice: another session holds the plan's claim live (nothing written); 11 reset-executing refused
 # some plan (its approved part changed); 12 start-branch: the plan's worktree has uncommitted changes on another branch;
@@ -117,11 +158,16 @@
 # 20 start-branch: a worktree is in the way: <WT> exists but is not this plan's (not a worktree of this repository, or
 #    a worktree while the plan records no branch, or while its branch must move there from the main checkout), or the
 #    recorded branch is checked out in another worktree; a human removes or switches it (nothing written).
-# tree-path and tree-status: 0 printed; 1 the plan has no worktree now (see above); 2 bad input.
+# tree-path and tree-status: 0 printed; 1 the plan has no worktree now (see above); 2 bad input, or a recorded
+# branch that fails start-branch's rules.
+# stage: 0 staged; 1 the plan has no worktree now, or git add failed; 2 no path, a bad one, or a bad recorded
+# branch (nothing staged).
+# main-status: 0 printed; 1 git failed; 2 usage.
 # next-slice: 0 moved to the next slice; 2 refused (not waiting, no later slice, bad config); 10 claimed live by
 # another session; 11 the approved part changed (re-stamp, re-approve); 16 no header block; 19 the merge is not confirmed.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
 PLANS="./plans"
@@ -201,10 +247,35 @@ print_claim() {
   esac
 }
 # For unlock, through claim_each: this session's own claims (and its own from before a resume)
-# only; plan-state.sh release checks the caller's identity again.
+# only; plan-state.sh release checks the caller's identity again. A claim whose plan is still
+# executing is kept (D1): it is what keeps another session's reset-executing off a build whose
+# work is not committed, pushed or reviewed yet. A build claim's test env file is cleared before
+# the claim goes, as jira-run's "Release the plan" does.
 release_mine() {
   case "$CL_STATE" in mine|resumable) ;; *) return 0 ;; esac
+  if ul_executing "$plan"; then
+    echo "kept the claim on $1: still executing (finish or reset it)"
+    return 0
+  fi
+  [ "$CL_PURPOSE" != build ] || ul_env_clear "$1"
   if "$PS" release "$plan"; then UL_DONE=1; else echo "warn: could not release the claim on $1" >&2; fi
+}
+ul_executing() { [ "$("$PS" get "$1" status 2>/dev/null || true)" = executing ]; }   # <plan path>
+# The test env file of a build claim unlock releases (<ID>, the plan in $plan): test-env.sh clear
+# <plan>, the Release implement-prd defines. It works on the tree the claim records (the plan's
+# worktree; the current checkout for a claim that records none), removes the file only when it is
+# that plan's run, and only when its run is this session's build or no live build's (it says whose it
+# is otherwise, exit 10). So a file in the main checkout whose run is another plan, such as one this
+# session still holds executing in legacy mode, is left.
+ul_env_clear() {
+  local te="$ASDLC_SHARED_SCRIPTS/test-env.sh" out rc=0
+  out="$("$te" clear "$plan" 2>&1)" || rc=$?
+  case "$rc:$out" in
+    0:cleared*) printf '%s\n' "$out" ;;
+    0:*) ;;
+    *) echo "warn: did not clear the test env file for $1: $out" >&2 ;;
+  esac
+  return 0
 }
 
 # A branch name from config or a plan header: no leading '-' (git would read an option),
@@ -213,6 +284,23 @@ check_branch_name() {  # <what> <name>
   case "$2" in ''|-*) die 2 "$1 '$(printf '%s' "$2" | tr -cd '[:print:]')' is not a usable branch name" ;; esac
   git check-ref-format --branch "$2" >/dev/null 2>&1 \
     || die 2 "$1 '$(printf '%s' "$2" | tr -cd '[:print:]')' is not a valid branch name"
+}
+
+# The plan file is editable, so a recorded branch is never trusted blindly (start-branch's resume, and
+# tree_of_plan for tree-path, tree-status and stage): valid branch syntax, this ticket's own
+# feature/<KEY>-* branch, never the target branch, and the slice suffix -s<k> from slice 2 on. Dies 2.
+recorded_branch_ok() {  # <branch> <key> <slice suffix, empty on slice 1> <slice>
+  check_branch_name "recorded branch" "$1"
+  case "$1" in "feature/$2-"*) ;; *) die 2 "refusing: recorded branch '$1' is not a feature/$2-* branch" ;; esac
+  [ "$1" != "$TARGET_BRANCH" ] || die 2 "refusing: recorded branch '$1' is the target branch"
+  case "$1" in *"$3") ;; *) die 2 "refusing: recorded branch '$1' is not a slice $4 branch (it should end $3)" ;; esac
+}
+# The plan's slice (default 1) into slice, and its branch suffix into sfx (-s<k> from slice 2 on). Dies 2.
+plan_slice() {
+  slice="$("$PS" get "$plan" slice 2>/dev/null)" || die 2 "refusing: cannot read the slice of $plan (plan-state.sh get)"
+  slice="${slice:-1}"
+  [[ $slice =~ ^[1-9][0-9]{0,2}$ ]] || die 2 "refusing: the plan's slice '$(printf '%s' "$slice" | tr -cd '[:print:]')' is not a whole number"
+  sfx=""; if [ "$slice" -gt 1 ]; then sfx="-s$slice"; fi
 }
 
 # The summary comes from the ticket: keep [a-z0-9-] only, so it can't add options or paths.
@@ -355,6 +443,69 @@ wt_context_warn() {
     fi
   done
 }
+# The tree the plan in $plan builds in, for tree-path, tree-status and stage: tp_tree is <WT>, or
+# <MAIN> with tp_legacy=1 for a legacy-mode plan. Read-only (no prune, no add). Dies 1 when the plan
+# records no branch, no worktree has it, its worktree was removed, or it is checked out elsewhere;
+# 2 when the plan is missing or unreadable, or its recorded branch fails start-branch's rules
+# (recorded_branch_ok), checked before any worktree is looked up.
+tree_of_plan() {
+  local key
+  [ -f "$plan" ] || die 2 "no such plan: $plan"
+  wt_main; wt_paths
+  tp_branch="$("$PS" get "$plan" branch 2>/dev/null)" || die 2 "refusing: cannot read the branch of $plan (plan-state.sh get)"
+  [ -n "$tp_branch" ] || die 1 "$plan records no branch, so it has no worktree yet (run-state.sh start-branch makes one)"
+  key="$("$PS" get "$plan" ticket 2>/dev/null)" || die 2 "refusing: cannot read the ticket of $plan (plan-state.sh get)"
+  plan_slice
+  recorded_branch_ok "$tp_branch" "$key" "$sfx" "$slice"
+  wt_where "$tp_branch"
+  tp_legacy=""
+  if [ -z "$WT_AT" ]; then
+    die 1 "'$tp_branch' is not checked out in any worktree; run-state.sh start-branch re-adds $WT"
+  elif [ "$WT_AT_GONE" = 1 ]; then
+    die 1 "the worktree of '$tp_branch' ($WT_AT) was removed; run-state.sh start-branch re-adds it"
+  elif [ "$WT_AT" = "$WT" ]; then tp_tree="$WT"
+  elif [ "$WT_AT" = "$MAIN" ]; then tp_tree="$MAIN"; tp_legacy=1
+  else die 1 "'$tp_branch' is checked out in $WT_AT, not in the plan's worktree $WT"
+  fi
+}
+# One path for stage, checked as text first (stage_path_ok), then against the tree (stage_path_in):
+# repo-relative, clean (no empty, . or .. segment, so no trailing / either), no leading '-', no
+# control character, not under plans, prds, .asdlc, .git or .worktrees, and no .env* file. Both deny
+# rules ignore case (Plans/x or .ENV.local on a case-insensitive file system is the same file).
+stage_path_ok() {  # <path>; prints why it is refused, returns 1
+  local p="$1" rest seg first=1 base
+  case "$p" in
+    '') echo "an empty path"; return 1 ;;
+    /*) echo "an absolute path"; return 1 ;;
+    -*) echo "a path starting with '-'"; return 1 ;;
+  esac
+  if has_eol "$p" || ! re_ok "$p" '^[^[:cntrl:]]+$'; then echo "a control character"; return 1; fi
+  rest="$p/"
+  while [ -n "$rest" ]; do
+    seg="${rest%%/*}"; rest="${rest#*/}"
+    case "$seg" in
+      ''|.|..) echo "an empty, '.' or '..' segment"; return 1 ;;
+    esac
+    if [ "$first" = 1 ]; then
+      case "$(printf '%s' "$seg" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        plans|prds|.asdlc|.git|.worktrees) echo "a path under $seg/ (never staged)"; return 1 ;;
+      esac
+      first=0
+    fi
+  done
+  base="$(printf '%s' "${p##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  case "$base" in .env*) echo "a .env file (never staged: it may hold credentials)"; return 1 ;; esac
+  return 0
+}
+stage_path_in() {  # <tree> <path>: it exists there (a file or a symbolic link, not a directory) or is a tracked deletion
+  local t="$1" p="$2"
+  if [ -L "$t/$p" ]; then return 0; fi
+  if [ -d "$t/$p" ]; then echo "a directory (name its files)"; return 1; fi
+  if [ -e "$t/$p" ]; then return 0; fi
+  if GIT_LITERAL_PATHSPECS=1 git -C "$t" ls-files --error-unmatch -- "$p" >/dev/null 2>&1; then return 0; fi
+  echo "not in $t, and not a tracked file deleted there"; return 1
+}
+
 # The output of start-branch (see "Plan worktrees" above).
 wt_print() {  # <branch> <tree> [legacy]
   printf '%s\nWORKTREE %s\n' "$1" "$2"
@@ -427,7 +578,7 @@ sweep_mcp() {
   return 0
 }
 
-cmd="${1:?usage: run-state.sh <lock|unlock|status|force-unlock|reset-executing|list|start-branch|tree-path|tree-status|next-slice> ...}"
+cmd="${1:?usage: run-state.sh <lock|unlock|status|force-unlock|reset-executing|list|start-branch|tree-path|tree-status|main-status|stage|next-slice> ...}"
 case "$cmd" in
   lock)
     asdlc_refuse_worktree "run-state.sh lock"
@@ -446,18 +597,30 @@ case "$cmd" in
     want="${2-}"
     claim_me || die 2 "refusing: no Claude Code session found (no live CLAUDE_PID and no claude ancestor process); unlock releases only the calling session's run"
     HAVE_ME=1
-    lock_paths_ok
-    reg_paths; claim_state; reg_state="$CL_STATE"
-    case "$reg_state" in
-      live|other-host|unknown) die 2 "refusing: this session's run registration belongs to $(claim_holder), not to this process" ;;
-    esac
-    # The label lock printed is accepted too: it carries the host name, which may have changed since.
-    if [ -n "$want" ] && [ "$reg_state" != none ] && [ "$want" != "$ME_LABEL" ] && [ "$want" != "$CL_LABEL" ]; then
-      die 2 "refusing: run $want is not this session's run ($ME_LABEL)"
+    # The run id is checked first, against a registration that can be read (read only): a wrong
+    # one changes nothing. A registration that cannot be read, or is not this process's, is
+    # refused only after this session's own claims are released (D2), so a refused unlock never
+    # leaves claims held.
+    reg_paths
+    if [ -L "$PLANS" ] || [ -L "$RUNS" ] || [ -L "$CL_DIR" ] || { [ -e "$CL_DIR" ] && [ ! -d "$CL_DIR" ]; }; then
+      reg_state=odd
+    else
+      claim_state; reg_state="$CL_STATE"
     fi
+    # The label lock printed is accepted too: it carries the host name, which may have changed since.
+    case "$reg_state" in
+      none|odd|live|other-host|unknown) ;;
+      *) if [ -n "$want" ] && [ "$want" != "$ME_LABEL" ] && [ "$want" != "$CL_LABEL" ]; then
+           die 2 "refusing: run $want is not this session's run ($ME_LABEL)"
+         fi ;;
+    esac
     UL_DONE=0
     claim_each release_mine "$PLANS"
+    lock_paths_ok
     reg_paths; claim_state
+    case "$CL_STATE" in
+      live|other-host|unknown) die 2 "refusing: this session's run registration belongs to $(claim_holder), not to this process" ;;
+    esac
     case "$CL_STATE" in
       mine) claim_remove; UL_DONE=1 ;;
       resumable|dead) if claim_reap; then UL_DONE=1; fi ;;
@@ -547,7 +710,15 @@ case "$cmd" in
         0)  echo "reset $id: executing -> approved"
             # plan-state.sh released a crashed run's dead claim on it: say so.
             rx="$(printf '%s\n' "$rx" | grep '^released a dead claim' || true)"
-            [ -z "$rx" ] || echo "$id: $rx" ;;
+            [ -z "$rx" ] || echo "$id: $rx"
+            # This session's own claim (the one unlock kept while the plan was executing, D1): clear
+            # its test env file, then release it, so the reset plan is no build of this session's any
+            # more (the review cap counts build claims).
+            if [ "$("$PS" claimed "$p" 2>/dev/null || true)" = mine ]; then
+              plan="$p"; ul_env_clear "$id"
+              if "$PS" release "$p" >/dev/null; then echo "$id: released this session's claim"
+              else echo "warn: could not release this session's claim on $id" >&2; fi
+            fi ;;
         10) echo "skipped $id: another session holds its claim live — $(printf '%s' "$rx" | head -n1 | tr -cd '[:print:]')" ;;
         11) echo "$id: its approved part changed during the crashed run — re-stamp and have a human re-approve"; refused=$((refused + 1)) ;;
         *)  echo "$id: reset-executing failed (exit $rc)"; refused=$((refused + 1)) ;;
@@ -578,21 +749,14 @@ case "$cmd" in
     claim_guard
     key="$("$PS" get "$plan" ticket)"
     recorded="$("$PS" get "$plan" branch)"
-    slice="$("$PS" get "$plan" slice)"; slice="${slice:-1}"
-    [[ $slice =~ ^[1-9][0-9]{0,2}$ ]] || die 2 "refusing: the plan's slice '$(printf '%s' "$slice" | tr -cd '[:print:]')' is not a whole number"
-    sfx=""; if [ "$slice" -gt 1 ]; then sfx="-s$slice"; fi
+    plan_slice
     wt_main; wt_paths; wt_dir_ok
     WT_LINKS="$(asdlc_worktree_links_check "$MAIN")" \
       || die 2 "refusing: fix WORKTREE_LINKS in ${ASDLC_CONF_FILE:-.asdlc/jira.conf} (above); nothing was changed"
 
     if [ -n "$recorded" ]; then
       # Resume: an earlier run of this plan created the branch, then crashed.
-      check_branch_name "recorded branch" "$recorded"
-      # The plan file is editable, so a recorded branch is never trusted blindly: it must be
-      # this ticket's own feature branch, and never the target branch.
-      case "$recorded" in "feature/$key-"*) ;; *) die 2 "refusing: recorded branch '$recorded' is not a feature/$key-* branch" ;; esac
-      [ "$recorded" != "$TARGET_BRANCH" ] || die 2 "refusing: recorded branch '$recorded' is the target branch"
-      case "$recorded" in *"$sfx") ;; *) die 2 "refusing: recorded branch '$recorded' is not a slice $slice branch (it should end $sfx)" ;; esac
+      recorded_branch_ok "$recorded" "$key" "$sfx" "$slice"
       git show-ref --verify --quiet "refs/heads/$recorded" \
         || die 14 "$plan recorded branch '$recorded', but it no longer exists — re-stamp and re-approve the plan to start fresh"
       wt_where "$recorded"
@@ -604,7 +768,7 @@ case "$cmd" in
       if [ -n "$WT_AT" ] && [ "$WT_AT" = "$MAIN" ]; then
         # Started under 1.13 or 1.14, in the main checkout. With uncommitted work there it resumes in
         # place (legacy mode); clean, the branch moves into the plan's worktree.
-        if [ -n "$(git -C "$MAIN" status --porcelain --untracked-files=no)" ]; then
+        if [ -n "$(git -C "$MAIN" status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds' ':(exclude).worktrees')" ]; then
           echo "legacy mode: resuming $recorded in the main checkout, where an earlier asdlc version started it and left uncommitted work; this build runs there, so let it finish before starting other builds in this checkout" >&2
           wt_print "$recorded" "$MAIN" legacy
           exit 0
@@ -690,20 +854,7 @@ case "$cmd" in
     # Read-only: never prunes, adds or switches anything.
     [ "$#" -eq 2 ] || die 2 "usage: run-state.sh $cmd <plan>"
     plan_arg "$2"
-    [ -f "$plan" ] || die 2 "no such plan: $plan"
-    wt_main; wt_paths
-    tp_branch="$("$PS" get "$plan" branch 2>/dev/null)" || die 2 "refusing: cannot read the branch of $plan (plan-state.sh get)"
-    [ -n "$tp_branch" ] || die 1 "$plan records no branch, so it has no worktree yet (run-state.sh start-branch makes one)"
-    wt_where "$tp_branch"
-    tp_legacy=""
-    if [ -z "$WT_AT" ]; then
-      die 1 "'$tp_branch' is not checked out in any worktree; run-state.sh start-branch re-adds $WT"
-    elif [ "$WT_AT_GONE" = 1 ]; then
-      die 1 "the worktree of '$tp_branch' ($WT_AT) was removed; run-state.sh start-branch re-adds it"
-    elif [ "$WT_AT" = "$WT" ]; then tp_tree="$WT"
-    elif [ "$WT_AT" = "$MAIN" ]; then tp_tree="$MAIN"; tp_legacy=1
-    else die 1 "'$tp_branch' is checked out in $WT_AT, not in the plan's worktree $WT"
-    fi
+    tree_of_plan
     if [ "$cmd" = tree-path ]; then
       echo "$tp_tree"
       if [ -n "$tp_legacy" ]; then echo "LEGACY"; fi
@@ -711,6 +862,45 @@ case "$cmd" in
       git -C "$tp_tree" status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds' \
         || die 1 "git status failed in $tp_tree"
     fi
+    ;;
+  main-status)
+    # Read-only: the drift check's fingerprint of the main checkout (see "main-status" above).
+    [ "$#" -eq 1 ] || die 2 "usage: run-state.sh main-status"
+    wt_main
+    ms_spec=(. ':(exclude)plans' ':(exclude)prds' ':(exclude).worktrees')
+    git --no-optional-locks -C "$MAIN" status --porcelain --untracked-files=all -- "${ms_spec[@]}" \
+      || die 1 "git status failed in $MAIN"
+    ms_base=HEAD
+    git -C "$MAIN" rev-parse --verify --quiet HEAD >/dev/null || ms_base="$(git -C "$MAIN" hash-object -t tree /dev/null)"
+    ms_d="$(git --no-optional-locks -C "$MAIN" diff --no-ext-diff --no-textconv --binary "$ms_base" -- "${ms_spec[@]}" | sha)" \
+      || die 1 "git diff failed in $MAIN"
+    ms_u="$(git -C "$MAIN" ls-files -z --others --exclude-standard -- "${ms_spec[@]}" | while IFS= read -r -d '' f; do
+        printf '%s\0' "$f"
+        if [ -L "$MAIN/$f" ]; then printf 'L%s' "$(readlink "$MAIN/$f")"
+        elif [ -f "$MAIN/$f" ]; then printf 'F%s\0' "$(wc -c < "$MAIN/$f" | tr -d ' ')"; cat "$MAIN/$f"
+        else printf 'O'; fi
+        printf '\0'
+      done | sha)" || die 1 "git ls-files failed in $MAIN"
+    printf 'diff sha256:%s\nuntracked sha256:%s\n' "$ms_d" "$ms_u"
+    ;;
+  stage)
+    # git add of the named paths in the plan's tree (its worktree; the main checkout in legacy mode),
+    # so a build never stages in the wrong tree and needs no git -C rule. Every path is checked before
+    # anything is staged; the pathspecs are literal (no glob or :(magic)).
+    [ "$#" -ge 2 ] || die 2 "usage: run-state.sh stage <plan> -- <path>..."
+    plan_arg "$2"; shift 2
+    [ "$#" -ge 1 ] && [ "$1" = "--" ] || die 2 "usage: run-state.sh stage <plan> -- <path>..."
+    shift
+    [ "$#" -ge 1 ] || die 2 "refusing: no path to stage (usage: run-state.sh stage <plan> -- <path>...)"
+    for sp in "$@"; do
+      why="$(stage_path_ok "$sp")" || die 2 "refusing: '$(printf '%s' "$sp" | tr -cd '[:print:]')' is $why; nothing staged"
+    done
+    tree_of_plan
+    for sp in "$@"; do
+      why="$(stage_path_in "$tp_tree" "$sp")" || die 2 "refusing: '$sp' is $why; nothing staged"
+    done
+    GIT_LITERAL_PATHSPECS=1 git -C "$tp_tree" add -- "$@" || die 1 "git add failed in $tp_tree; see above"
+    echo "staged $# path(s) in $tp_tree${tp_legacy:+ (legacy: the main checkout)}"
     ;;
   next-slice)
     asdlc_refuse_test_modes "run-state.sh next-slice"

@@ -17,6 +17,7 @@
 #   1 = git failure. A failed run leaves no file: it writes a temp file, then moves it.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"   # slice_info; it sets an EXIT handler, replaced just below
 
 # plan-lib's cleanup removes its own temp files; this one handler also removes ours.

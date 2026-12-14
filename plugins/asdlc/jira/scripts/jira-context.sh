@@ -32,6 +32,7 @@ check_exit() {
   if [ -z "$CHECK_DONE" ]; then echo "UNCHECKED unexpected failure (see above); the plan was not changed"; exit 21; fi
 }
 case "${1:-}" in check) trap check_exit EXIT ;; esac
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
