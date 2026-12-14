@@ -73,7 +73,7 @@ assert_eq "$(printf '%s' "$OUT" | wc -l | tr -d ' ')" "0" "one line"
 assert_eq "$(printf '%s' "$OUT" | jq -c '.')" "$OUT" "valid JSON"
 assert_eq "$(printf '%s' "$OUT" | jq -r '.tool')" "$TOOL" "tool"
 assert_eq "$(printf '%s' "$OUT" | jq -c '.args')" "$(jq -nc --argjson f "$FIELDS" '{cloudId: "example.atlassian.net", issueIdOrKey: "PROJ-1", fields: $f, responseContentFormat: "markdown", updateHistory: false}')" "args"
-R=plans/PROJ-1/.mcp/request.json
+R=plans/PROJ-1/.mcp/$SESS/request.json        # this session's slot of the ticket
 assert_file "$R"
 assert_eq "$(jq -r '[.v, .key, .purpose, .server, (.nonce | test("\\A[0-9a-f]{24}\\z")), (.expires_epoch - .created_epoch), .allow_keys[0], .marker] | join(" ")' "$R")" "1 PROJ-1 fetch $SERVER true 600 PROJ-1 [asdlc]" "request fields"
 assert_eq "$(jq -c '.calls.getJiraIssue.fields' "$R")" "$FIELDS" "request asks for the issue fields plus comment"
@@ -88,6 +88,15 @@ run env ASDLC_JIRA_MCP_SERVER='a b' "$JC" mcp-request PROJ-1 --for fetch; assert
 rm -rf plans/PROJ-1/.mcp; mkdir -p "$SB/elsewhere" plans/PROJ-1; ln -s "$SB/elsewhere" plans/PROJ-1/.mcp
 run "$JC" mcp-request PROJ-1 --for fetch; assert_eq "$CODE" "2" "symlinked .mcp refused"
 assert_eq "$(ls "$SB/elsewhere" | wc -l | tr -d ' ')" "0" "nothing written through the link"
+rm plans/PROJ-1/.mcp; mkdir -p plans/PROJ-1/.mcp; ln -s "$SB/elsewhere" "plans/PROJ-1/.mcp/$SESS"
+run "$JC" mcp-request PROJ-1 --for fetch; assert_eq "$CODE" "2" "a symlinked session slot refused"
+assert_eq "$(ls "$SB/elsewhere" | wc -l | tr -d ' ')" "0" "nothing written through the slot link"
+rm "plans/PROJ-1/.mcp/$SESS"
+run env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ASDLC_SESSION_COMM=no-such-session-process "$JC" mcp-request PROJ-1 --for fetch
+assert_eq "$CODE" "2" "no session: refused"; assert_contains "$ERR" "no Claude Code session" "no session: message"
+assert_eq "$(ls -A plans/PROJ-1/.mcp | wc -l | tr -d ' ')" "0" "no session: nothing written"
+run env CLAUDE_CODE_SESSION_ID='a/../b' "$JC" mcp-request PROJ-1 --for fetch; assert_eq "$CODE" "2" "a malformed session id refused"
+run env CLAUDE_CODE_SESSION_ID="$(printf 's%.0s' $(seq 1 81))" "$JC" mcp-request PROJ-1 --for fetch; assert_eq "$CODE" "2" "a session id over 80 characters refused"
 
 # ---- the happy path, three response shapes -------------------------------------------------
 for shape in string array object; do
@@ -97,7 +106,7 @@ for shape in string array object; do
   assert_eq "$CODE" "0" "exit"
   assert_eq "$(ncaps)" "1" "one capture"
   c="$(caps)"
-  assert_eq "$(jq -r '[.nonce == "'"$(jq -r .nonce plans/PROJ-1/.mcp/request.json)"'", .role, .tool_name, .session_id, (.captured_epoch | type), .response.issues.nodes[0].key, (.response | has("context"))] | join(" ")' "$c")" "true issue $TOOL sess-1 number PROJ-1 false" "capture content"
+  assert_eq "$(jq -r '[.nonce == "'"$(jq -r .nonce plans/PROJ-1/.mcp/$SESS/request.json)"'", .role, .tool_name, .session_id, (.captured_epoch | type), .response.issues.nodes[0].key, (.response | has("context"))] | join(" ")' "$c")" "true issue $TOOL sess-1 number PROJ-1 false" "capture content"
   assert_eq "$(jq -r '.response.issues.nodes[0].fields.description' "$c")" "$SENTINEL the secret body" "ticket text is kept in the capture"
   rcpt="$(receipt_text)"
   assert_eq "$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.hookEventName')" "PostToolUse" "event name"
@@ -107,8 +116,8 @@ for shape in string array object; do
   assert_not_contains "$OUT$ERR" "$SENTINEL" "receipt sentinel"
   assert_not_contains "$OUT$ERR" "secret body" "receipt text"
   assert_not_contains "$OUT$ERR" "Synthetic ticket" "receipt summary"
-  assert_eq "$(jq -c '.allow_keys' plans/PROJ-1/.mcp/request.json)" '["PROJ-1","PROJ-0"]' "the parent was allowed"
-  assert_file plans/PROJ-1/.mcp/request.json
+  assert_eq "$(jq -c '.allow_keys' plans/PROJ-1/.mcp/$SESS/request.json)" '["PROJ-1","PROJ-0"]' "the parent was allowed"
+  assert_file plans/PROJ-1/.mcp/$SESS/request.json
 done
 
 t "a parent is accepted only after the issue capture named it, and only with the parent fields"
@@ -131,7 +140,7 @@ t "a check request takes no parent, and its receipt points at the stale check"
 sandbox; open_req PROJ-1 check
 issue_call PROJ-1
 assert_contains "$(receipt_text)" "(check): 2/2 comments, parent PROJ-0, 1 attachments. Next: run jira-context.sh check plans/PROJ-1.plan.md" "check receipt"
-assert_eq "$(jq -c '.allow_keys' plans/PROJ-1/.mcp/request.json)" '["PROJ-1"]' "no parent allowed"
+assert_eq "$(jq -c '.allow_keys' plans/PROJ-1/.mcp/$SESS/request.json)" '["PROJ-1"]' "no parent allowed"
 hook "$(stdin_json "$TOOL" PROJ-0 "$PFIELDS" markdown "$(issue_text PROJ-0)")"
 assert_contains "$(receipt_text)" "rejected" "parent under a check request"
 
@@ -148,7 +157,7 @@ hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-9)")"; e
 hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(printf '%s' "$good" | jq -c '.issues.nodes += .issues.nodes')")"; expect_rejected "two nodes" "exactly one issue"
 hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "{not json $SENTINEL" string)"; expect_rejected "malformed JSON" "not valid JSON"
 hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$good" array)"; assert_eq "$(ncaps)" "1" "control: the same call is accepted"
-rm -f plans/PROJ-1/.mcp/cap-*.json
+rm -f plans/PROJ-1/.mcp/$SESS/cap-*.json
 run env CLAUDE_PROJECT_DIR="$SB" ASDLC_MCP_MAX_BYTES=300 bash -c 'printf "%s" "$1" | "$2"' _ "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$good")" "$HOOK"; expect_rejected "over-size" "larger than the capture limit"
 hook "$(stdin_json "$TOOL" '../etc/PROJ-1' "$FIELDS" markdown "$good")"; expect_rejected "a ../ key" "no valid Jira key"
 assert_eq "$(find "$SB" -name 'cap-*' | wc -l | tr -d ' ')" "0" "nothing anywhere"
@@ -156,23 +165,27 @@ hook "$(stdin_json "$TOOL" "PROJ-1
 PROJ-2" "$FIELDS" markdown "$good")"; expect_rejected "a key with a newline" "no valid Jira key"
 
 t "an expired request is rejected, and never captures"
-jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/$SESS/request.json
 issue_call PROJ-1; expect_rejected "expired" "expired"
 
-t "a symlinked .mcp (or request) is rejected and nothing is written through it"
+t "a symlinked .mcp, session slot or request is rejected and nothing is written through it"
 sandbox; open_req PROJ-1 fetch
 mv plans/PROJ-1/.mcp "$SB/real-mcp"; ln -s "$SB/real-mcp" plans/PROJ-1/.mcp
 issue_call PROJ-1
 assert_contains "$(receipt_text)" "symbolic link" "receipt"
 assert_not_contains "$OUT" "$SENTINEL" "sentinel"
 assert_eq "$(find "$SB/real-mcp" -name 'cap-*' | wc -l | tr -d ' ')" "0" "nothing through the link"
-rm plans/PROJ-1/.mcp; mkdir plans/PROJ-1/.mcp; ln -s "$SB/real-mcp/request.json" plans/PROJ-1/.mcp/request.json
+rm plans/PROJ-1/.mcp; mkdir -p "plans/PROJ-1/.mcp/$SESS"; ln -s "$SB/real-mcp/$SESS/request.json" "plans/PROJ-1/.mcp/$SESS/request.json"
 issue_call PROJ-1
 assert_contains "$(receipt_text)" "symbolic link" "request.json link"
 assert_eq "$(find "$SB/plans" -name 'cap-*' | wc -l | tr -d ' ')" "0" "no captures"
+rm -rf "plans/PROJ-1/.mcp/$SESS"; ln -s "$SB/real-mcp/$SESS" "plans/PROJ-1/.mcp/$SESS"
+issue_call PROJ-1
+assert_contains "$(receipt_text)" "symbolic link" "a symlinked session slot"
+assert_eq "$(find "$SB/real-mcp" "$SB/plans" -name 'cap-*' | wc -l | tr -d ' ')" "0" "nothing through the slot link"
 
 t "a malformed request is rejected the same way (fail closed)"
-sandbox; mkdir -p plans/PROJ-1/.mcp; echo '{broken' > plans/PROJ-1/.mcp/request.json
+sandbox; mkdir -p "plans/PROJ-1/.mcp/$SESS"; echo '{broken' > "plans/PROJ-1/.mcp/$SESS/request.json"
 issue_call PROJ-1
 assert_contains "$(receipt_text)" "rejected" "receipt"
 assert_not_contains "$OUT" "$SENTINEL" "sentinel"
@@ -227,7 +240,7 @@ assert_eq "$CODE/$ERR" "0/" "a marked ADF body"
 hook "$(guard_in addCommentToJiraIssue '{"issueIdOrKey":"PROJ-1"}')" guard; assert_eq "$CODE" "2" "no body"
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "unmarked, another ticket" '{"issueIdOrKey":"PROJ-7"}')")" guard
 assert_eq "$CODE" "0" "a ticket with no open request"
-jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/$SESS/request.json
 hook "$(guard_in editJiraIssue '{"issueIdOrKey":"PROJ-1","fields":{}}')" guard; assert_eq "$CODE" "0" "expired request: not open"
 
 # ---- a comment request opened by jira-notify.sh --adf arms the guard and records the id ------
@@ -242,7 +255,7 @@ sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here")")" guard
 assert_eq "$CODE" "0" "no request yet: not blocked"
 run "$S/jira-notify.sh" --adf PROJ-1 "Ready." ; assert_eq "$CODE" "0" "notify --adf exit"; ADF="$OUT"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/request.json)" "comment" "request purpose"
+assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request purpose"
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here")")" guard
 assert_eq "$CODE" "2" "unmarked body now blocked"
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "x" '{"commentId":"5"}')")" guard
@@ -291,24 +304,26 @@ export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SESS"; unset ASDLC_SESSION_COMM
 t "run-state lock and unlock sweep expired requests, keep live ones, never follow a link"
 sandbox
 open_req PROJ-1 fetch >/dev/null; open_req PROJ-2 check >/dev/null; open_req PROJ-3 fetch >/dev/null
-jq '.expires_epoch = (now | floor) - 5' plans/PROJ-1/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (now | floor) - 5' plans/PROJ-1/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/$SESS/request.json
 mkdir -p plans/.mcp/search/sess-9; echo '{"expires_epoch": 1}' > plans/.mcp/search/sess-9/request.json
-mkdir -p plans/PROJ-4/.mcp; echo junk > plans/PROJ-4/.mcp/cap-1-1.json; touch -t 202001010000 plans/PROJ-4/.mcp
+mkdir -p plans/PROJ-4/.mcp/sess-9; echo junk > plans/PROJ-4/.mcp/sess-9/cap-1-1.json; touch -t 202001010000 plans/PROJ-4/.mcp/sess-9
 mkdir -p "$SB/keep"; echo x > "$SB/keep/request.json"; mkdir -p plans/PROJ-5; ln -s "$SB/keep" plans/PROJ-5/.mcp
+mkdir -p "$SB/keep6" plans/PROJ-6/.mcp; echo '{"expires_epoch": 1}' > "$SB/keep6/request.json"; ln -s "$SB/keep6" plans/PROJ-6/.mcp/sess-9
 run "$RS" lock; assert_eq "$CODE" "0" "lock exit"; ID="$OUT"
 assert_not_contains "$OUT" "mcp" "lock stays quiet"
 [ ! -e plans/PROJ-1/.mcp ] && ok || nok "expired request kept"
-[ -f plans/PROJ-2/.mcp/request.json ] && [ -f plans/PROJ-3/.mcp/request.json ] && ok || nok "live request swept"
+[ -f plans/PROJ-2/.mcp/$SESS/request.json ] && [ -f plans/PROJ-3/.mcp/$SESS/request.json ] && ok || nok "live request swept"
 [ ! -e plans/.mcp ] && ok || nok "expired search request kept"
 [ ! -e plans/PROJ-4/.mcp ] && ok || nok "old orphan directory kept"
 [ -L plans/PROJ-5/.mcp ] && [ -f "$SB/keep/request.json" ] && ok || nok "swept through a symlink"
-jq '.expires_epoch = (now | floor) - 5' plans/PROJ-2/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-2/.mcp/request.json
+[ -L plans/PROJ-6/.mcp/sess-9 ] && [ -f "$SB/keep6/request.json" ] && ok || nok "swept through a symlinked session slot"
+jq '.expires_epoch = (now | floor) - 5' plans/PROJ-2/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-2/.mcp/$SESS/request.json
 run "$RS" unlock "$ID"; assert_eq "$CODE" "0" "unlock exit"
 [ ! -e plans/PROJ-2/.mcp ] && ok || nok "unlock did not sweep"
-[ -f plans/PROJ-3/.mcp/request.json ] && ok || nok "unlock swept a live request"
+[ -f plans/PROJ-3/.mcp/$SESS/request.json ] && ok || nok "unlock swept a live request"
 rm -rf plans/.jira-run.lock; mkdir plans/.jira-run.lock      # a legacy (1.12.x) lock: lock refuses (17)
 run "$RS" lock; assert_eq "$CODE" "17" "a refused lock still refuses"
-[ -f plans/PROJ-3/.mcp/request.json ] && ok || nok "live request lost"
+[ -f plans/PROJ-3/.mcp/$SESS/request.json ] && ok || nok "live request lost"
 
 t "N-1: a live bb request survives the sweep while an expired search request next to it is removed"
 sandbox 'BB_TRANSPORT=mcp'
@@ -330,11 +345,11 @@ mkdir -p "$SB/elsewhere/.mcp" plans; echo '{"expires_epoch": 1}' > "$SB/elsewher
 ln -s "$SB/elsewhere" plans/PROJ-9
 run "$RS" lock; assert_eq "$CODE" "0" "lock exit"
 [ -f "$SB/elsewhere/.mcp/request.json" ] && ok || nok "swept through a symlinked plans/<KEY>"
-sandbox; mkdir -p "$SB/realplans/PROJ-1/.mcp" "$SB/realplans/.mcp/search/sess-9"
-echo '{"expires_epoch": 1}' > "$SB/realplans/PROJ-1/.mcp/request.json"; echo '{"expires_epoch": 1}' > "$SB/realplans/.mcp/search/sess-9/request.json"
+sandbox; mkdir -p "$SB/realplans/PROJ-1/.mcp/$SESS" "$SB/realplans/.mcp/search/sess-9"
+echo '{"expires_epoch": 1}' > "$SB/realplans/PROJ-1/.mcp/$SESS/request.json"; echo '{"expires_epoch": 1}' > "$SB/realplans/.mcp/search/sess-9/request.json"
 ln -s "$SB/realplans" "$SB/plans"
 run "$RS" lock; assert_eq "$CODE" "2" "lock refuses a symlinked plans (registrations never go through a link)"
-[ -f "$SB/realplans/PROJ-1/.mcp/request.json" ] && [ -f "$SB/realplans/.mcp/search/sess-9/request.json" ] && ok || nok "swept through a symlinked plans"
+[ -f "$SB/realplans/PROJ-1/.mcp/$SESS/request.json" ] && [ -f "$SB/realplans/.mcp/search/sess-9/request.json" ] && ok || nok "swept through a symlinked plans"
 sandbox; mkdir -p "$SB/realslot" plans/.mcp/search plans/.mcp/bb; echo '{"expires_epoch": 1}' > "$SB/realslot/request.json"
 ln -s "$SB/realslot" plans/.mcp/search/sess-9; ln -s "$SB/realslot" plans/.mcp/bb/pr-7
 run "$RS" lock; assert_eq "$CODE" "0" "lock exit, slots are links"
@@ -360,7 +375,7 @@ assert_eq "$CODE" "2" "lower-case key, comment edit"
 hook "$(guard_in addCommentToJiraIssue '{"issueIdOrKey":"10001","commentBody":"[asdlc] x"}')" guard
 assert_eq "$CODE" "2" "numeric id, even a marked comment"
 hook "$(guard_in addCommentToJiraIssue '{"commentBody":"x"}')" guard; assert_eq "$CODE" "2" "no key at all"
-jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/$SESS/request.json
 hook "$(guard_in editJiraIssue '{"issueIdOrKey":"10001","fields":{}}')" guard; assert_eq "$CODE" "0" "expired request: passes again"
 
 # ---- the plugin's hook wiring --------------------------------------------------------------
@@ -458,7 +473,7 @@ hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-1 PROJ-0
 expect_rejected "issue read, updateHistory missing" "updateHistory"
 hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-1 PROJ-0)" | jq -c '.tool_input.updateHistory = true')"
 expect_rejected "issue read, updateHistory true" "updateHistory"
-assert_eq "$(jq -r '.nonce | length > 0' plans/PROJ-1/.mcp/request.json)" "true" "the request is still open"
+assert_eq "$(jq -r '.nonce | length > 0' plans/PROJ-1/.mcp/$SESS/request.json)" "true" "the request is still open"
 # The right call still works, then its parent read is held to the same rules.
 issue_call PROJ-1; assert_eq "$(ncaps)" "1" "the printed call is captured"
 hook "$(cid "$(stdin_json "$TOOL" PROJ-0 "$PFIELDS" markdown "$(issue_text PROJ-0)")" "other-site.atlassian.net")"
@@ -538,26 +553,30 @@ jq '.expires_epoch = (now | floor) - 1' plans/.mcp/search/sess-2/request.json > 
 hook "$(guard_in editJiraIssue '{"issueIdOrKey":"10001","fields":{}}')" guard; assert_eq "$CODE" "0" "expired: passes"
 
 t "two sibling fetches (two sessions) both get the parent they share"
-sandbox; open_req PROJ-1 fetch; open_req PROJ-2 fetch
+# open_req2: session 2 opens a ticket request (its own slot, plans/<KEY>/.mcp/sess-2/).
+open_req2() { run env CLAUDE_CODE_SESSION_ID=sess-2 "$JC" mcp-request "$1" --for "$2"; assert_eq "$CODE" "0" "session 2: mcp-request $1 $2 exit"; }
+slotreq() { echo "plans/$1/.mcp/$2/request.json"; }   # <KEY> <session>
+sandbox; open_req PROJ-1 fetch; open_req2 PROJ-2 fetch
 issue_call PROJ-1 >/dev/null; issue_call PROJ-2 "$(issue_text PROJ-2 PROJ-0)" >/dev/null
-assert_eq "$(jq -c .allow_keys plans/PROJ-1/.mcp/request.json)/$(jq -c .allow_keys plans/PROJ-2/.mcp/request.json)" '["PROJ-1","PROJ-0"]/["PROJ-2","PROJ-0"]' "both allow the parent"
+assert_eq "$(jq -c .allow_keys "$(slotreq PROJ-1 "$SESS")")/$(jq -c .allow_keys "$(slotreq PROJ-2 sess-2)")" '["PROJ-1","PROJ-0"]/["PROJ-2","PROJ-0"]' "both allow the parent"
 hook "$(stdin_json "$TOOL" PROJ-0 "$PFIELDS" markdown "$(issue_text PROJ-0)")"
 assert_contains "$(receipt_text)" "captured PROJ-0, the parent of each of PROJ-1 PROJ-2" "receipt names both"
 assert_contains "$(receipt_text)" "jira-context.sh fetch" "receipt names the next step"
 assert_not_contains "$OUT" "$SENTINEL" "receipt text"
-for k in PROJ-1 PROJ-2; do
-  pc="$(for c in plans/$k/.mcp/cap-*.json; do [ "$(jq -r .role "$c")" = parent ] && echo "$c"; done)"
+for ks in "PROJ-1 $SESS" "PROJ-2 sess-2"; do
+  k="${ks% *}"; ks="${ks#* }"
+  pc="$(for c in plans/$k/.mcp/$ks/cap-*.json; do [ "$(jq -r .role "$c")" = parent ] && echo "$c"; done)"
   assert_eq "$(printf '%s\n' "$pc" | grep -c .)" "1" "$k: one parent capture"
-  assert_eq "$(jq -r '[(.nonce == input.nonce), .response.issues.nodes[0].key] | map(tostring) | join(" ")' "$pc" "plans/$k/.mcp/request.json")" "true PROJ-0" "$k: under its own nonce"
+  assert_eq "$(jq -r '[(.nonce == input.nonce), .response.issues.nodes[0].key] | map(tostring) | join(" ")' "$pc" "$(slotreq "$k" "$ks")")" "true PROJ-0" "$k: under its own nonce"
 done
 assert_eq "$(find plans -name '.cap.*' | wc -l | tr -d ' ')" "0" "no temp dir left"
 # A parent read that only one of the two requests accepts goes to that one.
-sandbox; open_req PROJ-1 fetch; open_req PROJ-2 fetch
+sandbox; open_req PROJ-1 fetch; open_req2 PROJ-2 fetch
 issue_call PROJ-1 >/dev/null; issue_call PROJ-2 "$(issue_text PROJ-2 PROJ-0)" >/dev/null
-jq '.cloud_id = "other-site.atlassian.net"' plans/PROJ-2/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-2/.mcp/request.json
+jq '.cloud_id = "other-site.atlassian.net"' "$(slotreq PROJ-2 sess-2)" > r.tmp && mv r.tmp "$(slotreq PROJ-2 sess-2)"
 hook "$(stdin_json "$TOOL" PROJ-0 "$PFIELDS" markdown "$(issue_text PROJ-0)")"
 assert_contains "$(receipt_text)" "captured PROJ-0, the parent of PROJ-1 (fetch)" "one match: the usual receipt"
-npar() { for c in plans/$1/.mcp/cap-*.json; do [ -f "$c" ] && jq -r .role "$c"; done | grep -c '^parent$' || true; }
+npar() { for c in plans/$1/.mcp/*/cap-*.json; do [ -f "$c" ] && jq -r .role "$c"; done | grep -c '^parent$' || true; }
 assert_eq "$(npar PROJ-1)/$(npar PROJ-2)" "1/0" "stored only where it matched"
 
 t "legacy single-slot leftovers (1.12.x) are swept by their own expiry; the slots next to them are kept"
@@ -573,7 +592,7 @@ run "$RS" lock; ID="$OUT"; assert_eq "$CODE" "0" "lock exit"
 for f in plans/.mcp/search/request.json plans/.mcp/search/cap-1-1.json plans/.mcp/search/.cap.x plans/.mcp/bb/request.json plans/.mcp/bb/cap-1-1.json; do
   [ ! -e "$f" ] && ok || nok "legacy $f kept"
 done
-assert_file "$SREQ"; assert_file plans/.mcp/bb/pr-7/request.json
+assert_file "$SREQ"; assert_file "plans/.mcp/bb/pr-7@$SESS/request.json"
 run "$RS" unlock "$ID"
 sandbox; mkdir -p plans/.mcp/search
 jq -n '{expires_epoch: ((now | floor) + 300)}' > plans/.mcp/search/request.json
@@ -593,5 +612,162 @@ t "the hook ignores a legacy single-slot request: it is not a session's slot"
 sandbox; mkdir -p plans/.mcp/search; run "$S/jira-mine.sh" --mcp-args --anyone --any-status
 mv "$SREQ" plans/.mcp/search/request.json; rmdir "plans/.mcp/search/$SESS"
 hook "$(search_in "$(search_text)")"; assert_eq "$CODE/$OUT/$ERR" "0//" "silent"; assert_eq "$(scaps | grep -c . || true)" "0" "nothing stored"
+
+# ---- S2 Task 5 (D9, D11): every request belongs to the session that opened it ----------------
+# hookenv: the hook with environment changes (env options and NAME=value pairs before the stdin).
+hookenv() {  # <stdin json> [env args...]
+  local in="$1"; shift
+  run env "$@" CLAUDE_PROJECT_DIR="$SB" bash -c 'printf "%s" "$1" | "$2"' _ "$in" "$HOOK"
+}
+as_sess() { jq -c --arg s "$1" '.session_id = $s'; }     # stdin json -> the same call from session $1
+silent() {  # <what>: the hook let the call through untouched
+  assert_eq "$CODE/$OUT/$ERR" "0//" "$1: passed through"
+}
+withheld() {  # <what> <reason fragment>
+  assert_eq "$CODE" "0" "$1: exit"; assert_contains "$(receipt_text)" "rejected" "$1: withheld"
+  assert_contains "$(receipt_text)" "$2" "$1: reason"; assert_not_contains "$OUT$ERR" "$SENTINEL" "$1: sentinel"
+}
+
+t "D9: another session's open ticket request never withholds this session's unrelated read"
+sandbox; open_req2 PROJ-1 fetch
+issue_call PROJ-5; silent "an unrelated ticket"
+hook "$(stdin_json "$TOOL" PROJ-1 '["summary"]' markdown "$(issue_text PROJ-1)")"; silent "the same ticket, other fields"
+hook "$(cid "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-1)")" other-site.atlassian.net)"; silent "the same ticket, another site"
+hook "$(stdin_json "mcp__other_server__getJiraIssue" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-1)")"; silent "another server"
+hook "$(stdin_json "$TOOL" "PROJ-1 x" "$FIELDS" markdown "$(issue_text PROJ-1)")"; silent "no valid key"
+assert_eq "$(ncaps)" "0" "nothing stored"
+# The exact printed call is still stored for session 2 (a capture goes to every request it matches).
+issue_call PROJ-1; assert_contains "$(receipt_text)" "asdlc captured PROJ-1 (fetch)" "a matching call is captured"
+assert_eq "$(find plans/PROJ-1/.mcp/sess-2 -name 'cap-*.json' | wc -l | tr -d ' ')" "1" "in session 2's slot"
+# Once this session has a request of its own, an unrelated read is withheld again.
+open_req PROJ-7 fetch
+issue_call PROJ-5; withheld "this session's own request open" "no open request covers"
+hook "$(stdin_json "$TOOL" PROJ-1 '["summary"]' markdown "$(issue_text PROJ-1)")"; withheld "other fields, own request open" "fields or format differ"
+
+t "D9: another session's expired or unreadable ticket request withholds nothing; this session's still does"
+sandbox; open_req2 PROJ-1 fetch
+jq '.expires_epoch = (now | floor) - 1' "$(slotreq PROJ-1 sess-2)" > r.tmp && mv r.tmp "$(slotreq PROJ-1 sess-2)"
+issue_call PROJ-1; silent "session 2's expired request of this ticket"
+mkdir -p plans/PROJ-2/.mcp/sess-2; echo '{broken' > "$(slotreq PROJ-2 sess-2)"
+issue_call PROJ-2; silent "session 2's unreadable request"
+issue_call PROJ-5; silent "an unrelated ticket"
+mkdir -p "plans/PROJ-3/.mcp/$SESS"; echo '{broken' > "$(slotreq PROJ-3 "$SESS")"
+issue_call PROJ-5; withheld "this session's unreadable request" "no open request covers"
+rm -rf "plans/PROJ-3/.mcp/$SESS"; open_req PROJ-1 fetch
+jq '.expires_epoch = (now | floor) - 1' "$(slotreq PROJ-1 "$SESS")" > r.tmp && mv r.tmp "$(slotreq PROJ-1 "$SESS")"
+issue_call PROJ-1; withheld "this session's expired request" "expired"
+assert_eq "$(ncaps)" "0" "nothing stored"
+
+t "D9: the session is the payload's session_id, the environment's only without one, and pid-<CLAUDE_PID>"
+sandbox; open_req2 PROJ-1 fetch
+U="$(stdin_json "$TOOL" PROJ-5 "$FIELDS" markdown "$(issue_text PROJ-5)")"
+hookenv "$(as_sess sess-2 <<<"$U")"; withheld "payload session 2" "no open request covers"
+hookenv "$(as_sess sess-2 <<<"$U")" CLAUDE_CODE_SESSION_ID=sess-1; withheld "payload session 2, environment session 1" "no open request covers"
+hookenv "$(as_sess sess-1 <<<"$U")" CLAUDE_CODE_SESSION_ID=sess-2; silent "payload session 1, environment session 2: the payload wins"
+hookenv "$(jq -c 'del(.session_id)' <<<"$U")" CLAUDE_CODE_SESSION_ID=sess-2; withheld "no payload id: the environment's" "no open request covers"
+hookenv "$(as_sess '' <<<"$U")" CLAUDE_CODE_SESSION_ID=sess-1; silent "an empty payload id, environment session 1"
+hookenv "$(jq -c 'del(.session_id)' <<<"$U")" -u CLAUDE_CODE_SESSION_ID; silent "no id anywhere"
+# A script with no session id files its slot as pid-<CLAUDE_PID>; the hook sees that PID.
+sandbox
+run env -u CLAUDE_CODE_SESSION_ID CLAUDE_PID=$$ ASDLC_SESSION_COMM=no-such-session-process "$JC" mcp-request PROJ-1 --for fetch
+assert_eq "$CODE" "0" "pid slot: opened"; assert_file "plans/PROJ-1/.mcp/pid-$$/request.json"
+hookenv "$(as_sess some-uuid <<<"$U")" CLAUDE_PID=$$; withheld "the slot of this session's PID" "no open request covers"
+hookenv "$(as_sess some-uuid <<<"$U")" CLAUDE_PID=1; silent "another PID"
+
+t "D9: another session's open search never withholds this session's different search"
+sandbox; run env CLAUDE_CODE_SESSION_ID=sess-2 "$S/jira-mine.sh" --mcp-args --key PROJ-2; assert_eq "$CODE" "0" "session 2 searches"
+hook "$(search_in "$(search_text)")"; silent "another selection"
+hook "$(search_in "$(search_text)" "$SJQL" "$SF" 40 "mcp__other_server__searchJiraIssuesUsingJql")"; silent "another server"
+assert_eq "$(scaps | grep -c . || true)" "0" "nothing stored"
+jq '.expires_epoch = (now | floor) - 5' plans/.mcp/search/sess-2/request.json > "$SB/r" && mv "$SB/r" plans/.mcp/search/sess-2/request.json
+hook "$(search_in "$(search_text)" 'key in ("PROJ-2") ORDER BY created ASC')"; silent "session 2's expired request"
+open_search; hook "$(search_in "$(search_text)" 'project = "OTHER"')"; srej "this session's own search open" "differ from what the request asked for"
+
+t "D9: the comment guard still counts every session's request (it protects the ticket)"
+sandbox; open_req2 PROJ-1 comment
+hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here")")" guard
+assert_eq "$CODE" "2" "an unmarked comment on session 2's ticket"; assert_contains "$ERR" "pipeline marker" "reason"
+hook "$(guard_in editJiraIssue '{"issueIdOrKey":"10001","fields":{}}')" guard; assert_eq "$CODE" "2" "a non-canonical key while session 2's request is open"
+
+t "D9: each session's ticket slot is separate: opening one never touches the other's"
+sandbox; open_req PROJ-1 fetch; N1="$(jq -r .nonce "$(slotreq PROJ-1 "$SESS")")"
+open_req2 PROJ-1 check; N2="$(jq -r .nonce "$(slotreq PROJ-1 sess-2)")"
+assert_eq "$(jq -r '[.purpose, .nonce] | join(" ")' "$(slotreq PROJ-1 "$SESS")")" "fetch $N1" "session 1's request untouched"
+assert_eq "$(jq -r .purpose "$(slotreq PROJ-1 sess-2)")" "check" "session 2's request"
+[ "$N1" != "$N2" ] && ok || nok "two requests, two nonces"
+issue_call PROJ-1; assert_contains "$(receipt_text)" "asdlc captured PROJ-1 (fetch)" "session 1's call: its own request speaks"
+for ss in "$SESS $N1" "sess-2 $N2"; do
+  sd="plans/PROJ-1/.mcp/${ss% *}"
+  assert_eq "$(find "$sd" -name 'cap-*.json' | wc -l | tr -d ' ')/$(jq -r .nonce "$sd"/cap-*.json)" "1/${ss#* }" "${ss% *}: one capture under its own nonce"
+done
+assert_eq "$(jq -c .allow_keys "$(slotreq PROJ-1 "$SESS")")/$(jq -c .allow_keys "$(slotreq PROJ-1 sess-2)")" '["PROJ-1","PROJ-0"]/["PROJ-1"]' "only the fetch takes the parent"
+rm -f plans/PROJ-1/.mcp/*/cap-*.json
+hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$(issue_text PROJ-1 PROJ-0)" | as_sess sess-2)"
+assert_contains "$(receipt_text)" "asdlc captured PROJ-1 (check)" "session 2's call: its own request speaks"
+open_req PROJ-1 transition
+assert_eq "$(jq -r .nonce "$(slotreq PROJ-1 sess-2)")/$(find plans/PROJ-1/.mcp/sess-2 -name 'cap-*.json' | wc -l | tr -d ' ')" "$N2/1" "a new request of session 1 keeps session 2's request and capture"
+# Two sessions fetching one ticket both accept, and both get, its parent.
+sandbox; open_req PROJ-1 fetch; open_req2 PROJ-1 fetch
+issue_call PROJ-1 >/dev/null
+assert_eq "$(jq -c .allow_keys "$(slotreq PROJ-1 "$SESS")")/$(jq -c .allow_keys "$(slotreq PROJ-1 sess-2)")" '["PROJ-1","PROJ-0"]/["PROJ-1","PROJ-0"]' "both allow the parent"
+hook "$(stdin_json "$TOOL" PROJ-0 "$PFIELDS" markdown "$(issue_text PROJ-0)")"
+assert_contains "$(receipt_text)" "captured PROJ-0, the parent of each of PROJ-1 PROJ-1" "the parent for both"
+assert_eq "$(npar PROJ-1)" "2" "one parent capture in each slot"
+
+t "D9: a legacy ticket request (plans/<KEY>/.mcp/request.json, 1.13-1.14) is ignored by the hook and swept by its expiry"
+sandbox; open_req PROJ-1 fetch; mv "$(slotreq PROJ-1 "$SESS")" plans/PROJ-1/.mcp/request.json; rmdir "plans/PROJ-1/.mcp/$SESS"
+issue_call PROJ-1; silent "a live legacy request is not read"
+issue_call PROJ-5; silent "nor does it withhold another read"
+assert_eq "$(ncaps)" "0" "nothing stored"
+open_req PROJ-2 comment; mv "$(slotreq PROJ-2 "$SESS")" plans/PROJ-2/.mcp/request.json; rmdir "plans/PROJ-2/.mcp/$SESS"
+hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here" '{"issueIdOrKey":"PROJ-2"}')")" guard
+assert_eq "$CODE" "0" "a legacy comment request does not arm the guard"
+run "$S/jira-notify.sh" --from-mcp PROJ-2; assert_eq "$CODE" "1" "the scripts do not read it either"
+# The sweep: an expired legacy request goes with its captures; a live one and the slots next to it stay.
+sandbox; open_req PROJ-1 fetch
+echo '{"expires_epoch": 1}' > plans/PROJ-1/.mcp/request.json; echo junk > plans/PROJ-1/.mcp/cap-1-1.json; mkdir plans/PROJ-1/.mcp/.cap.x
+mkdir -p plans/PROJ-2/.mcp; jq -n '{expires_epoch: ((now | floor) + 300)}' > plans/PROJ-2/.mcp/request.json
+mkdir -p plans/PROJ-3/.mcp; echo junk > plans/PROJ-3/.mcp/cap-1-1.json
+mkdir -p plans/PROJ-4/.mcp; echo junk > plans/PROJ-4/.mcp/cap-1-1.json; touch -t 202001010000 plans/PROJ-4/.mcp/cap-1-1.json
+run "$RS" lock; ID="$OUT"; assert_eq "$CODE" "0" "lock exit"
+for f in plans/PROJ-1/.mcp/request.json plans/PROJ-1/.mcp/cap-1-1.json plans/PROJ-1/.mcp/.cap.x; do [ ! -e "$f" ] && ok || nok "legacy $f kept"; done
+assert_file "$(slotreq PROJ-1 "$SESS")"
+assert_file plans/PROJ-2/.mcp/request.json
+[ -f plans/PROJ-3/.mcp/cap-1-1.json ] && ok || nok "a fresh orphan legacy capture was swept"
+[ ! -e plans/PROJ-4/.mcp ] && ok || nok "an old orphan legacy capture was kept"
+run "$RS" unlock "$ID"
+
+t "D11 m2: an rmdir of an empty kind directory racing mkdir -p never loses a request"
+REALMKDIR="$(command -v mkdir)"
+# A mkdir that, once, behaves as if another session's rmdir landed between mkdir -p's levels: it
+# makes the directories above the slot, removes the last one, and fails the way mkdir -p then fails.
+mkrace() {
+  rm -f "$SB/race.done"; mkdir -p "$SB/racebin"
+  cat > "$SB/racebin/mkdir" <<RACE
+#!/bin/bash
+if [ ! -e "$SB/race.done" ] && [ "\$1" = -p ]; then
+  case "\$2" in
+    *.mcp/*) : > "$SB/race.done"; "$REALMKDIR" -p "\$(dirname "\$2")"; rmdir "\$(dirname "\$2")"
+             echo "mkdir: \$2: No such file or directory" >&2; exit 1 ;;
+  esac
+fi
+exec "$REALMKDIR" "\$@"
+RACE
+  chmod +x "$SB/racebin/mkdir"
+}
+sandbox; mkrace
+run env PATH="$SB/racebin:$PATH" "$JC" mcp-request PROJ-1 --for fetch
+assert_eq "$CODE" "0" "ticket: opened"; assert_file "$SB/race.done"; assert_file "$(slotreq PROJ-1 "$SESS")"
+mkrace; run env PATH="$SB/racebin:$PATH" "$S/jira-mine.sh" --mcp-args --anyone --any-status
+assert_eq "$CODE" "0" "search: opened"; assert_file "$SB/race.done"; assert_file "$SREQ"
+conf_set BB_TRANSPORT mcp; mkrace
+run env PATH="$SB/racebin:$PATH" ASDLC_BB_MCP_SERVER=bbfixture ASDLC_BB_MCP_PROFILE=test ASDLC_ALLOW_TEST_BB_PROFILE=1 "$S/bb-pr-comment.sh" --mcp-args 7 "[asdlc] hi"
+assert_eq "$CODE" "0" "bb: opened"; assert_file "$SB/race.done"; assert_file "plans/.mcp/bb/pr-7@$SESS/request.json"
+# The same race for real: openers in several sessions while empty kind directories are removed.
+sandbox
+( n=0; while [ "$n" -lt 400 ]; do rmdir plans/.mcp/search plans/.mcp 2>/dev/null; n=$((n + 1)); done ) & RP=$!
+for n in 1 2 3 4 5 6 7 8; do env CLAUDE_CODE_SESSION_ID="race-$n" "$S/jira-mine.sh" --mcp-args --anyone --any-status >/dev/null 2>&1 || nok "race-$n: the open failed"; done
+wait "$RP"
+assert_eq "$(find plans/.mcp/search -name request.json | wc -l | tr -d ' ')" "8" "every request is there"
 
 finish

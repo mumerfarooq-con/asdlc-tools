@@ -19,8 +19,16 @@
 #   not be listed). A bad cap fails closed: it is refused rather than guessed.
 #   The cap: waiting + building <= max. QUEUE counts every build, the caller's own included. The caller's
 #   own builds (mine) are the builds being checked, so exit 18 means waiting + the other sessions' builds
-#   >= max: no room for one more build, before claiming one (none of them mine yet) or after (jira-run
-#   claims a plan, then asks; its own claim is then the one that must fit).
+#   (those the tie-break below counts) >= max: no room for one more build, before claiming one (none of
+#   them mine yet) or after (jira-run claims a plan, then asks; its own claim is then the one that must fit).
+#   Tie-break (D3): the builds count in claim order, so two sessions that claim at the same moment never
+#   both refuse. The order is the claim record's `since` (older first), then, for an equal `since` (it has
+#   one-second steps), the session id, compared byte by byte (C locale; the smaller one first). When the
+#   caller holds a build claim, another session's build counts toward exit 18 only when it comes before
+#   the caller's newest build claim in that order; a build claimed after it does not, since that session
+#   sees this one and yields. So of two sessions claiming together at max-1, the older claim gets 0 and
+#   the newer 18. A build claim whose record cannot be read yet (being written) has no place in the order
+#   and always counts (fail closed). With no build claim of its own, every other build counts, as before.
 # Where each fact comes from:
 #   REST (when BITBUCKET_TOKEN is set, or under --fixtures), GET /repositories/{ws}/{repo}/pullrequests/{id}:
 #     .state (OPEN|MERGED|DECLINED|SUPERSEDED), .source.commit.hash (a SHORT hash), .author.account_id,
@@ -44,7 +52,10 @@
 # The Bitbucket shapes above are the documented ones, not verified live.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
+. "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"      # die, re_ok and the temp-file trap, which claim-lib.sh needs
+. "$ASDLC_SHARED_SCRIPTS/claim-lib.sh"     # claim records: the tie-break reads since and session
 asdlc_refuse_test_modes "review-queue.sh"   # a fixture directory must not empty the queue (D-H2)
 
 die2() { echo "review-queue: $*" >&2; exit 2; }
@@ -234,19 +245,47 @@ done
 
 # Builds in progress (D-P5): a build claim and no PR yet. One holds-build call lists every claim.
 hb="$("$PS" holds-build 2>/dev/null)" || die2 "could not list the build claims (plan-state.sh holds-build); run it to see why"
-building=0; building_mine=0; blines=""
+# rank_of <ID>: RK = "<since> <session>" from the build claim's record on plans/<ID> (the tie-break's
+# order: since is fixed width, so one string compare orders by since, then session), or "" when the
+# record cannot be read.
+rank_of() {
+  local plan="plans/$1.plan.md" CLAIM_KIND=plan HAVE_ME=0
+  RK=""
+  claim_paths || return 0
+  claim_state
+  if [ -n "$R_SINCE" ] && [ -n "$R_SESSION" ]; then RK="$R_SINCE $R_SESSION"; fi
+  return 0
+}
+rank_before() { ( LC_ALL=C; [[ $1 < $2 ]] ); }   # <rank> <rank>: the first comes first (C locale)
+
+building=0; my_rank=""; blines=""; others=""
 while read -r b_id b_state b_label _; do
   [ -n "${b_id:-}" ] || continue
   b_pr="$("$PS" get "plans/$b_id.plan.md" pr 2>/dev/null || true)"; b_pr="$(asdlc_trim "$b_pr")"
   [ -z "$b_pr" ] || continue          # it has a PR: counted above as a PR, if it waits
   building=$((building + 1))
-  [ "$b_state" != mine ] || building_mine=$((building_mine + 1))
+  rank_of "$b_id"
+  if [ "$b_state" = mine ]; then
+    # The caller's newest build claim is the one being checked.
+    if [ -n "$RK" ] && { [ -z "$my_rank" ] || rank_before "$my_rank" "$RK"; }; then my_rank="$RK"; fi
+  else
+    others="$others${RK:--}
+"
+  fi
   blines="$blines$(printf 'BUILDING %s %s %s' "$(printable "$b_id")" "$b_state" "$(printable "$b_label")")
 "
 done <<<"$hb"
 
+# The other sessions' builds that count against the caller's: all of them, or with a build claim of
+# its own, those before it in claim order, and every one whose record cannot be read (-).
+ahead=0
+while read -r o_rank; do
+  [ -n "$o_rank" ] || continue
+  if [ -z "$my_rank" ] || [ "$o_rank" = - ] || rank_before "$o_rank" "$my_rank"; then ahead=$((ahead + 1)); fi
+done <<<"$others"
+
 echo "QUEUE $((waiting + building))/$MAX"
 printf '%s' "$lines"
 printf '%s' "$blines"
-if [ "$MAX" -gt 0 ] && [ "$((waiting + building - building_mine))" -ge "$MAX" ]; then exit 18; fi
+if [ "$MAX" -gt 0 ] && [ "$((waiting + ahead))" -ge "$MAX" ]; then exit 18; fi
 exit 0

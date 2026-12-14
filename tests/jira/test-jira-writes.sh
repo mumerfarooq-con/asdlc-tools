@@ -4,6 +4,9 @@
 . "$(dirname "$0")/helpers.sh"
 # These gates refuse test modes unless this opt-in is set (SF-1); the refusal tests unset it with env -u.
 export ASDLC_TEST_FIXTURE_CHECK=1
+# The session the scripts see (never the developer's own; $$ stands in for the claude process): an MCP
+# ticket request lives in its slot, plans/<KEY>/.mcp/<session>/.
+SESS=writes-session; export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID="$SESS"
 
 # What a GET of the ticket answers once a write has gone through (the fixture server is static).
 after_status() {  # <KEY> <status>
@@ -198,9 +201,9 @@ assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "BB_REPO is not set"
 export ASDLC_JIRA_MCP_SERVER=fixture_atlassian
 unset JIRA_EMAIL JIRA_TOKEN
 mkcap() {  # <KEY> <tool> <role> <response json> [nonce override]: a capture under the open request
-  jq -n --slurpfile r "plans/$1/.mcp/request.json" --arg tn "mcp__fixture_atlassian__$2" --arg role "$3" --argjson resp "$4" --arg n "${5:-}" '
+  jq -n --slurpfile r "plans/$1/.mcp/$SESS/request.json" --arg tn "mcp__fixture_atlassian__$2" --arg role "$3" --argjson resp "$4" --arg n "${5:-}" '
     {nonce: (if $n == "" then $r[0].nonce else $n end), tool_name: $tn, session_id: "s", captured_epoch: ($r[0].created_epoch + 1),
-     role: $role, response: $resp}' > "plans/$1/.mcp/cap-$RANDOM$RANDOM.json"
+     role: $role, response: $resp}' > "plans/$1/.mcp/$SESS/cap-$RANDOM$RANDOM.json"
 }
 status_resp() { jq -nc --arg k "$1" --arg s "$2" '{issues: {nodes: [{key: $k, fields: {status: {name: $s}}}]}}'; }
 TRANSITIONS='{"transitions":[{"id":"11","name":"Back to backlog","to":{"name":"To Do"}},{"id":"21","name":"Start work","to":{"name":"In Progress"}},{"id":"31","name":"Ready for QA","to":{"name":"QA"}}]}'
@@ -214,7 +217,7 @@ assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p | jq -c '[.tool, .args.cloudId, .a
   '["mcp__fixture_atlassian__getJiraIssue","example.atlassian.net","PROJ-1",["status"],"markdown"]' "first call"
 assert_eq "$(printf '%s\n' "$OUT" | sed -n 2p | jq -c '[.tool, .args]')" \
   '["mcp__fixture_atlassian__getTransitionsForJiraIssue",{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1"}]' "second call"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/request.json)" "transition" "request purpose"
+assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "transition" "request purpose"
 no_rest
 
 t "transition --from-mcp: ALREADY when the ticket is in the target status (case-insensitive), request closed"
@@ -235,7 +238,7 @@ run "$S/jira-transition.sh" --from-mcp PROJ-1 :testing
 assert_eq "$CODE" "0" "exit"; assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "TRANSITION 31" "line 1"
 assert_eq "$(printf '%s\n' "$OUT" | sed -n 2p)" \
   '{"tool":"mcp__fixture_atlassian__transitionJiraIssue","args":{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1","transition":{"id":"31"}}}' "line 2"
-assert_eq "$(ls plans/PROJ-1/.mcp | tr '\n' ' ')" "request.json " "captures used up, request kept for the write"
+assert_eq "$(ls "plans/PROJ-1/.mcp/$SESS" | tr '\n' ' ')" "request.json " "captures used up, request kept for the write"
 run "$S/jira-transition.sh" --from-mcp PROJ-1 :testing
 assert_eq "$CODE" "1" "a second read without new captures fails"; assert_contains "$ERR" "no valid issue capture" "reason"
 run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
@@ -280,7 +283,7 @@ mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'To Do')"
 run "$S/jira-transition.sh" --from-mcp PROJ-1 "In Progress"
 assert_eq "$CODE" "1" "the transitions read is missing"; assert_contains "$ERR" "no valid getTransitionsForJiraIssue capture"
 mkcap PROJ-1 getTransitionsForJiraIssue getTransitionsForJiraIssue "$TRANSITIONS"
-jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (now | floor) - 1' plans/PROJ-1/.mcp/$SESS/request.json > r.tmp && mv r.tmp plans/PROJ-1/.mcp/$SESS/request.json
 run "$S/jira-transition.sh" --from-mcp PROJ-1 "In Progress"
 assert_eq "$CODE" "1" "expired"; assert_contains "$ERR" "expired"
 run "$S/jira-context.sh" mcp-request PROJ-1 --for comment >/dev/null
@@ -303,7 +306,7 @@ run "$S/jira-transition.sh" --from-mcp PROJ-1 "In Progress"; assert_eq "$(printf
 run "$S/jira-transition.sh" --verify-args PROJ-1
 assert_eq "$CODE" "0" "exit"; assert_eq "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "1" "one line"
 assert_eq "$OUT" '{"tool":"mcp__fixture_atlassian__getJiraIssue","args":{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1","fields":["status"],"responseContentFormat":"markdown","updateHistory":false}}' "the call"
-assert_file plans/PROJ-1/.mcp/request.json
+assert_file plans/PROJ-1/.mcp/$SESS/request.json
 run "$S/jira-transition.sh" --verify-args '../x'; assert_eq "$CODE" "1" "bad key"; assert_contains "$ERR" "not a Jira key"
 no_rest
 
@@ -335,10 +338,10 @@ t "transition --verify-from-mcp refuses a missing capture, a capture for another
 sandbox; use_fixtures basic
 run "$S/jira-transition.sh" --mcp-args PROJ-1 >/dev/null
 run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"
-assert_eq "$CODE" "1" "no capture"; assert_contains "$ERR" "no valid issue capture"; assert_file plans/PROJ-1/.mcp/request.json
+assert_eq "$CODE" "1" "no capture"; assert_contains "$ERR" "no valid issue capture"; assert_file plans/PROJ-1/.mcp/$SESS/request.json
 mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-2 'In Progress')"
 run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"; assert_eq "$CODE" "1" "another ticket's capture"
-rm -f plans/PROJ-1/.mcp/cap-*.json
+rm -f plans/PROJ-1/.mcp/$SESS/cap-*.json
 mkcap PROJ-1 getJiraIssue issue "$(status_resp PROJ-1 'In Progress')" 0123456789abcdef
 run "$S/jira-transition.sh" --verify-from-mcp PROJ-1 "In Progress"; assert_eq "$CODE" "1" "another nonce"
 run "$S/jira-transition.sh" --verify-from-mcp PROJ-1; assert_eq "$CODE" "1" "no target"
@@ -362,7 +365,7 @@ assert_eq "$(jq -r '[.type, .version] | join(" ")' <<<"$OUT")" "doc 1" "a doc"
 assert_eq "$(jq -r '.content[0].content[0].text | startswith("[asdlc] ")' <<<"$OUT")" "true" "starts with the marker and a space"
 assert_contains "$ERR" "mcp__fixture_atlassian__addCommentToJiraIssue" "stderr names the tool"
 assert_contains "$ERR" '"cloudId":"example.atlassian.net"' "stderr names the cloudId"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/request.json)" "comment" "request"
+assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request"
 no_rest
 run "$S/jira-notify.sh" --adf PROJ-1
 assert_contains "$(jq -r '.content[0].content[0].text' <<<"$OUT")" "Moved to Testing" "default note"

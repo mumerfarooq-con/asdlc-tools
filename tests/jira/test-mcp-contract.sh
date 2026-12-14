@@ -13,7 +13,8 @@ export ASDLC_JIRA_MCP_SERVER="$SERVER" ASDLC_TEST_FIXTURE_CHECK=1
 unset JIRA_EMAIL JIRA_TOKEN
 # The session the scripts and the hook see (never the developer's own; $$ stands in for the claude process).
 export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=sess-1
-OS="open-feature-x-$(printf '%s' feature/x | cksum | cut -d' ' -f1)"     # the bb slot of source branch feature/x
+OS="open-feature-x-$(printf '%s' feature/x | cksum | cut -d' ' -f1)@sess-1"     # this session's bb slot of source branch feature/x
+TR=plans/PROJ-1/.mcp/sess-1/request.json     # this session's ticket request of PROJ-1
 
 # Feed the hook the call the opener printed ({tool, args}) and a tool_response body. Sets OUT/ERR/CODE.
 hook_call() {  # <printed call json> <response json> [hook mode]
@@ -85,7 +86,7 @@ assert_eq "$CODE/$OUT" '0/MOVED "QA"' "moved"
 t "contract: notify --adf arms the guard, the hook stores the comment id, --from-mcp prints it"
 sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'; use_fixtures basic
 run "$S/jira-notify.sh" --adf PROJ-1 "Ready."; assert_eq "$CODE" "0" "--adf exit"; ADF="$OUT"
-CLOUD="$(jq -r '.cloud_id' plans/PROJ-1/.mcp/request.json)"
+CLOUD="$(jq -r '.cloud_id' "$TR")"
 WRITE="$(jq -nc --arg t "mcp__${SERVER}__addCommentToJiraIssue" --arg c "$CLOUD" --arg b "$ADF" \
   '{tool: $t, args: {cloudId: $c, issueIdOrKey: "PROJ-1", contentFormat: "adf", commentBody: $b}}')"
 run env CLAUDE_PROJECT_DIR="$SB" bash -c 'printf "%s" "$1" | "$2" guard' _ \
@@ -117,6 +118,18 @@ assert_contains "$(receipt_text)" "the parent of each of PROJ-1 PROJ-2" "the rec
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "0" "fetch PROJ-1"; assert_contains "$OUT" "parent PROJ-0" "PROJ-1 saw the parent"
 run env CLAUDE_CODE_SESSION_ID=sess-2 "$JC" fetch PROJ-2 --source mcp; assert_eq "$CODE" "0" "fetch PROJ-2"; assert_contains "$OUT" "parent PROJ-0" "PROJ-2 saw the parent"
 
+t "contract: two sessions fetch the same ticket; each fetch reads its own slot, and the first to finish leaves the other's"
+ctx_sandbox
+run "$JC" mcp-request PROJ-1 --for fetch; C1="$OUT"
+run env CLAUDE_CODE_SESSION_ID=sess-2 "$JC" mcp-request PROJ-1 --for fetch; assert_eq "$OUT" "$C1" "the same printed call"
+hook_call "$C1" "$(cat "$MCPFX/issue.response.json")"; captured "the one issue call"
+PCALL="$(receipt_text | sed -n 's/.*exactly these args, then run [^:]*: //p')"
+hook_call "$PCALL" "$(cat "$MCPFX/parent.response.json")"; captured "the one parent call"
+run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "0" "session 1 fetches"; assert_contains "$OUT" "parent PROJ-0" "session 1 saw the parent"
+[ ! -e "$TR" ] && [ -f plans/PROJ-1/.mcp/sess-2/request.json ] && ok || nok "session 1's fetch closed only its own request"
+run env CLAUDE_CODE_SESSION_ID=sess-2 "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "0" "session 2 fetches"; assert_contains "$OUT" "parent PROJ-0" "session 2 saw the parent"
+[ ! -e plans/PROJ-1/.mcp ] && ok || nok "both used up"
+
 t "contract: two sessions run the same search; the one call is stored for both and each --from-mcp lists it"
 sandbox
 run "$S/jira-mine.sh" --mcp-args --anyone --any-status; CALL="$OUT"
@@ -125,6 +138,17 @@ hook_call "$CALL" '{"issues":{"nodes":[{"key":"PROJ-1","fields":{"summary":"Tick
 captured "the shared search"
 run "$S/jira-mine.sh" --from-mcp --anyone --any-status; assert_eq "$CODE/$(jq -c '[.[].key]' <<<"$OUT")" '0/["PROJ-1"]' "session 1"
 run env CLAUDE_CODE_SESSION_ID=sess-2 "$S/jira-mine.sh" --from-mcp --anyone --any-status; assert_eq "$CODE/$(jq -c '[.[].key]' <<<"$OUT")" '0/["PROJ-1"]' "session 2"
+
+t "contract: two sessions comment on one PR; each --from-mcp reads the id of its own call"
+sandbox 'BB_TRANSPORT=mcp'
+export ASDLC_BB_MCP_SERVER=bbfixture ASDLC_BB_MCP_PROFILE=test ASDLC_ALLOW_TEST_BB_PROFILE=1
+run "$S/bb-pr-comment.sh" --mcp-args 7 "[asdlc] from one"; C1="$OUT"
+run env CLAUDE_CODE_SESSION_ID=sess-2 "$S/bb-pr-comment.sh" --mcp-args 7 "[asdlc] from two"; C2="$OUT"
+hook_call "$C1" '{"id": 701, "links": {"html": {"href": "https://bitbucket.example.test/c/701"}}}' bb; assert_contains "$(receipt_text)" "(id 701)" "session 1's call"
+hook_call "$C2" '{"id": 702, "links": {"html": {"href": "https://bitbucket.example.test/c/702"}}}' bb; assert_contains "$(receipt_text)" "(id 702)" "session 2's call"
+run "$S/bb-pr-comment.sh" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "session 1 completes"
+run env CLAUDE_CODE_SESSION_ID=sess-2 "$S/bb-pr-comment.sh" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "session 2 completes"
+unset ASDLC_BB_MCP_SERVER ASDLC_BB_MCP_PROFILE ASDLC_ALLOW_TEST_BB_PROFILE
 
 # ---- bb-open-pr.sh --mcp-args -> the hook's bb mode -> --from-mcp (test profile) -----------
 t "contract: bb-open-pr --mcp-args, the hook's bb capture, then --from-mcp prints '<id> <url>'"
@@ -143,8 +167,8 @@ kind_of() { jq -r '[.v, .kind, (.nonce | test("\\A[0-9a-f]{24}\\z")), (.expires_
 ctx_sandbox
 for k in fetch check transition comment; do
   run "$JC" mcp-request PROJ-1 --for "$k"; assert_eq "$CODE" "0" "mcp-request --for $k"
-  assert_eq "$(kind_of plans/PROJ-1/.mcp/request.json)" "1 $k true 600" "a $k request"
-  assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/request.json)" "$k" "purpose stays the same as kind"
+  assert_eq "$(kind_of "$TR")" "1 $k true 600" "a $k request"
+  assert_eq "$(jq -r '.purpose' "$TR")" "$k" "purpose stays the same as kind"
 done
 sandbox; run "$S/jira-mine.sh" --mcp-args --anyone --any-status; assert_eq "$CODE" "0" "mine --mcp-args"
 assert_eq "$(kind_of plans/.mcp/search/sess-1/request.json)" "1 search true 600" "a search request"
@@ -153,8 +177,8 @@ export ASDLC_BB_MCP_SERVER=bbfixture ASDLC_BB_MCP_PROFILE=test ASDLC_ALLOW_TEST_
 run "$S/bb-open-pr.sh" --mcp-args feature/x "Add x"; assert_eq "$CODE" "0" "bb-open-pr --mcp-args"
 assert_eq "$(kind_of "plans/.mcp/bb/$OS/request.json")" "1 bb true 600" "a bb request (open_pr)"
 run "$S/bb-pr-comment.sh" --mcp-args 7 "[asdlc] hi"; assert_eq "$CODE" "0" "bb-pr-comment --mcp-args"
-assert_eq "$(kind_of plans/.mcp/bb/pr-7/request.json)" "1 bb true 600" "a bb request (pr_comment)"
-assert_eq "$(jq -r .op plans/.mcp/bb/pr-7/request.json)" "pr_comment" "its op"
+assert_eq "$(kind_of plans/.mcp/bb/pr-7@sess-1/request.json)" "1 bb true 600" "a bb request (pr_comment)"
+assert_eq "$(jq -r .op plans/.mcp/bb/pr-7@sess-1/request.json)" "pr_comment" "its op"
 assert_eq "$(jq -r .op "plans/.mcp/bb/$OS/request.json")" "open_pr" "the open_pr request next to it is untouched"
 unset ASDLC_BB_MCP_SERVER ASDLC_BB_MCP_PROFILE ASDLC_ALLOW_TEST_BB_PROFILE
 

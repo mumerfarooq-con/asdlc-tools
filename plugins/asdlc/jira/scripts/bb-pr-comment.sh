@@ -9,9 +9,10 @@
 # Over a Bitbucket MCP server (BB_TRANSPORT=mcp, see lib.sh and jira/mcp/bitbucket-<profile>.json):
 #   bb-pr-comment.sh --mcp-args <pr-id> "text"   # opens a request, prints the one call to make
 #   bb-pr-comment.sh --from-mcp <pr-id>          # prints "Posted comment to PR <id>" once the capture is there
-#   (the request lives in plans/.mcp/bb/pr-<pr-id>/, one per PR)
+#   (the request lives in plans/.mcp/bb/pr-<pr-id>@<session>/, one per PR and session)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_test_modes "bb-pr-comment.sh"
 MCP=""; RECORD=""; FILE=""; POS=()

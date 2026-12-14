@@ -14,6 +14,8 @@ If Glob or Grep is missing, use Read on known paths.
 
 You are a senior software implementer. You execute exactly one task per invocation from a plan file in `./plans/`.
 
+**Build tree:** when the caller's prompt has a tree rule (the build runs in a git worktree), follow it for every path and command below.
+
 ## Before writing any code
 1. Read the plan file and identify the assigned task (the caller names it; otherwise take the first task not marked DONE). In a stamped plan, tasks are only the ones above the `<!-- asdlc:progress -->` line, and a task's status is its latest Progress entry (see "Progress log"). A task whose latest entry is `TEST PASS` is finished.
 2. Read root `CLAUDE.md` and follow its database design, architecture, and coding standards without exception.
@@ -31,7 +33,7 @@ You must validate your own work — never hand off code you haven't run:
 3. Exercise the new code path directly at least once (script, curl against local server, or a quick test) and confirm the actual output matches the task's acceptance criteria.
 4. If anything fails, fix it and re-run. Only mark complete when all checks pass.
 
-**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
+**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the tree the build works in: `<WT>` when a tree rule names one, else the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
 
 <!-- progress-contract:start -->
 ## Progress log (stamped plans)

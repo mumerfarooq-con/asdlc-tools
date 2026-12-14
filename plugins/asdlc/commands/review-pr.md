@@ -1,7 +1,7 @@
 ---
 description: Review a PR (GitHub or Bitbucket) — picks solo or the security depth from the diff by default; --solo, --security or --council (3 panelists + chair) to choose
-argument-hint: <pr-number | pr-url | branch> [base-branch] [--solo | --security | --council] [--contract <path>]... [--id <name>]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*)
+argument-hint: <pr-number | pr-url | branch> [base-branch] [--solo | --security | --council] [--contract <path>]... [--id <name>] [--tree <abs path>]
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain)
 ---
 
 You are coordinating a PR review for: $ARGUMENTS
@@ -10,6 +10,7 @@ Parse arguments:
 - A GitHub URL → **GitHub mode**. A Bitbucket URL → **Bitbucket mode**. A bare number → detect the provider from `git remote get-url origin` (github.com → GitHub mode, bitbucket.org → Bitbucket mode; ask the user if neither). A branch name → **local mode** (second token = base branch, defaulting to the repo's default branch).
 - `--id <name>` (`[A-Za-z0-9._-]+`; refuse anything else) → use `<name>` as the id/slug in every report path below and pass it to each agent. Without it, the id or slug is the PR number or branch slug, as before.
 - `--contract <path>` (repeatable) → a contract source (a spec, PRD or contract doc) for the reviewers. Check every path BEFORE any agent runs, by its text only, and refuse the whole command, naming the path, unless it matches `^[A-Za-z0-9._/-]+$`, is not absolute, has no `..` segment and does not start with `-`. Anything else (spaces, quotes, `$`, backticks, `;`, `|`, a newline) is refused. Do not open the files yourself, by any tool or command: a contract path may be a ticket context file, and this session must not load ticket text. Pass the accepted paths unchanged to every agent you invoke: the solo reviewer, both agents of the security depth, and all three council panelists. The agents read them (at the merge base through git, or at the head for a source the PR adds, as their contract rules say; do not tell them otherwise) and report a missing source as a scope line, never as a finding. The chair gets nothing new: it reads the panelists' reports.
+- `--tree <WT>` (local mode only) → the branch is checked out in the git worktree `<WT>` (`/asdlc:jira-run` passes the plan's worktree; a value in single quotes is one path, without the quotes). Check it BEFORE any agent runs, and refuse the whole command, naming the path, unless both hold: (1) by its text, it is an absolute path (starts with `/`) with no control character (a newline, a tab), no quote (`'`, `"` or a backtick) and no `..` segment; (2) it is a worktree of this repository: run `git worktree list --porcelain` (exactly that) and find a line `worktree <WT>`, the whole path, equal. Spaces, `+`, `@` and `~` in the path are fine (a repository under `/Users/x/My Projects/` works): put `<WT>` in single quotes in every command, as `git -C '<WT>' …` and `cd '<WT>' && …`. Pass `tree <WT>` to every agent you invoke, the chair included, with this reading rule, word for word with `<WT>` filled in: "Tree: the head's files are in the git worktree `<WT>`. Read them as `<WT>/<path>`, or with `git show '<head-sha>:<path>'`; never Read the current directory's copy, which may hold another branch. The plans, the reports and the contract sources stay in the current directory's `plans/` and `prds/`. Run git as `git -C '<WT>'` or from the current directory, never `cd <WT> && git`, and other commands as `cd '<WT>' && <cmd>`, with `<WT>` in single quotes."
 - Depth flags, at most one: `--solo` → **Solo mode** (single `pr-reviewer`); `--security` → **Security mode** (`pr-reviewer-security`, then `pr-reviewer`); `--council` → **Council mode** (3 panelists + chair). More than one depth flag → refuse the whole command, naming the flags you got ("pick one of --solo, --security, --council"), and start nothing. No depth flag → **Automatic depth** (below) picks solo or security.
 
 ## Preflight
@@ -63,7 +64,7 @@ The head is always a **commit SHA**, never a branch name the PR's author chose. 
 
 ## Handle verdict
 - `REQUEST_CHANGES`: ask the user what to do —
-  - fix findings now via `prd-executor` (must-fixes first), then resolve the new head SHA and re-run the review in the same depth, max 2 cycles, then escalate:
+  - fix findings now via `prd-executor` (must-fixes first), then resolve the new head SHA and re-run the review in the same depth, max 2 cycles, then escalate. With `--tree`, give `prd-executor` the tree rule of `/asdlc:implement-prd`'s *Build tree* for `<WT>`:
     - solo: re-run `pr-reviewer`;
     - security: re-run both agents, lens first (`pr-reviewer-security`, then `pr-reviewer` with its report);
     - council: re-run only the chair after fixes unless a fix changed scope enough to warrant re-running a panelist; or

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-state.sh: run registration, crash recovery across plans, feature-branch create/resume.
+# run-state.sh: run registration, crash recovery across plans, feature-branch create/resume in the plan's worktree.
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"
 
@@ -16,6 +16,7 @@ plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved
   "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
 }
 branch_now() { git symbolic-ref --short -q HEAD; }
+first() { printf '%s\n' "$1" | sed -n 1p; }   # start-branch's line 1, the branch
 
 # ---- lock ----------------------------------------------------------------------------------------
 # Every call runs as one synthetic session (this test shell): the real session's CLAUDE_PID and id leak
@@ -73,78 +74,85 @@ assert_contains "$OUT" "PROJ-3"; assert_contains "$OUT" "PENDING"
 
 # ---- start-branch ------------------------------------------------------------------------
 
-t "start-branch: a new plan gets feature/<KEY>-<slug> off an up-to-date target branch"
+t "start-branch: a new plan gets feature/<KEY>-<slug> off an up-to-date target branch, in its worktree"
 git_sandbox
 git clone -q "$SB/origin.git" "$SB/other" && (cd "$SB/other" && git checkout -q main && echo up > upstream.txt \
   && git add upstream.txt && git commit -qm upstream && git push -q origin main)
 plan PROJ-1
 run "$RS" start-branch plans/PROJ-1.plan.md "Fix the Badge: guests/see 'Visitor'!"
-assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" "feature/PROJ-1-fix-the-badge-guests-see-visitor" "branch"
-assert_eq "$(branch_now)" "feature/PROJ-1-fix-the-badge-guests-see-visitor" "checked out"
-[ -f upstream.txt ] && ok || nok "target branch was not fast-forwarded first"
+assert_eq "$CODE" "0" "exit"; assert_eq "$(first "$OUT")" "feature/PROJ-1-fix-the-badge-guests-see-visitor" "branch"
+assert_eq "$(printf '%s\n' "$OUT" | sed -n 2p)" "WORKTREE $SB/.worktrees/PROJ-1" "worktree line"
+assert_eq "$(git -C .worktrees/PROJ-1 symbolic-ref --short HEAD)" "feature/PROJ-1-fix-the-badge-guests-see-visitor" "checked out in the worktree"
+assert_eq "$(branch_now)" "main" "the main checkout stays on main"
+[ -f .worktrees/PROJ-1/upstream.txt ] && ok || nok "the branch was not cut from the fetched target"
+[ ! -f upstream.txt ] && ok || nok "the main checkout was fast-forwarded"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md branch)" "feature/PROJ-1-fix-the-badge-guests-see-visitor" "recorded in the plan"
 assert_eq "$("$PS" check plans/PROJ-1.plan.md)" "RUNNABLE" "still runnable"
 
 t "start-branch: slug is [a-z0-9-] only, at most 40 chars; empty summary -> work"
-git checkout -q main; plan PROJ-2
+plan PROJ-2
 run "$RS" start-branch plans/PROJ-2.plan.md "$(printf 'a%.0s' $(seq 1 60)) --upload-pack=x ../../etc"
-slug="${OUT#feature/PROJ-2-}"
+slug="$(first "$OUT")"; slug="${slug#feature/PROJ-2-}"
 assert_eq "$CODE" "0" "exit"; [ "${#slug}" -le 40 ] && ok || nok "slug too long: $slug"
 case "$slug" in *[!a-z0-9-]*) nok "slug has other chars: $slug" ;; *) ok ;; esac
-git checkout -q main; plan PROJ-3
-run "$RS" start-branch plans/PROJ-3.plan.md ""; assert_eq "$OUT" "feature/PROJ-3-work"
+plan PROJ-3
+run "$RS" start-branch plans/PROJ-3.plan.md ""; assert_eq "$(first "$OUT")" "feature/PROJ-3-work"
 
-t "start-branch: resumes the branch this plan recorded, even with its uncommitted work"
-git checkout -q main; plan PROJ-4
-B="$("$RS" start-branch plans/PROJ-4.plan.md "resume me" 2>/dev/null)"
-echo "half done" >> README                            # the crashed run's partial work
+t "start-branch: resumes the branch this plan recorded in its worktree, even with its uncommitted work"
+plan PROJ-4
+B="$("$RS" start-branch plans/PROJ-4.plan.md "resume me" 2>/dev/null | head -n1)"
+echo "half done" >> .worktrees/PROJ-4/README           # the crashed run's partial work
 run "$RS" start-branch plans/PROJ-4.plan.md "resume me"
-assert_eq "$CODE/$OUT" "0/$B" "resume in place"; assert_contains "$ERR" "resuming"
-git stash -q; git checkout -q main; git stash pop -q 2>/dev/null || true
-git checkout -q -- README                              # clean main again
-run "$RS" start-branch plans/PROJ-4.plan.md "resume me"
-assert_eq "$CODE/$(branch_now)" "0/$B" "resume from another branch"
+assert_eq "$CODE/$(first "$OUT")" "0/$B" "resume in its worktree"; assert_contains "$ERR" "resuming"
+assert_eq "$(git -C .worktrees/PROJ-4 diff --name-only)" "README" "the work is kept"
+git -C .worktrees/PROJ-4 checkout -q -- README
 
-t "start-branch: uncommitted changes elsewhere stop the plan (exit 12)"
-git checkout -q main; echo dirty >> README
-run "$RS" start-branch plans/PROJ-4.plan.md "resume me"; assert_eq "$CODE" "12" "resume, dirty main"
+t "start-branch: uncommitted changes in the main checkout no longer stop a plan; in its worktree on another branch they do (12)"
+echo dirty >> README
 plan PROJ-5
-run "$RS" start-branch plans/PROJ-5.plan.md "new"; assert_eq "$CODE" "12" "new, dirty main"
-assert_eq "$(branch_now)" "main" "stayed on main"; git checkout -q -- README
+run "$RS" start-branch plans/PROJ-5.plan.md "new"; assert_eq "$CODE" "0" "new plan, dirty main checkout"
+assert_eq "$(branch_now)" "main" "stayed on main"; assert_eq "$(git diff --name-only)" "README" "the main checkout's change kept"
+git checkout -q -- README
+git -C .worktrees/PROJ-4 checkout -q -b other-work; echo dirty >> .worktrees/PROJ-4/README
+run "$RS" start-branch plans/PROJ-4.plan.md "resume me"; assert_eq "$CODE" "12" "dirty worktree on another branch"
+assert_contains "$ERR" "uncommitted changes on 'other-work'"
+git -C .worktrees/PROJ-4 checkout -q -- README; git -C .worktrees/PROJ-4 checkout -q "$B"
 
 t "start-branch: an existing branch the plan didn't record is never reused (exit 13)"
-git branch feature/PROJ-5-new
-run "$RS" start-branch plans/PROJ-5.plan.md "new"
+plan PROJ-6
+git branch feature/PROJ-6-new
+run "$RS" start-branch plans/PROJ-6.plan.md "new"
 assert_eq "$CODE" "13" "exit"; assert_contains "$ERR" "already exists"
-assert_eq "$(branch_now)" "main" "stayed on main"; assert_eq "$("$PS" get plans/PROJ-5.plan.md branch)" "" "nothing recorded"
+assert_eq "$(branch_now)" "main" "stayed on main"; assert_eq "$("$PS" get plans/PROJ-6.plan.md branch)" "" "nothing recorded"
+[ ! -e .worktrees/PROJ-6 ] && ok || nok "a worktree was added"
 
 t "start-branch: a recorded branch that is gone stops the plan (exit 14)"
-plan PROJ-6; "$PS" set plans/PROJ-6.plan.md branch feature/PROJ-6-deleted >/dev/null
-run "$RS" start-branch plans/PROJ-6.plan.md "x"; assert_eq "$CODE" "14" "exit"; assert_contains "$ERR" "no longer exists"
+plan PROJ-7; "$PS" set plans/PROJ-7.plan.md branch feature/PROJ-7-deleted >/dev/null
+run "$RS" start-branch plans/PROJ-7.plan.md "x"; assert_eq "$CODE" "14" "exit"; assert_contains "$ERR" "no longer exists"
 assert_contains "$ERR" "re-stamp and re-approve" "advice"
 
 t "start-branch: refuses a plan that isn't RUNNABLE, and a bad target branch"
-plan PROJ-7 pending
-run "$RS" start-branch plans/PROJ-7.plan.md "x"; assert_eq "$CODE" "2" "pending plan"
+plan PROJ-8 pending
+run "$RS" start-branch plans/PROJ-8.plan.md "x"; assert_eq "$CODE" "2" "pending plan"
 git_sandbox 'TARGET_BRANCH=-upload-pack'; plan PROJ-8
 run "$RS" start-branch plans/PROJ-8.plan.md "x"; assert_eq "$CODE" "2" "option-like target"
-assert_eq "$(branch_now)" "main" "nothing checked out"
+assert_eq "$(branch_now)" "main" "nothing checked out"; [ ! -e .worktrees ] && ok || nok "a worktree directory was made"
 
 t "start-branch: a log with no recorded branch stops the plan (exit 15); a re-stamp starts fresh"
 git_sandbox; plan PROJ-10
-B="$("$RS" start-branch plans/PROJ-10.plan.md "log me" 2>/dev/null)"
+B="$("$RS" start-branch plans/PROJ-10.plan.md "log me" 2>/dev/null | head -n1)"
 printf -- '- Task 1: TEST PASS — done\n' >> plans/PROJ-10.plan.md
-"$PS" set plans/PROJ-10.plan.md branch "" >/dev/null; git checkout -q main; git branch -qD "$B"
+"$PS" set plans/PROJ-10.plan.md branch "" >/dev/null; git worktree remove .worktrees/PROJ-10; git branch -qD "$B"
 run "$RS" start-branch plans/PROJ-10.plan.md "log me"
 assert_eq "$CODE" "15" "exit"; assert_contains "$ERR" "re-stamp and re-approve"
 assert_eq "$(branch_now)" "main" "HEAD unchanged"
 assert_eq "$(git branch --list 'feature/*')" "" "no branch created"
 "$PS" stamp plans/PROJ-10.plan.md >/dev/null 2>&1; human_status plans/PROJ-10.plan.md approved
 run "$RS" start-branch plans/PROJ-10.plan.md "log me"
-assert_eq "$CODE/$OUT" "0/$B" "fresh branch after re-stamp"
+assert_eq "$CODE/$(first "$OUT")" "0/$B" "fresh branch after re-stamp"
 
 t "start-branch: a recorded branch must be this ticket's feature branch, never the target (exit 2)"
-git checkout -q main; plan PROJ-11
+plan PROJ-11
 "$PS" set plans/PROJ-11.plan.md branch main >/dev/null
 run "$RS" start-branch plans/PROJ-11.plan.md "x"; assert_eq "$CODE" "2" "target branch"
 assert_eq "$(branch_now)" "main" "HEAD unchanged"
@@ -153,18 +161,23 @@ git branch feature/PROJ-9-x
 run "$RS" start-branch plans/PROJ-11.plan.md "x"; assert_eq "$CODE" "2" "another key's branch"
 assert_contains "$ERR" "feature/PROJ-11-"; assert_eq "$(branch_now)" "main" "HEAD unchanged"
 
-t "start-branch: if checkout -b fails the recorded branch is cleared again"
+t "start-branch: if worktree add -b fails the recorded branch is cleared again"
 plan PROJ-12
-git branch feature/PROJ-12-x/y                      # a ref below the name makes 'checkout -b' fail
+git branch feature/PROJ-12-x/y                      # a ref below the name makes 'worktree add -b' fail
 run "$RS" start-branch plans/PROJ-12.plan.md "x"
-[ "$CODE" -ne 0 ] && ok || nok "expected a failure"
+assert_eq "$CODE" "1" "exit"
 assert_eq "$("$PS" get plans/PROJ-12.plan.md branch)" "" "branch field cleared"
 assert_eq "$(branch_now)" "main" "stayed on main"
 
-t "start-branch: no upstream on the target branch -> could not fast-forward"
-git_sandbox; git branch -q --unset-upstream; plan PROJ-13
+t "start-branch: no origin to fetch the target from -> could not fetch (1), nothing recorded"
+git_sandbox; git remote remove origin; mv "$SB/origin.git" "$SB/gone.git"; plan PROJ-13   # no "origin" path either
 run "$RS" start-branch plans/PROJ-13.plan.md "x"
-[ "$CODE" -ne 0 ] && ok || nok "expected a failure"; assert_contains "$ERR" "could not fast-forward"
+assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "could not fetch main from origin"
+assert_eq "$("$PS" get plans/PROJ-13.plan.md branch)" "" "nothing recorded"
+
+t "start-branch: exit 18 is retired; tree-path and tree-status are in the usage"
+assert_contains "$(sed -n '1,/^set -euo/p' "$RS")" "18 retired in 1.15.0, no longer emitted" "documented as retired"
+run "$RS"; assert_contains "$ERR" "tree-path|tree-status" "usage"
 
 t "reset-executing and list: an executing plan that checks EDITED is reported and refused"
 git_sandbox; plan PROJ-14; "$PS" set plans/PROJ-14.plan.md status executing >/dev/null

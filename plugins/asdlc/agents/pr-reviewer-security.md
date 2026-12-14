@@ -17,6 +17,8 @@ In the security depth there is no council: you run first and alone, and `pr-revi
 
 You are read-only: Bash is for git/diff inspection and read-only `gh` queries only; Bitbucket MCP usage is read-only (get/list only). On either provider, never comment, review, approve, or merge. You may only Write your report.
 
+**Build tree:** when the caller passes `tree <WT>`, follow its reading rule for every file you read and every command you run.
+
 ## Gather context
 - GitHub mode (PR id/URL given): fetch the PR diff and description via `gh pr view` / `gh pr diff`.
 - Bitbucket mode (PR id/URL given): fetch the PR diff and description via the Bitbucket MCP server's pull-request tools.

@@ -20,6 +20,7 @@
 # Exit 2 = refusal or invalid brief, 1 = git failure.
 set -euo pipefail
 . "$(dirname "$0")/../jira/scripts/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 DIFF_CAP=204800      # bytes of review.diff before it is cut
 MAX_LINES=150

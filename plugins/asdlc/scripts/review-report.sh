@@ -27,6 +27,8 @@ REASONS=" migration authz irreversible billing infra concurrency api-contract en
 usage() { echo "usage: review-report.sh must-read <report> [--diff <base> <head>]" >&2; exit 2; }
 command -v jq >/dev/null || { echo "review-report.sh: jq is required" >&2; exit 2; }
 . "$(dirname "$0")/../jira/scripts/review-lib.sh"   # asdlc_valid_hunk: the one hunk grammar
+. "$(dirname "$0")/worktree-lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 # Fail closed: print the high-tier object with one warning and exit 3.
 fail() {

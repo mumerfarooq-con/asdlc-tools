@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Linked-worktree detection, sourced by jira/scripts/lib.sh and scripts/plan-state.sh (never run).
+# Linked-worktree detection, the worktree list and the plan-worktree redirect, sourced by jira/scripts/lib.sh,
+# scripts/plan-state.sh and scripts/plan-approve.sh (never run).
 # No dependencies and no shell options set; written for bash 3.2.
 #
 # asdlc_linked_worktree: returns 0 only when the current directory is in a linked git worktree
@@ -37,5 +38,49 @@ asdlc_linked_worktree() {
   [ -n "$main" ] || return 1
   ASDLC_WT_TOP="$(cd "$top" && pwd -P)"
   ASDLC_MAIN_CHECKOUT="$main"
+  return 0
+}
+
+# asdlc_worktree_list <dir>: one line per worktree of the repository at <dir>, from git worktree list
+# --porcelain: "<path><TAB><ref>", where <ref> is the full branch ref (refs/heads/<name>) checked out
+# there, or "-" (detached HEAD, or the bare entry). The main worktree comes first. Paths are as git
+# lists them (a worktree whose directory was removed by hand is still listed until git worktree prune).
+# Returns git's failure. awk reads to the end, so a long list never fails git under pipefail.
+asdlc_worktree_list() {
+  local out
+  out="$(git -C "$1" worktree list --porcelain 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | awk '
+    /^worktree / {if (p != "") print p "\t" (b == "" ? "-" : b); p = substr($0, 10); b = ""; next}
+    /^branch / {b = substr($0, 8); next}
+    END {if (p != "") print p "\t" (b == "" ? "-" : b)}'
+}
+
+# asdlc_home_from_plan_tree: called first thing by every script that reads ./plans or the project
+# config (plan-state.sh, plan-approve.sh, test-env.sh, review-brief.sh, review-report.sh, impact-scan.sh
+# and every jira/scripts entry point but jira-setup.sh, which stays refused in any linked worktree). Claude Code keeps a session's working directory after `cd <WT> && <cmd>` when <WT> is
+# inside the project, so a later relative `plans/...` call would otherwise resolve inside the plan
+# worktree. When the current directory is in a linked worktree whose top level is
+# <MAIN>/.worktrees/<id> (a plan worktree that run-state.sh start-branch made; <id> one segment), it
+# does cd "<MAIN>", so relative paths (plans/, .asdlc/jira.conf, relative plan arguments) resolve from
+# the main checkout's top level, as from a session that never left it. It then sets
+# ASDLC_FROM_PLAN_TREE to that worktree's top level (else empty) and ASDLC_CALLER_PWD to the directory
+# the call was made from. Anywhere else (the main checkout, any other linked worktree, outside git)
+# it changes nothing: W-1 (asdlc_refuse_worktree in jira/scripts/lib.sh) still refuses a linked
+# worktree that is not a plan worktree. The fast path is a text test on the physical working
+# directory: a plan worktree's path always has a /.worktrees/ segment. Returns 1, with one line on
+# stderr, only when the cd itself fails; callers run it as `asdlc_home_from_plan_tree || exit 2`.
+asdlc_home_from_plan_tree() {
+  ASDLC_FROM_PLAN_TREE=""; ASDLC_CALLER_PWD="$(pwd -P 2>/dev/null || pwd)"
+  local id
+  case "$ASDLC_CALLER_PWD" in */.worktrees/*) ;; *) return 0 ;; esac
+  asdlc_linked_worktree || return 0
+  case "$ASDLC_WT_TOP" in "$ASDLC_MAIN_CHECKOUT/.worktrees/"?*) ;; *) return 0 ;; esac
+  id="${ASDLC_WT_TOP#"$ASDLC_MAIN_CHECKOUT/.worktrees/"}"
+  case "$id" in */*) return 0 ;; esac
+  if ! cd "$ASDLC_MAIN_CHECKOUT" 2>/dev/null; then
+    echo "refusing: called from the plan worktree $ASDLC_WT_TOP, but cannot change to its main checkout $ASDLC_MAIN_CHECKOUT" >&2
+    return 1
+  fi
+  ASDLC_FROM_PLAN_TREE="$ASDLC_WT_TOP"
   return 0
 }

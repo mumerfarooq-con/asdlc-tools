@@ -13,7 +13,8 @@
 # The owner record. A claim is a directory made with one plain mkdir, so exactly one racer wins:
 # plans/<ID>/.run.lock for a plan, plans/.runs/<session id> for a run registration. It holds the
 # file "owner": "key: value" lines (one space after the colon), one per key, in any order, read as
-# data and never sourced. A key given twice, a line without ": ", or a bad value fails the parse.
+# data and never sourced. A line without ": ", or a required key given twice or with a bad value,
+# fails the parse (a malformed optional key does not: see below).
 #   Required:
 #     session  CLAUDE_CODE_SESSION_ID, [A-Za-z0-9_-]
 #     pid      CLAUDE_PID: the long-lived claude process, never $$; 1-10 digits
@@ -24,16 +25,26 @@
 #              registration (CLAIM_KIND=run). A record of the other kind does not parse.
 #     run      a display label: 8 characters of the session id @ the short host name
 #     since    when the claim was taken, UTC, YYYY-MM-DDTHH:MM:SSZ
-#   Optional (from 1.14.0; a 1.13.0 record has neither, and a present one must be well formed):
+#   Optional (machine and port from 1.14.0, key and tree from 1.15.0; an older record lacks them):
 #     machine  a stable machine id, [A-Za-z0-9._:-]{1,128}: the IOPlatformUUID on macOS, else
 #              /etc/machine-id; omitted when neither is there. When the record and the reader both
 #              have one, it decides "this machine" in place of host, so a host-name change (a VPN or
 #              network switch on macOS) no longer turns a claim into other-host.
-#     port     the build's test port, 1-65535 (claim_set_port writes it; test-env.sh reads it).
-#   Any other key is ignored, so a later version can add one.
+#     port     the build's test port, 1-65535 (test-env.sh write records it; test-env.sh reads it).
+#     key      the build's run key, the plan's report id: [A-Za-z0-9][A-Za-z0-9._-]{0,127}
+#              (test-env.sh write records it; its clear and write compare it with a file's key).
+#     tree     the absolute path of the work tree the build's test env file is in: "/" then no
+#              control character, 4096 bytes at most (test-env.sh write records it, after checking it
+#              is the top level of a work tree of this repository; clear and show default to it).
+#   A malformed optional key (a bad value, or the key given twice) is ignored: the record reads as
+#   if that key were absent, so it stays readable whenever the required keys parse (1.15.0; in
+#   1.14 one bad optional key made the whole record unreadable). A rewrite (claim_set_fields)
+#   leaves the ignored key out. Any other key is ignored too, so a later version can add one.
+#   Adding a key touches: CLAIM_OPTIONAL, claim_parse (its check) and claim_clear_r, claim_state
+#   (its CL_* copy), claim_record (the name and the line), and claim_set_fields (the keep list).
 # Every write is whole: a temp file in the lock directory, then mv over owner (claim_write,
-# claim_set_port), or ln (claim_takeover, claim_reap: ln fails when owner exists, so of two takers
-# only one creates it). A reader therefore never sees half a record.
+# claim_set_fields), or ln (claim_takeover, claim_reap: ln fails when owner exists, so of two
+# takers only one creates it). A reader therefore never sees half a record.
 #
 # The states (claim_state, as seen by the calling session):
 #   none        no lock directory
@@ -52,7 +63,8 @@
 #
 # The API. Callers set CL_PARENT and CL_DIR (claim_paths does it for the plan in $plan) and
 # CLAIM_KIND, call claim_me (HAVE_ME=1 when it succeeds, else 0) and then claim_state, then act.
-# claim_guard and claim_set_port do all of that themselves; claim_each walks every plan claim.
+# claim_guard, claim_guard_final and claim_set_fields do all of that themselves; claim_each walks
+# every plan claim.
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || [ -z "${otmp+set}" ]; then
   echo "claim-lib.sh: source plan-lib.sh first (die, re_ok and the EXIT trap that removes \$otmp)" >&2
   return 2 2>/dev/null || exit 2
@@ -61,7 +73,7 @@ fi
 
 CLAIM_GRACE=60   # seconds a lock directory with a missing or empty owner counts as being written
 CLAIM_FIELDS="session pid lstart host purpose run since"   # required keys
-CLAIM_OPTIONAL="machine port"                              # optional keys
+CLAIM_OPTIONAL="machine port key tree"                     # optional keys
 
 # This session: ME_PID, ME_LSTART, ME_SID, ME_HOST, ME_MACHINE (may be empty), ME_LABEL.
 # Returns 1 when there is no session.
@@ -83,7 +95,7 @@ claim_host() {
 # The machine id as it is recorded, or an empty line when there is none or it has an odd form.
 claim_machine() {
   local m; m="$(asdlc_machine_id)" || m=""
-  re_ok "$m" '^[A-Za-z0-9._:-]{1,128}$' || m=""
+  claim_machine_ok "$m" || m=""
   printf '%s\n' "$m"
 }
 # This machine, looked up once per process: HERE_HOST, HERE_MACHINE (may be empty).
@@ -102,10 +114,11 @@ claim_paths() {
 }
 
 # Parse an owner record held in $1 (the file's text), as the header above defines it. Sets R_SESSION
-# R_PID R_LSTART R_HOST R_PURPOSE R_RUN R_SINCE, and R_MACHINE and R_PORT (empty when absent).
-# Returns 1 unless every required key is there once and every known key is well formed.
+# R_PID R_LSTART R_HOST R_PURPOSE R_RUN R_SINCE, and R_MACHINE R_PORT R_KEY R_TREE (empty when
+# absent or malformed). Returns 1 unless every required key is there once and well formed, and
+# every line has ": ". A malformed optional key is dropped, never a failure.
 claim_parse() {
-  local line k v rest seen=" "
+  local line k v rest seen=" " dup=" "
   claim_clear_r
   # Split with parameter expansion: a here-document would need a writable TMPDIR.
   rest="$1"$'\n'
@@ -113,12 +126,18 @@ claim_parse() {
     line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}"
     k="${line%%: *}"; v="${line#*: }"
     [ "$k" != "$line" ] || return 1
-    case " $CLAIM_FIELDS $CLAIM_OPTIONAL " in
+    case " $CLAIM_FIELDS " in
       *" $k "*)
-        case "$seen" in *" $k "*) return 1 ;; esac
-        seen="$seen$k " ;;
-      *) continue ;;   # an unknown key (or an empty one): ignored
+        case "$seen" in *" $k "*) return 1 ;; esac ;;
+      *)
+        case " $CLAIM_OPTIONAL " in
+          *" $k "*)
+            # An optional key given twice: both are dropped (below), the record still reads.
+            case "$seen" in *" $k "*) dup="$dup$k "; continue ;; esac ;;
+          *) continue ;;   # an unknown key (or an empty one): ignored
+        esac ;;
     esac
+    seen="$seen$k "
     case "$k" in
       session) re_ok "$v" '^[A-Za-z0-9_-]+$' || return 1; R_SESSION="$v" ;;
       pid) re_ok "$v" '^[0-9]{1,10}$' || return 1; R_PID="$v" ;;
@@ -127,10 +146,17 @@ claim_parse() {
       purpose) case "${CLAIM_KIND:-plan}:$v" in plan:build|plan:plan|run:run) R_PURPOSE="$v" ;; *) return 1 ;; esac ;;
       run) re_ok "$v" '^[A-Za-z0-9@._-]+$' || return 1; R_RUN="$v" ;;
       since) re_ok "$v" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || return 1; R_SINCE="$v" ;;
-      machine) re_ok "$v" '^[A-Za-z0-9._:-]{1,128}$' || return 1; R_MACHINE="$v" ;;
-      port) claim_port_ok "$v" || return 1; R_PORT="$v" ;;
+      # The optional keys: a malformed value leaves the key empty, as if it were absent.
+      machine) if claim_machine_ok "$v"; then R_MACHINE="$v"; fi ;;
+      port) if claim_port_ok "$v"; then R_PORT="$v"; fi ;;
+      key) if claim_key_ok "$v"; then R_KEY="$v"; fi ;;
+      tree) if claim_tree_ok "$v"; then R_TREE="$v"; fi ;;
     esac
   done
+  case "$dup" in *" machine "*) R_MACHINE="" ;; esac
+  case "$dup" in *" port "*) R_PORT="" ;; esac
+  case "$dup" in *" key "*) R_KEY="" ;; esac
+  case "$dup" in *" tree "*) R_TREE="" ;; esac
   # any order, as long as every required key is there
   for k in $CLAIM_FIELDS; do
     case "$seen" in *" $k "*) ;; *) return 1 ;; esac
@@ -138,21 +164,25 @@ claim_parse() {
 }
 claim_clear_r() {
   R_SESSION=""; R_PID=""; R_LSTART=""; R_HOST=""; R_PURPOSE=""; R_RUN=""; R_SINCE=""
-  R_MACHINE=""; R_PORT=""
+  R_MACHINE=""; R_PORT=""; R_KEY=""; R_TREE=""
 }
+# The optional keys' forms (the header): 0 when well formed.
+claim_machine_ok() { re_ok "$1" '^[A-Za-z0-9._:-]{1,128}$'; }
 claim_port_ok() { re_ok "$1" '^[1-9][0-9]{0,4}$' && [ "$1" -le 65535 ]; }
+claim_key_ok() { re_ok "$1" '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; }
+claim_tree_ok() { [ "${#1}" -le 4096 ] && re_ok "$1" '^/[^[:cntrl:]]*$'; }
 
 claim_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 
 # The state of the claim in CL_DIR as seen by this session (the states are in the header). Sets
-# CL_STATE, plus CL_LABEL, CL_HOST, CL_PURPOSE, CL_MACHINE and CL_PORT (from the record; empty when
-# absent), CL_RAW (the record's text, empty when there is none), CL_HASREC (1 when owner is a plain
+# CL_STATE, plus CL_LABEL, CL_HOST, CL_PURPOSE, CL_MACHINE, CL_PORT, CL_KEY and CL_TREE (from the
+# record; empty when absent), CL_RAW (the record's text, empty when there is none), CL_HASREC (1 when owner is a plain
 # file), CL_MALFORMED (1 for an owner that has bytes in it but does not parse, or is not a plain
 # file) and R_* (claim_parse; all empty unless the record parsed). Uses ME_* when HAVE_ME=1.
 # Dies 2 on a lock path that is a symbolic link or not a directory.
 claim_state() {
   local m now own="$CL_DIR/owner" same parsed=0
-  CL_STATE=none; CL_LABEL=""; CL_HOST=""; CL_PURPOSE=""; CL_MACHINE=""; CL_PORT=""
+  CL_STATE=none; CL_LABEL=""; CL_HOST=""; CL_PURPOSE=""; CL_MACHINE=""; CL_PORT=""; CL_KEY=""; CL_TREE=""
   CL_RAW=""; CL_HASREC=0; CL_MALFORMED=0
   claim_clear_r     # R_* describe this claim's record only (empty when it has none)
   [ ! -L "$CL_PARENT" ] || die 2 "refusing: $CL_PARENT is a symbolic link"
@@ -192,6 +222,7 @@ claim_state() {
     return 0
   fi
   CL_LABEL="$R_RUN"; CL_HOST="$R_HOST"; CL_PURPOSE="$R_PURPOSE"; CL_MACHINE="$R_MACHINE"; CL_PORT="$R_PORT"
+  CL_KEY="$R_KEY"; CL_TREE="$R_TREE"
   claim_here
   # This machine: the machine ids when both sides have one, else the host names (a 1.13.0 record).
   if [ -n "$R_MACHINE" ] && [ -n "$HERE_MACHINE" ]; then
@@ -222,22 +253,56 @@ claim_state() {
   fi
 }
 
-# An owner record for this session (claim_me first) into the file $2: purpose $1, since $3 (default
-# now), port $4 (default none). machine is written when this machine has an id.
+# claim_record <file> purpose=<p> [since=<t>] [port=<n>] [key=<k>] [tree=<dir>]: an owner record for
+# this session (claim_me first) into <file>. session, pid, lstart, host, run and machine (written
+# when this machine has an id) come from ME_*; since defaults to now. An empty value leaves its key
+# out (since: now). The values are written as given (the callers check them). Returns 2 on an
+# unknown name or no purpose, writing nothing.
 claim_record() {
+  local file="${1-}" a purpose="" since="" port="" key="" tree=""
+  [ "$#" -ge 1 ] && shift || return 2
+  for a in "$@"; do
+    case "$a" in
+      purpose=*) purpose="${a#purpose=}" ;;
+      since=*) since="${a#since=}" ;;
+      port=*) port="${a#port=}" ;;
+      key=*) key="${a#key=}" ;;
+      tree=*) tree="${a#tree=}" ;;
+      *) return 2 ;;
+    esac
+  done
+  [ -n "$purpose" ] || return 2
+  [ -n "$since" ] || since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   {
     printf 'session: %s\npid: %s\nlstart: %s\nhost: %s\n' "$ME_SID" "$ME_PID" "$ME_LSTART" "$ME_HOST"
     [ -z "${ME_MACHINE:-}" ] || printf 'machine: %s\n' "$ME_MACHINE"
-    printf 'purpose: %s\nrun: %s\nsince: %s\n' "$1" "$ME_LABEL" "${3:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-    [ -z "${4:-}" ] || printf 'port: %s\n' "$4"
-  } > "$2"
+    printf 'purpose: %s\nrun: %s\nsince: %s\n' "$purpose" "$ME_LABEL" "$since"
+    [ -z "$port" ] || printf 'port: %s\n' "$port"
+    [ -z "$key" ] || printf 'key: %s\n' "$key"
+    [ -z "$tree" ] || printf 'tree: %s\n' "$tree"
+  } > "$file"
 }
 
-# Write this session's record (purpose $1, port $2 if given) over the lock's owner file: temp file in
-# the lock directory, then mv. Only for a claim this session holds (a fresh mkdir, or mine).
+# The key and tree a rewrite of this session's own record keeps (R_KEY, R_TREE from claim_state),
+# as claim_record arguments in CL_KEEP. claim_write and claim_takeover keep them when the caller
+# passes the port argument (even empty), which callers do only for this session's own record, the
+# one they keep the port of: mine (a purpose change; also after /clear, which changes the session
+# id but not the process) or resumable (a resumed session). A claim taken over from another
+# session (dead) or freshly made is written without the port argument and starts with neither.
+claim_keep() {
+  CL_KEEP=()
+  [ "$1" -ge 2 ] || return 0
+  [ -z "${R_KEY:-}" ] || CL_KEEP+=("key=$R_KEY")
+  [ -z "${R_TREE:-}" ] || CL_KEEP+=("tree=$R_TREE")
+}
+
+# claim_write <purpose> [<port>]: write this session's record over the lock's owner file: temp file
+# in the lock directory, then mv. With <port> (even empty), this session's own key and tree stay
+# too (claim_keep). Only for a claim this session holds (a fresh mkdir, or mine).
 claim_write() {
   local otmp="$CL_DIR/owner.tmp.$$"
-  claim_record "$1" "$otmp" "" "${2:-}"
+  claim_keep "$#"
+  claim_record "$otmp" "purpose=$1" "port=${2:-}" ${CL_KEEP[@]+"${CL_KEEP[@]}"}
   mv -f "$otmp" "$CL_DIR/owner"; otmp=""
 }
 
@@ -261,13 +326,15 @@ claim_seize_owner() {
   rm -f "$reap"
 }
 
-# Take over the claim judged dead or resumable for purpose $1 (port $2 if given: a resumed session
-# keeps its port). Returns 1 when another process changed the claim first (the caller looks again).
+# claim_takeover <purpose> [<port>]: take over the claim judged dead or resumable. With <port> (a
+# resumed session keeps its port), this session's own key and tree stay too (claim_keep). Returns 1
+# when another process changed the claim first (the caller looks again).
 claim_takeover() {
   local otmp=""
+  claim_keep "$#"
   claim_seize_owner || return 1
   otmp="$CL_DIR/owner.tmp.$$"
-  claim_record "$1" "$otmp" "" "${2:-}"
+  claim_record "$otmp" "purpose=$1" "port=${2:-}" ${CL_KEEP[@]+"${CL_KEEP[@]}"}
   # ln fails when the owner file exists, so of two takers only one creates it.
   if ! ln "$otmp" "$CL_DIR/owner" 2>/dev/null; then rm -f "$otmp"; otmp=""; return 1; fi
   rm -f "$otmp"; otmp=""
@@ -308,6 +375,28 @@ claim_guard() {
   return 0
 }
 
+# claim_guard_final (D8): a writer of the plan in $plan calls this again right before the mv that
+# replaces the plan, after its temp file is complete. It looks at the claim afresh: another session
+# that took the plan's claim since claim_guard (live, other-host, or a record still being written:
+# unknown) refuses the write with exit 10 and the message below, and the EXIT trap removes the
+# writer's temp file ($otmp), so the plan is unchanged. This narrows the check-then-write window to
+# the moment between this call and the mv; it does not close it, and two writers of one session
+# (parallel subagents of one session, all mine) can still lose an update. Reuses ME_* when
+# claim_guard found a session (HAVE_ME=1); else looks again. Returns 0 to go on (no claim, mine,
+# dead or resumable, or a plan path with no claim). Dies 2 on a symlinked or non-directory lock path.
+claim_guard_final() {
+  local CLAIM_KIND=plan
+  claim_paths || return 0
+  [ -e "$CL_DIR" ] || [ -L "$CL_DIR" ] || return 0
+  if [ "${HAVE_ME:-0}" != 1 ]; then HAVE_ME=0; if claim_me; then HAVE_ME=1; fi; fi
+  claim_state
+  case "$CL_STATE" in
+    live|other-host|unknown)
+      die 10 "refusing: $CL_ID was claimed by $(claim_holder) while this write was being made; only that session may write it — nothing written" ;;
+  esac
+  return 0
+}
+
 # Remove a claim judged dead or resumable (CL_RAW, CL_HASREC from claim_state) without taking it:
 # reset-executing releases a crashed run's claim this way, and force-unlock a dead run registration.
 # Needs no session. After the seize an empty placeholder is linked in as owner, so the lock never
@@ -329,7 +418,8 @@ claim_reap() {
 # $plan is untouched. A lock path that is a symbolic link or not a directory, and a symlinked
 # <dir>/<ID>, are skipped, never followed. Sets HAVE_ME through claim_me when the caller has not.
 # Returns 0; dies 2 when <dir> is a symbolic link; a non-zero status from <fn> stops the walk and
-# is returned.
+# is returned. Plan claims only: run registrations (plans/.runs/<session>) are walked separately,
+# by run-state.sh.
 claim_each() {
   local fn="$1" dir="${2:-plans}" d id plan rc CLAIM_KIND=plan
   [ ! -L "$dir" ] || die 2 "refusing: $dir is a symbolic link"
@@ -346,25 +436,54 @@ claim_each() {
   return 0
 }
 
-# claim_set_port <plan> <port>: record the build's test port in this session's own claim on <plan>
-# (a path ending .plan.md). Only the record changes: same session, purpose and since, this process's
-# pid, lstart, host and machine, and port <port> (replacing any earlier one). Written whole through a
-# temp file in the lock directory and mv. Sets ME_*, HAVE_ME and CL_* as claim_me and claim_state do;
-# the caller's $plan is untouched. Returns 0 written; 10 the claim is not this session's (not
-# claimed, another session's, dead, resumable, other-host or unknown: nothing written); 2 bad input
-# (a port outside 1-65535, a path not ending .plan.md, no session) or the write failed (the claim
-# went meanwhile). Dies 2 on a symlinked or non-directory lock path (claim_state). Two writers in
-# this same session can still lose an update (D8, S2).
-claim_set_port() {
-  local plan="${1-}" port="${2-}" otmp="" CLAIM_KIND=plan
-  [ "$#" -eq 2 ] || return 2
-  claim_port_ok "$port" || return 2
+# claim_set_fields <plan> <name>=<value>...: set optional keys in this session's own claim on <plan>
+# (a path ending .plan.md). The names are port, key and tree, each at most once and each checked
+# against its form in the header (claim_port_ok, claim_key_ok, claim_tree_ok); an empty value is
+# bad input. Only the record changes: same session, purpose and since, this process's pid, lstart,
+# host and machine, every optional key the record had (port, key, tree) unless named here, and the
+# named ones replaced. A malformed optional key the record had was ignored when it was read, so it
+# is left out. Written whole through a temp file in the lock directory and mv. Sets ME_*, HAVE_ME and
+# CL_* as claim_me and claim_state do; the caller's $plan is untouched. Returns 0 written; 10 the
+# claim is not this session's (not claimed, another session's, dead, resumable, other-host or
+# unknown: nothing written); 2 bad input (no field, an unknown or repeated name, a bad value, a path
+# not ending .plan.md, no session) or the write failed (the claim went meanwhile). Dies 2 on a
+# symlinked or non-directory lock path (claim_state). Two writers in this same session can still
+# lose an update (D8).
+claim_set_fields() {
+  local plan="${1-}" a n v port="" key="" tree="" named=" " otmp="" CLAIM_KIND=plan
+  [ "$#" -ge 2 ] || return 2
+  shift
+  for a in "$@"; do
+    n="${a%%=*}"; v="${a#*=}"
+    [ "$n" != "$a" ] || return 2
+    case "$named" in *" $n "*) return 2 ;; esac
+    named="$named$n "
+    case "$n" in
+      port) claim_port_ok "$v" || return 2; port="$v" ;;
+      key) claim_key_ok "$v" || return 2; key="$v" ;;
+      tree) claim_tree_ok "$v" || return 2; tree="$v" ;;
+      *) return 2 ;;
+    esac
+  done
   claim_paths || return 2
   HAVE_ME=0; if claim_me; then HAVE_ME=1; else return 2; fi
   claim_state
   [ "$CL_STATE" = mine ] || return 10
+  # The keep list: every optional key the record had, unless named above.
+  case "$named" in *" port "*) ;; *) port="$R_PORT" ;; esac
+  case "$named" in *" key "*) ;; *) key="$R_KEY" ;; esac
+  case "$named" in *" tree "*) ;; *) tree="$R_TREE" ;; esac
   otmp="$CL_DIR/owner.tmp.$$"
-  if ! claim_record "$R_PURPOSE" "$otmp" "$R_SINCE" "$port" 2>/dev/null; then rm -f "$otmp"; otmp=""; return 2; fi
+  if ! claim_record "$otmp" "purpose=$R_PURPOSE" "since=$R_SINCE" "port=$port" "key=$key" "tree=$tree" 2>/dev/null; then
+    rm -f "$otmp"; otmp=""; return 2
+  fi
   if ! mv -f "$otmp" "$CL_DIR/owner" 2>/dev/null; then rm -f "$otmp"; otmp=""; return 2; fi
   otmp=""
+}
+
+# claim_set_port <plan> <port>: claim_set_fields <plan> port=<port>, with the same exit codes (2 when
+# not given exactly two arguments). Kept for 1.14 callers.
+claim_set_port() {
+  [ "$#" -eq 2 ] || return 2
+  claim_set_fields "$1" "port=$2"
 }

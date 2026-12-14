@@ -7,6 +7,7 @@
 # Note: user/assignable/search needs the project KEY, not its display name.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_need_jira
 PROJECT="${1:-$JIRA_PROJECT_KEY}"

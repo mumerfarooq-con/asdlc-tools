@@ -342,13 +342,40 @@ t "the caller's own build is the one being checked: it must fit, so it counts in
 nopr PROJ-31; "$PS" claim PROJ-31 build >/dev/null
 run "$Q"; assert_eq "$CODE" "0" "1 waiting + my build = 2 of 2: my build fits"
 assert_contains "$OUT" "QUEUE 2/2"; assert_contains "$OUT" "BUILDING PROJ-31 mine $LA"
-nopr PROJ-32; as_b "$PS" claim PROJ-32 build >/dev/null
-run "$Q"; assert_eq "$CODE" "18" "plus another session's build: over the cap"
+nopr PROJ-32; as_b "$PS" claim PROJ-32 build >/dev/null; owner_set PROJ-32 since 2026-01-01T00:00:00Z
+run "$Q"; assert_eq "$CODE" "18" "plus another session's build, claimed earlier: over the cap"
 assert_contains "$OUT" "QUEUE 3/2"
 "$PS" release PROJ-31 >/dev/null
 run "$Q"; assert_eq "$CODE" "18" "before claiming: 1 waiting + 1 building = 2 of 2, no room"
 t "REVIEW_QUEUE_MAX=0 never caps, building or not"
 conf_set REVIEW_QUEUE_MAX 0; run "$Q"; assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "QUEUE 2/0"
+
+t "D3 tie-break: two builds at the cap, the older since gets 0 and the newer 18"
+# 1 waiting, max 2: room for exactly one of A's and B's builds; both refusing (18) is the bug.
+as_b "$PS" release PROJ-32 >/dev/null; conf_set REVIEW_QUEUE_MAX 2
+nopr PROJ-40; nopr PROJ-41
+"$PS" claim PROJ-40 build >/dev/null; as_b "$PS" claim PROJ-41 build >/dev/null
+owner_set PROJ-40 since 2026-03-01T10:00:00Z; owner_set PROJ-41 since 2026-03-01T10:00:05Z
+run "$Q"; assert_eq "$CODE" "0" "A, the older claim: builds"
+assert_contains "$OUT" "QUEUE 3/2" "QUEUE still counts every build"
+run as_b "$Q"; assert_eq "$CODE" "18" "B, the newer claim: refuses"
+owner_set PROJ-40 since 2026-03-01T10:00:09Z
+run "$Q"; assert_eq "$CODE" "18" "A's claim now newer: A refuses"
+run as_b "$Q"; assert_eq "$CODE" "0" "and B builds"
+t "D3 tie-break: an equal since breaks by the session id (byte order, smaller first)"
+owner_set PROJ-40 since 2026-03-01T10:00:00Z; owner_set PROJ-41 since 2026-03-01T10:00:00Z
+run "$Q"; assert_eq "$CODE" "0" "A (aaaa1111-...) comes first: builds"
+run as_b "$Q"; assert_eq "$CODE" "18" "B (bbbb2222-...) refuses"
+owner_set PROJ-41 session ZZZZ0000-rq-session-b    # still B's claim: its pid and lstart decide that
+run as_b "$Q"; assert_eq "$CODE" "0" "ZZZZ0000-... comes before aaaa1111-... in byte order: B builds"
+run "$Q"; assert_eq "$CODE" "18" "and A refuses"
+owner_set PROJ-41 session bbbb2222-rq-session-b
+t "D3 tie-break: a build claim whose record is being written always counts (fail closed)"
+as_b "$PS" release PROJ-41 >/dev/null; mkdir -p plans/PROJ-42/.run.lock
+run "$Q"; assert_eq "$CODE" "18" "A's older claim still yields to a claim it cannot place"
+assert_contains "$OUT" "BUILDING PROJ-42 unknown unknown"
+rm -rf plans/PROJ-42; "$PS" release PROJ-40 >/dev/null
+run "$Q"; assert_eq "$CODE/$(printf '%s\n' "$OUT" | head -n1)" "0/QUEUE 1/2" "all released: back to one waiting"
 
 t "the build claims cannot be listed (a symlinked plans/): refused, exit 2"
 qbox; mv plans plans.real; ln -s "$SB/plans.real" plans

@@ -9,6 +9,8 @@
 # written).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 # Explicit, not ${1:?}: the EXIT trap in plan-lib.sh would turn that failure into exit 0.
 [ $# -eq 1 ] || die 2 "usage: plan-approve.sh <plan file or ticket id>"

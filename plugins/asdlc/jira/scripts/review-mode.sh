@@ -30,6 +30,7 @@
 # invalid syntax or --cap is misused.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 # asdlc_init has taken --conf/--fixtures from anywhere; --cap must come before the refs.
 CAP=""

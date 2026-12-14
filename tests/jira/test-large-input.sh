@@ -61,17 +61,21 @@ got="$(cd "$WT/wt" && PATH="$FG:$PATH" nopipe bash -c \
 assert_eq "$got" "0:$M" "main reported, nothing on stderr"
 
 t "start-branch: the worktree holding the target branch is named with a long worktree list"
+# A plan started under 1.14 in the main checkout (its branch checked out there, clean) moves into its
+# worktree, which needs the main checkout back on the target branch; another worktree holds it.
 sandbox; echo base > README; git add README; git commit -qm base; mkdir plans
-git checkout -qb side
+git checkout -qb feature/PROJ-2-big-list
 WT="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$WT"); git worktree add -q "$WT/held" main 2>/dev/null
 printf '# PROJ-2: plan\n\n## Changes\n### Task 1\nDo it.\n' > plans/PROJ-2.plan.md
 "$PS" stamp plans/PROJ-2.plan.md >/dev/null
 sed "1,/^-->/s/^status: .*/status: approved/" plans/PROJ-2.plan.md > plans/t && mv plans/t plans/PROJ-2.plan.md
+"$PS" set plans/PROJ-2.plan.md branch feature/PROJ-2-big-list >/dev/null
 FG="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$FG"); fake_git "$FG"
 OLDPATH="$PATH"; PATH="$FG:$PATH"
 run nopipe "$RS" start-branch plans/PROJ-2.plan.md "big list"
 PATH="$OLDPATH"
 assert_eq "$CODE" "1" "exit"
-assert_contains "$ERR" "it is checked out in the worktree $WT/held" "names the worktree"
+assert_contains "$ERR" "main is checked out in the worktree $WT/held" "names the worktree"
+assert_eq "$(git symbolic-ref --short HEAD)" "feature/PROJ-2-big-list" "the main checkout is still on its branch"
 
 finish

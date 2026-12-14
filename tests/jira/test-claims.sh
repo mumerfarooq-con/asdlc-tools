@@ -160,8 +160,11 @@ mkdir plans/K1/.run.lock
 run as_a ps_ claimed K1; assert_eq "$OUT" "live unknown unknown" "young: being written"
 run as_a ps_ claim K1 build; assert_eq "$CODE" "10" "young: not taken"
 run as_a ps_ log K1 1 EXECUTOR DONE "x"; assert_eq "$CODE" "10" "young: writes refused"
+# m5: it may be a build being claimed, so holds-build lists it (the cap and the guard count it).
+run as_a ps_ holds-build; assert_eq "$OUT/$CODE" "K1 unknown unknown unknown/0" "young: holds-build lists it as unknown"
 touch -t 202001010000 plans/K1/.run.lock
 run as_a ps_ claimed K1; assert_eq "$OUT" "dead unknown" "old: dead"
+run as_a ps_ holds-build; assert_eq "$OUT/$CODE" "/0" "old: dead, holds-build drops it"
 run as_a ps_ claim K1 build; assert_eq "$CODE" "0"; assert_contains "$OUT" "took over a dead claim from unknown"
 assert_eq "$(rec K1 session)" "$SID_A" "record written"
 as_a ps_ release K1 >/dev/null
@@ -318,10 +321,33 @@ show() { echo "$1 $CL_STATE ${CL_PORT:--} $plan"; }
 stop7() { echo "$1"; return 7; }
 case "$1" in
   setport) shift; rc=0; claim_set_port "$@" || rc=$?; echo "rc=$rc plan=$plan" ;;
+  setfields) shift; rc=0; claim_set_fields "$@" || rc=$?; echo "rc=$rc plan=$plan" ;;
+  record) shift; claim_me; rc=0; claim_record "$@" || rc=$?; echo "rc=$rc" ;;
+  # D10: claim_remove is wrapped to report, at the moment a reap removes the lock, whether the owner
+  # placeholder is there and what a reader sees then.
+  reap) plan="$2"; claim_paths; HAVE_ME=0; if claim_me; then HAVE_ME=1; fi; claim_state
+        eval "real_claim_remove() $(declare -f claim_remove | sed 1d)"
+        claim_remove() {
+          if [ -f "$CL_DIR/owner" ] && [ ! -L "$CL_DIR/owner" ]; then
+            echo "during: owner present, $(wc -c < "$CL_DIR/owner" | tr -d ' ') bytes"
+          else echo "during: owner absent"; fi
+          claim_state; echo "during: $CL_STATE"
+          real_claim_remove
+        }
+        rc=0; claim_reap || rc=$?; echo "rc=$rc"
+        if [ -e "$CL_DIR" ]; then echo "after: lock left"; else echo "after: lock gone"; fi ;;
+  # D8: a plan writer's shape: claim_guard, the temp file, the hook "$@" (another session acting
+  # meanwhile), claim_guard_final, then the mv.
+  guardfinal) plan="$2"; shift 2
+        claim_guard
+        otmp="$(dirname "$plan")/.final.tmp.$$"; echo "new content" > "$otmp"
+        "$@" >/dev/null 2>&1 || true
+        claim_guard_final
+        mv "$otmp" "$plan"; otmp=""; echo "written" ;;
   each) rc=0; claim_each show "${2:-plans}" || rc=$?; echo "rc=$rc plan=$plan" ;;
   each-stop) rc=0; claim_each stop7 || rc=$?; echo "rc=$rc" ;;
   state) plan="$2"; claim_paths; HAVE_ME=0; if claim_me; then HAVE_ME=1; fi; claim_state
-         echo "$CL_STATE port=${CL_PORT:--} machine=${CL_MACHINE:--} malformed=$CL_MALFORMED" ;;
+         echo "$CL_STATE port=${CL_PORT:--} machine=${CL_MACHINE:--} malformed=$CL_MALFORMED key=${CL_KEY:--} tree=${CL_TREE:--}" ;;
 esac
 DRV
 drv() { ASDLC_LIBDIR="$SHARED" "$BASH" "$SB/drv.sh" "$@"; }
@@ -332,7 +358,7 @@ t "D4: a non-empty record that does not parse stays unknown after the grace; onl
 mk M1
 for bad in 'garbage' 'session: x
 pid: 1' "$(printf 'session: %s\npid: %s\nlstart: %s\nhost: %s\npurpose: deploy\nrun: x@y\nsince: 2026-01-01T00:00:00Z' "$SID_B" "$PID_B" "$(lstart_of "$PID_B")" "$HOST")" \
-           "$(printf 'session: %s\npid: %s\nlstart: %s\nhost: %s\npurpose: build\nrun: x@y\nsince: 2026-01-01T00:00:00Z\nport: 99999' "$SID_B" "$PID_B" "$(lstart_of "$PID_B")" "$HOST")" \
+           "$(printf 'session: %s\npid: %s\nlstart: %s\nhost: %s\npurpose: build\nrun: x@y\nsince: 2026-01-01T00:00:00Z\npid: %s' "$SID_B" "$PID_B" "$(lstart_of "$PID_B")" "$HOST" "$PID_B")" \
            '   ' '
 '; do
   rm -rf plans/M1; mk_owner M1 "$bad"; touch -t 202001010000 plans/M1/.run.lock
@@ -499,6 +525,115 @@ rm plans/Q1/.run.lock; mv "$SB/q1-lock.real" plans/Q1/.run.lock
 assert_eq "$(rec Q1 session)" "$SID_A" "the claim is untouched"
 as_a ps_ release Q1 >/dev/null; rm -rf plans/Q1 plans/Q1.plan.md
 
+# ---- 1.15.0: key and tree, a malformed optional key, claim_set_fields, D8, D10 ------------------
+
+t "a malformed optional key is ignored: the record still reads, as if the key were absent (1.15.0)"
+mk O1; as_b ps_ claim O1 build >/dev/null
+for k in machine port key tree; do rec_del O1 "$k"; done
+cp plans/O1/.run.lock/owner "$SB/o1.base"
+for l in "port: 99999" "port: 0" "port: 8123x" "key: bad key" "key: -lead" "key: $(printf 'k%.0s' $(seq 1 129))" \
+         "tree: relative/path" "tree: " "tree: /a$(printf '\t')b" "machine: has space" "machine: "; do
+  cp "$SB/o1.base" plans/O1/.run.lock/owner; printf '%s\n' "$l" >> plans/O1/.run.lock/owner
+  run as_a ps_ claimed O1; assert_eq "$OUT" "live $(rec O1 run) $HOST" "another session: still live [$l]"
+  run as_b drv state plans/O1.plan.md
+  assert_eq "$OUT" "mine port=- machine=- malformed=0 key=- tree=-" "the holder: mine, the bad key empty [$l]"
+done
+for k in "port: 8123" "key: O1" "tree: /x/y" "machine: M-1"; do
+  cp "$SB/o1.base" plans/O1/.run.lock/owner; printf '%s\n%s\n' "$k" "$k" >> plans/O1/.run.lock/owner
+  run as_b drv state plans/O1.plan.md
+  assert_eq "$OUT" "mine port=- machine=- malformed=0 key=- tree=-" "an optional key given twice is dropped [$k]"
+done
+cp "$SB/o1.base" plans/O1/.run.lock/owner; printf 'key: O1-s2\ntree: /x/y: z\nport: 8123\n' >> plans/O1/.run.lock/owner
+run as_b drv state plans/O1.plan.md
+assert_eq "$OUT" "mine port=8123 machine=- malformed=0 key=O1-s2 tree=/x/y: z" "well-formed key and tree are read (CL_KEY, CL_TREE)"
+cp "$SB/o1.base" plans/O1/.run.lock/owner; printf 'session: %s\n' "$SID_B" >> plans/O1/.run.lock/owner
+run as_a ps_ claimed O1; assert_eq "$OUT" "live unknown unknown" "a required key given twice: still unreadable"
+as_a ps_ force-release O1 >/dev/null
+
+t "claim_record: named arguments (1.15.0)"
+run as_a drv record "$SB/r.out" purpose=build port=8100 key=K-1 tree=/t/w since=2026-01-02T03:04:05Z
+assert_eq "$OUT" "rc=0" "exit"
+assert_eq "$(grep -v -e '^machine: ' "$SB/r.out" | cut -d: -f1 | tr '\n' ' ')" "session pid lstart host purpose run since port key tree " "the keys, in order"
+assert_eq "$(sed -n 's/^since: //p; s/^port: //p; s/^key: //p; s/^tree: //p' "$SB/r.out" | tr '\n' ' ')" "2026-01-02T03:04:05Z 8100 K-1 /t/w " "the values"
+run as_a drv record "$SB/r.out" purpose=plan port= key=
+assert_eq "$OUT|$(grep -c -e '^port:' -e '^key:' -e '^tree:' "$SB/r.out")" "rc=0|0" "an empty value leaves its key out"
+assert_contains "$(sed -n 's/^since: //p' "$SB/r.out")" "T" "since defaults to now"
+rm -f "$SB/r.out"
+run as_a drv record "$SB/r.out" purpose=build bogus=1; assert_eq "$OUT" "rc=2" "an unknown name: 2"
+run as_a drv record "$SB/r.out" port=8100; assert_eq "$OUT" "rc=2" "no purpose: 2"
+[ ! -e "$SB/r.out" ] && ok || nok "a refused record wrote the file"
+
+t "claim_set_fields: port, key and tree; every known key kept; bad input refused (1.15.0)"
+mk F1; as_a ps_ claim F1 build >/dev/null; rec_set F1 since 2026-01-02T03:04:05Z
+run as_a drv setfields plans/F1.plan.md key=F1 tree=/abs/wt; assert_eq "$OUT" "rc=0 plan=caller-plan" "key and tree"
+assert_eq "$(rec F1 key)|$(rec F1 tree)|$(grep -c '^port:' plans/F1/.run.lock/owner)" "F1|/abs/wt|0" "recorded, no port yet"
+run as_a drv setport plans/F1.plan.md 8124; assert_eq "$OUT" "rc=0 plan=caller-plan" "claim_set_port"
+assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8124|F1|/abs/wt" "claim_set_port keeps key and tree"
+run as_a drv setfields plans/F1.plan.md "tree=/abs/other wt"; assert_eq "$OUT" "rc=0 plan=caller-plan" "a tree with a space"
+assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8124|F1|/abs/other wt" "only the named key changes"
+run as_a drv setfields plans/F1.plan.md port=8125 key=F1-s2 tree=/abs/wt
+assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8125|F1-s2|/abs/wt" "all three at once"
+for k in session pid lstart host purpose run since; do assert_eq "$(grep -c "^$k: " plans/F1/.run.lock/owner)" "1" "$k kept, once"; done
+assert_eq "$(rec F1 since)" "2026-01-02T03:04:05Z" "since kept"
+assert_eq "$(ls -A plans/F1/.run.lock)" "owner" "no temp file left"
+cp plans/F1/.run.lock/owner "$SB/f1.before"
+for bad in "" nope=1 keyonly "key=bad key" key= "key=-x" "key=$(printf 'k%.0s' $(seq 1 129))" tree=relative tree= \
+           "tree=/a$(printf '\t')b" port=0 port=65536 "key=A key=B"; do
+  # shellcheck disable=SC2086
+  if [ "$bad" = "key=A key=B" ]; then run as_a drv setfields plans/F1.plan.md key=A key=B
+  elif [ -z "$bad" ]; then run as_a drv setfields plans/F1.plan.md
+  else run as_a drv setfields plans/F1.plan.md "$bad"; fi
+  assert_eq "$OUT" "rc=2 plan=caller-plan" "bad input [$bad]: 2"
+done
+run as_a drv setfields P1 key=x; assert_eq "$OUT" "rc=2 plan=caller-plan" "not a .plan.md path: 2"
+run as_b drv setfields plans/F1.plan.md key=x; assert_eq "$OUT" "rc=10 plan=caller-plan" "another session's claim: 10"
+cmp -s plans/F1/.run.lock/owner "$SB/f1.before" && ok || nok "a refused claim_set_fields changed the record"
+
+t "plan-state.sh claim keeps key and tree on a purpose change and a resume; a dead takeover drops them"
+run as_a ps_ claim F1 plan; assert_contains "$OUT" "purpose now plan"
+assert_eq "$(rec F1 purpose)|$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "plan|8125|F1-s2|/abs/wt" "a purpose change keeps them"
+as_a ps_ claim F1 build >/dev/null
+assert_eq "$(rec F1 key)|$(rec F1 tree)" "F1-s2|/abs/wt" "and back"
+rec_set F1 pid "$DEAD"
+run as_a ps_ claim F1 build; assert_contains "$OUT" "resumed claim"
+assert_eq "$(rec F1 pid)|$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "$$|8125|F1-s2|/abs/wt" "a resume keeps them"
+rec_set F1 pid "$DEAD"
+run as_b ps_ claim F1 build; assert_contains "$OUT" "took over a dead claim"
+assert_eq "$(rec F1 session)|$(grep -c -e '^port:' -e '^key:' -e '^tree:' plans/F1/.run.lock/owner)" "$SID_B|0" "another session's takeover starts without them"
+as_b ps_ release F1 >/dev/null
+
+t "D10: a reap keeps an owner file (the empty placeholder) in the lock until the lock goes"
+mk F2; as_b ps_ claim F2 build >/dev/null; rec_set F2 pid "$DEAD"; touch -t 202001010000 plans/F2/.run.lock
+assert_eq "$(as_a ps_ claimed F2)" "dead $(rec F2 run)" "a dead claim"
+run as_a drv reap plans/F2.plan.md
+assert_eq "$OUT" "during: owner present, 0 bytes
+during: unknown
+rc=0
+after: lock gone" "the placeholder is there while the lock is removed, so a reader sees a claim being written"
+[ ! -e plans/F2/.run.lock ] && ok || nok "the reap left the lock"
+
+t "D8: claim_guard_final refuses a write when another session took the claim meanwhile"
+mk G1; cp plans/G1.plan.md "$SB/g1.before"
+GRAB=(env CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim plans/G1.plan.md build)
+run as_a drv guardfinal plans/G1.plan.md "${GRAB[@]}"
+assert_eq "$CODE" "10" "exit 10"
+assert_contains "$ERR" "refusing: G1 was claimed by $LABEL_B" "names the new holder"
+assert_contains "$ERR" "while this write was being made" "and when"
+assert_not_contains "$OUT" "written" "no write"
+cmp -s plans/G1.plan.md "$SB/g1.before" && ok || nok "the plan changed"
+assert_eq "$(ls -A plans | grep -c '^\.final\.tmp\.' || true)" "0" "the temp file is removed by the EXIT trap"
+assert_eq "$(rec G1 session)" "$SID_B" "the other session holds it"
+rec_set G1 pid "$DEAD"
+run as_a drv guardfinal plans/G1.plan.md true; assert_eq "$CODE|$OUT" "0|written" "a dead claim: written"
+as_a ps_ force-release G1 >/dev/null
+run as_a drv guardfinal plans/G1.plan.md true; assert_eq "$CODE|$OUT" "0|written" "no claim: written"
+as_a ps_ claim G1 build >/dev/null
+run as_a drv guardfinal plans/G1.plan.md true; assert_eq "$CODE|$OUT" "0|written" "this session's claim: written"
+run as_a drv guardfinal plans/G1.plan.md env CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$BASH" "$PS" claim plans/G1.plan.md plan
+assert_eq "$CODE|$OUT" "0|written" "this session's own change meanwhile: written"
+as_a ps_ release G1 >/dev/null
+rm -rf plans/F1 plans/F2 plans/G1 plans/O1
+
 t "claim_each: every plan claim once, in order; symbolic links and odd lock paths skipped; plan kept"
 rm -rf plans; mkdir plans
 for k in E1 E2 E3; do mk "$k"; done
@@ -519,6 +654,46 @@ run as_a drv each plans-link; assert_eq "$CODE" "2" "a symlinked plans directory
 assert_contains "$ERR" "plans-link is a symbolic link"
 rm plans-link; rm -rf plans/E4 plans/E5 plans/E6
 as_a ps_ release E1 >/dev/null; as_b ps_ release E2 >/dev/null
+
+t "D8 in every plan writer: a claim another session takes after claim_guard, before the mv, refuses (10); the plan is unchanged"
+# Deterministic: a PATH shim runs session B's claim once, from inside the writer, after its claim_guard
+# found the plan unclaimed: at the mktemp of the writer's temp copy of the plan (stamp, log, set,
+# reset-executing), or at the head of has_block (replan, which has no temp file). claim_guard_final
+# must then see B's live claim before the mv.
+mkdir "$SB/shim"
+for c in mktemp head; do
+  real="$(command -v "$c")"
+  case "$c" in mktemp) pat='*.plan.md.tmp.*' ;; head) pat='*.plan.md' ;; esac
+  printf '#!/bin/sh\ncase "$*" in %s) if [ -f "%s/grab.cmd" ]; then mv "%s/grab.cmd" "%s/grab.run"; sh "%s/grab.run" >/dev/null 2>&1; fi ;; esac\nexec "%s" "$@"\n' \
+    "$pat" "$SB" "$SB" "$SB" "$SB" "$real" > "$SB/shim/$c"
+  chmod +x "$SB/shim/$c"
+done
+arm() { printf 'CLAUDE_PID=%s CLAUDE_CODE_SESSION_ID=%s "%s" "%s" claim plans/%s.plan.md build\n' "$PID_B" "$SID_B" "$BASH" "$PS" "$1" > "$SB/grab.cmd"; }
+shimmed() { as_a env PATH="$SB/shim:$PATH" "$BASH" "$PS" "$@"; }
+d8_case() {  # <ID> <what> <writer args...>
+  local id="$1" what="$2"; shift 2
+  cp "plans/$id.plan.md" "$SB/d8.before"; arm "$id"
+  run shimmed "$@"
+  assert_eq "$CODE" "10" "$what: exit 10"
+  assert_contains "$ERR" "refusing: $id was claimed by $LABEL_B" "$what: names the new holder"
+  assert_contains "$ERR" "while this write was being made" "$what: refused by the final guard, not the first"
+  [ ! -e "$SB/grab.cmd" ] && ok || nok "$what: the grab did not run"
+  cmp -s "plans/$id.plan.md" "$SB/d8.before" && ok || nok "$what: the plan changed"
+  assert_eq "$(ls -A plans | grep -c "^\.$id\.plan\.md\.tmp\." || true)" "0" "$what: no temp file left"
+  [ ! -e "plans/$id.plan.prev.md" ] && ok || nok "$what: the plan was moved"
+  assert_eq "$(rec "$id" session)" "$SID_B" "$what: B holds the claim"
+  as_b ps_ release "$id" >/dev/null
+}
+mk D1
+d8_case D1 log log D1 1 EXECUTOR DONE "note"
+d8_case D1 set set D1 branch feature/d1
+d8_case D1 stamp stamp D1
+d8_case D1 replan replan D1
+sed "1,/^-->/s/^status: .*/status: approved/" plans/D1.plan.md > "$SB/d1.t" && mv "$SB/d1.t" plans/D1.plan.md
+as_a ps_ set D1 status executing >/dev/null
+d8_case D1 reset-executing reset-executing D1
+run shimmed log D1 1 EXECUTOR DONE "no grab armed"; assert_eq "$CODE" "0" "with nothing armed the shimmed writer writes"
+rm -f "$SB/grab.run"; rm -rf "$SB/shim" plans/D1 plans/D1.plan.md
 
 t "claim-lib.sh refuses to load without plan-lib.sh"
 run "$BASH" -c 'set -euo pipefail; . "$1/claim-lib.sh"; echo loaded' _ "$SHARED"

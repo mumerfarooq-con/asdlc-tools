@@ -10,6 +10,7 @@
 #                                           line is "[asdlc] Human review: hunks <h>, ... at <sha40>", else exit 1
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 die2() { echo "review-record: $*" >&2; exit 2; }
 # asdlc_need_key and asdlc_need_dir (review-lib.sh) report through die2.

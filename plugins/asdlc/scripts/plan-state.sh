@@ -42,8 +42,11 @@
 #   plan-state.sh release <plan>             # drop this session's claim (only the session that holds it)
 #   plan-state.sh force-release <plan>       # HUMAN ONLY, never pre-approved: drop any claim (dead, live, other host, legacy)
 #   plan-state.sh claimed <plan>             # read-only: not claimed | mine | live <label> <host> | dead <label> | other-host <label> <host>
-#   plan-state.sh holds-build                # read-only: one line "<ID> mine|live|other-host <label> <host>" per build claim held
+#   plan-state.sh holds-build                # read-only: one line "<ID> mine|live|other-host|unknown <label> <host>" per build claim held
 # <plan> is a path, or a bare ticket id (no '/', not ending .md) meaning ./plans/<ID>.plan.md.
+# Called from inside a plan worktree (<MAIN>/.worktrees/<id>, run-state.sh start-branch), every command
+# first moves to the main checkout <MAIN> (asdlc_home_from_plan_tree, worktree-lib.sh; 1.15.0), so a
+# relative plan path and ./plans are the main checkout's, wherever the session's directory was left.
 #
 # Claims (parallel builds, D-P4). A claim says one Claude Code session is building (build) or
 # planning (plan) a plan, so two sessions in one checkout never write the same plan. It is the
@@ -120,18 +123,27 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/claim-lib.sh"     # sources session-lib.sh
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ...}"
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
-# not known dead (mine, live, or on another host). Read-only. Used by the review cap and the
-# one-build-per-checkout guard.
+# not known dead (mine, live, or on another host). Read-only. Used by the review cap
+# (review-queue.sh) and test-env.sh write; the one-build-per-checkout guard that also used it went in
+# 1.15.0, and no command pre-approves it. A lock with no record yet (unknown while younger than the
+# grace: a claim being written, or a crash between its mkdir and its record) may be a build, so it is
+# listed too, as "<ID> unknown unknown unknown": the cap counts it as another session's build
+# (fail closed) instead of missing it. A record that does not parse (CL_MALFORMED, unknown at any
+# age until a human clears it) is not listed.
 if [ "$cmd" = holds-build ]; then
   [ "$#" -eq 1 ] || die 2 "usage: plan-state.sh holds-build"
   HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
   hb_line() {
-    [ "$CL_PURPOSE" = build ] || return 0
-    case "$CL_STATE" in mine|live|other-host) echo "$1 $CL_STATE $CL_LABEL $CL_HOST" ;; esac
+    case "$CL_STATE" in
+      unknown) if [ "${CL_MALFORMED:-0}" = 0 ]; then echo "$1 unknown ${CL_LABEL:-unknown} ${CL_HOST:-unknown}"; fi ;;
+      mine|live|other-host) if [ "$CL_PURPOSE" = build ]; then echo "$1 $CL_STATE $CL_LABEL $CL_HOST"; fi ;;
+    esac
+    return 0
   }
   claim_each hb_line plans    # refuses (2) a symlinked plans
   exit 0
@@ -156,8 +168,13 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
   # From a linked worktree the plans may be in the main checkout (plans/ is not in git): search both,
   # the main checkout first. A plan with the same name in both (plans/ tracked in git, so the worktree
   # holds its own copy) counts once, as the main checkout's copy; different names stay different plans.
+  # Called from a plan worktree, the script already works in the main checkout (asdlc_home_from_plan_tree
+  # above): both are still searched, as from any linked worktree, and the paths printed are absolute.
   fb_dirs=(plans); fb_linked=0
-  if asdlc_linked_worktree; then
+  if [ -n "$ASDLC_FROM_PLAN_TREE" ]; then
+    fb_linked=1
+    fb_dirs=("$(pwd -P)/plans" "$ASDLC_FROM_PLAN_TREE/plans")
+  elif asdlc_linked_worktree; then
     fb_linked=1
     [ ! -L "$ASDLC_MAIN_CHECKOUT/plans" ] || die 2 "refusing: the main checkout's plans is a symbolic link"
     fb_dirs=("$ASDLC_MAIN_CHECKOUT/plans" "$(pwd -P)/plans")
@@ -199,7 +216,10 @@ case "$plan" in
      plan="./plans/$plan.plan.md" ;;
 esac
 
-# Every writer of the plan: refused while another session holds its claim live.
+# Every writer of the plan: refused while another session holds its claim live. Each one also calls
+# claim_guard_final (D8, claim-lib.sh) right before the mv that replaces the plan, with its temp file
+# in the global otmp: stamp and log here, set and reset-executing in plan-lib.sh (write_field,
+# restore_approved), replan before its mv -f. That narrows the window to the moment before the mv.
 case "$cmd" in stamp|set|reset-executing|log|replan) claim_guard ;; esac
 
 case "$cmd" in
@@ -358,6 +378,7 @@ case "$cmd" in
       printf 'updated: %s\n' "$now"
       printf '%s\n' '-->'
       cat "$btmp"; } > "$otmp"
+    claim_guard_final   # D8: the claim afresh, right before the mv (exit 10 leaves the plan as it was)
     mv "$otmp" "$plan"
     echo "stamped $plan (pending, sha256:${h:0:12}…)"
     ;;
@@ -471,6 +492,7 @@ case "$cmd" in
     { cat "$plan"
       if [ -n "$(tail -c1 "$plan")" ]; then echo; fi
       printf -- '- Task %s: %s %s — %s\n' "$lg_task" "$lg_role" "$lg_verd" "$lg_note"; } > "$otmp"
+    claim_guard_final   # D8
     mv "$otmp" "$plan"
     echo "logged Task $lg_task: $lg_role $lg_verd"
     ;;
@@ -495,6 +517,7 @@ case "$cmd" in
       die 2 "refusing: $plan is executing — wait for the run, or 'run-state.sh reset-executing' after a crash"
     fi
     prev="${plan%.plan.md}.plan.prev.md"
+    claim_guard_final   # D8
     mv -f "$plan" "$prev"
     echo "moved $plan to $prev; the next planning run will re-plan it, reusing the answers in $prev"
     ;;

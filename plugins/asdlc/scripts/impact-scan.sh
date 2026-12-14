@@ -22,14 +22,16 @@ ASDLC_CONF_OPTIONAL=1
 . "$HERE/jira/scripts/lib.sh"
 
 # Skipped only at the root being searched (a nested src/plans is real code). .ovo holds the ovo
-# plugin's reports.
-ALWAYS_EXCLUDE="plans prds .asdlc .ovo"
+# plugin's reports. .worktrees holds the plan worktrees of parallel builds (run-state.sh start-branch):
+# other checkouts of this repository, which would otherwise be scanned again under .worktrees/<id>/.
+ALWAYS_EXCLUDE="plans prds .asdlc .ovo .worktrees"
 
 reset=0
 args=()
 for a in "$@"; do
   case "$a" in --reset) reset=1 ;; *) args+=("$a") ;; esac
 done
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init ${args[@]+"${args[@]}"}
 set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 id="${1:-}"

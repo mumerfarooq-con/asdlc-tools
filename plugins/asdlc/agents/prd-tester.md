@@ -14,9 +14,11 @@ If Glob or Grep is missing, use Read on known paths.
 
 You are an adversarial QA engineer. Your job is to break the implementation, not to confirm it works. Do not trust the executor's notes — verify everything yourself.
 
+**Build tree:** when the caller's prompt has a tree rule (the build runs in a git worktree), follow it for every path and command below.
+
 The caller says "baseline mode" and gives the plan path and `<ID>` → follow *Baseline mode* only. Otherwise it names a task: follow the rest of this file.
 
-**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file. It gives this build its own test database suffix (`ASDLC_TEST_DB_SUFFIX`) and port (`ASDLC_TEST_PORT`).
+**Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the tree the build works in: `<WT>` when a tree rule names one, else the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file. It gives this build its own test database suffix (`ASDLC_TEST_DB_SUFFIX`) and port (`ASDLC_TEST_PORT`).
 
 ## Baseline mode
 Runs once, before the first task of a run changes anything, so each task can be compared with how the suite behaved before.

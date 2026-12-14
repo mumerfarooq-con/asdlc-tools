@@ -25,6 +25,7 @@
 # back and exits 3 with the same NOT MOVED line when the ticket is not in <target>.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 MODE=rest
@@ -46,8 +47,9 @@ if [ "$MODE" = args ]; then
 fi
 
 if [ "$MODE" = vargs ]; then
-  mcp_request_load "plans/$KEY/.mcp/request.json" "MCP request for $KEY" transition "with jira-transition.sh --mcp-args $KEY" "$KEY" || asdlc_die "$MCP_WHY"
-  jq -nc --arg t "mcp__${MCP_SERVER}__getJiraIssue" --arg c "$(asdlc_mcp_cloud)" --arg k "$KEY" --slurpfile r "plans/$KEY/.mcp/request.json" \
+  mcp_ticket_slot "$KEY" || { echo "$MCP_WHY" >&2; exit 2; }     # this session's request: plans/<KEY>/.mcp/<session>
+  mcp_request_load "$MCP_DIR/request.json" "MCP request for $KEY" transition "with jira-transition.sh --mcp-args $KEY" "$KEY" || asdlc_die "$MCP_WHY"
+  jq -nc --arg t "mcp__${MCP_SERVER}__getJiraIssue" --arg c "$(asdlc_mcp_cloud)" --arg k "$KEY" --slurpfile r "$MCP_DIR/request.json" \
     '{tool: $t, args: {cloudId: $c, issueIdOrKey: $k, fields: $r[0].calls.getJiraIssue.fields, responseContentFormat: "markdown", updateHistory: false}}'
   exit 0
 fi

@@ -1,7 +1,7 @@
 ---
 description: After a PR merges, move its ticket to Testing and clean up its worktree, branch and test databases
 argument-hint: "[PR ids or ticket keys] [what to do next, e.g. 'then run jira-run']"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)
 ---
 
 # /asdlc:merged
@@ -54,7 +54,7 @@ Run for each merged source branch.
    - Tracked changes (`git -C <wt> status --porcelain --untracked-files=no`) → leave the worktree, report the files.
    - Untracked files other than environment symlinks (a linked virtualenv or env file) and tool caches → list them and ask before removing; they can be plans, inputs or review reports with no other copy.
    - Never remove the worktree this command is running in (the current directory is inside it). Report it, and tell me to remove it from the main checkout.
-   - Otherwise remove the environment symlinks the worktree was given (only symlinks, never a tracked path), then `git worktree remove <wt>`.
+   - Otherwise, first clear its test env file: `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear --tree <wt>`, before the worktree is gone. It removes `<wt>/.asdlc/test.env` only when no live build owns it. Exit 10 (another session's live build owns it) or 2 → leave the worktree and report what it says. Then remove the environment symlinks the worktree was given (only symlinks, never a tracked path), then `git worktree remove <wt>`.
 2. **Main checkout on the merged branch:** with no tracked changes, `git switch <dest>` and `git merge --ff-only origin/<dest>`. With tracked changes, leave it and report.
 3. **Local branch:** delete it with `git branch -D <branch>` (plain `-d` refuses when it compares against a HEAD that lacks the merge) when either holds:
    - `git merge-base --is-ancestor <branch> origin/<dest>` (a merge commit or fast-forward);

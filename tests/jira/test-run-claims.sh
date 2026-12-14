@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # run-state.sh with claims (parallel builds S1 Task 2): run registration, the version-2 sentinel and
-# the legacy lock, unlock/status/force-unlock, both reset-executing forms, the start-branch guard and
-# next-slice on a claimed plan. Synthetic sessions only, as in test-claims.sh: every call sets its own
-# CLAUDE_PID and CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); other live sessions are
+# the legacy lock, unlock/status/force-unlock (and, from 1.15.0, unlock's executing-claim and
+# release-first rules), both reset-executing forms, start-branch with claims and next-slice on a claimed
+# plan. Synthetic sessions only, as in test-claims.sh: every call sets its own CLAUDE_PID and
+# CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); other live sessions are
 # "holder" processes (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`.
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"
@@ -214,7 +215,9 @@ assert_contains "$OUT" "reset X2: executing -> approved"; assert_contains "$OUT"
 [ ! -e plans/X2/.run.lock ] && ok || nok "X2's dead claim left"
 assert_contains "$OUT" "reset X3: executing -> approved"
 assert_contains "$OUT" "reset X4: executing -> approved"
-run as_a ps_ claimed X4; assert_eq "$OUT" "mine" "the caller's own claim is kept"
+assert_contains "$OUT" "X4: released this session's claim" "the caller's own claim on a plan it reset is released (1.15.0, F5)"
+run as_a ps_ claimed X4; assert_eq "$OUT" "not claimed" "no claim left on X4"
+assert_not_contains "$OUT" "X2: released this session's" "a dead claim is not reported as this session's"
 for k in X2 X3 X4; do assert_eq "$(ps_ check "plans/$k.plan.md" 2>/dev/null)" "RUNNABLE" "$k"; done
 assert_eq "$(ps_ get plans/X1.plan.md status)" "executing" "X1 still executing"
 
@@ -235,33 +238,35 @@ sed 's/^Do it\.$/Do something else./' plans/Y4.plan.md > "$SB/y4" && mv "$SB/y4"
 run as_a ps_ reset-executing Y4; assert_eq "$CODE" "11" "changed plan"
 [ -d plans/Y4/.run.lock ] && ok || nok "the claim went although nothing was reset"
 
-# ---- start-branch: one build per checkout ----------------------------------------------------------
+# ---- start-branch: plan worktrees (1.15.0) retire the one-build-per-checkout guard (exit 18) --------
 
-t "start-branch refuses (18) while another session holds a build claim on a different plan"
+t "start-branch builds in a worktree while another session holds a build claim on a different plan (18 retired)"
 git_sandbox; plan S1; plan S9
 as_b ps_ claim S9 build >/dev/null
+main_sha="$(git rev-parse HEAD)"
 run as_a rs_ start-branch plans/S1.plan.md "do it"
-assert_eq "$CODE" "18" "exit"; assert_contains "$ERR" "another session is building in this checkout: S9 ($LABEL_B"
-assert_contains "$ERR" "1.15.0"
-assert_eq "$(branch_now)" "main" "nothing checked out"; assert_eq "$(ps_ get plans/S1.plan.md branch)" "" "nothing recorded"
-t "start-branch: an other-host build claim counts; a plan claim and a dead build claim do not"
+assert_eq "$CODE" "0" "exit"; assert_not_contains "$ERR" "another session is building" "no guard"
+assert_eq "$OUT" "feature/S1-do-it
+WORKTREE $SB/.worktrees/S1" "the branch and its worktree"
+assert_eq "$(branch_now)/$(git rev-parse HEAD)" "main/$main_sha" "the main checkout is untouched"
+assert_eq "$(ps_ get plans/S1.plan.md branch)" "feature/S1-do-it" "recorded"
+t "start-branch: an other-host build claim, a plan claim and a dead build claim do not block either"
 rec_set plans/S9/.run.lock/owner host elsewhere.example; rec_del plans/S9/.run.lock/owner machine
-run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "18" "other host"
+plan S6; run as_a rs_ start-branch plans/S6.plan.md "do it"; assert_eq "$CODE" "0" "other host"
 as_a ps_ force-release S9 >/dev/null
 as_b ps_ claim S9 plan >/dev/null
-run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "0" "a plan (planning) claim does not block"
-git checkout -q main
+plan S7; run as_a rs_ start-branch plans/S7.plan.md "do it"; assert_eq "$CODE" "0" "a plan (planning) claim"
 as_b ps_ release S9 >/dev/null; as_b ps_ claim S9 build >/dev/null; rec_set plans/S9/.run.lock/owner pid "$DEAD"
 plan S2
-run as_a rs_ start-branch plans/S2.plan.md "do it"; assert_eq "$CODE" "0" "a dead build claim does not block"
-git checkout -q main; as_a ps_ force-release S9 >/dev/null
+run as_a rs_ start-branch plans/S2.plan.md "do it"; assert_eq "$CODE" "0" "a dead build claim"
+as_a ps_ force-release S9 >/dev/null
+assert_eq "$(branch_now)/$(git rev-parse HEAD)" "main/$main_sha" "the main checkout is still untouched"
 
 t "start-branch ignores the caller's own claims (on this plan and on another)"
 plan S3; plan S4
 as_a ps_ claim S3 build >/dev/null; as_a ps_ claim S4 build >/dev/null
 run as_a rs_ start-branch plans/S3.plan.md "mine"; assert_eq "$CODE" "0" "exit"
-assert_eq "$OUT" "feature/S3-mine" "branch"
-git checkout -q main
+assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "feature/S3-mine" "branch"
 as_a ps_ release S3 >/dev/null; as_a ps_ release S4 >/dev/null
 
 t "start-branch refuses (10) a plan another session claims live, before any git step"
@@ -314,7 +319,8 @@ claim U1 - being-written unknown unknown
 claim U2 - dead unknown unknown" "the whole status"
 run as_a ps_ holds-build; assert_eq "$OUT" "A1 mine $LABEL_A $HOST
 B1 live $LABEL_B $HOST
-O1 other-host $LABEL_B elsewhere.example" "holds-build"
+O1 other-host $LABEL_B elsewhere.example
+U1 unknown unknown unknown" "holds-build (m5: a lock being written may be a build; a dead one is not)"
 rm -rf plans/X1
 
 t "D4: a malformed claim or registration is reported unreadable, never reaped, reset or released"
@@ -347,5 +353,114 @@ else
   echo "  note: no machine id on this host; skipped"
 fi
 as_b rs_ unlock >/dev/null 2>&1; rm -rf plans/.runs/dddd4444-test-session-d plans/O1/.run.lock
+
+# ---- 1.15.0 (S2 Task 3): unlock keeps an executing claim (D1) and releases before it refuses (D2) ----
+printf '#!/bin/sh\nexit 1\n' > "$FIFO_DIR/probe"; chmod +x "$FIFO_DIR/probe"   # every port free: no lsof
+te_() { ASDLC_PORT_PROBE="$FIFO_DIR/probe" "$BASH" "$SHARED/test-env.sh" "$@"; }
+ENVF=.asdlc/test.env
+
+t "D1: unlock keeps the claim of a plan still executing, and its test env file; its other claims go"
+git_sandbox
+as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null
+executing E1; plan R1; plan R2; plan B1
+as_a ps_ claim E1 build >/dev/null; as_a ps_ claim R1 build >/dev/null; as_a ps_ claim R2 plan >/dev/null
+as_b ps_ claim B1 build >/dev/null
+run as_a te_ write E1; assert_eq "$CODE" "0" "E1's test env file written"
+assert_eq "$(sed -n 's/^ASDLC_RUN_KEY=//p' "$ENVF")" "E1" "the file is E1's"
+run as_a rs_ unlock "$LABEL_A"
+assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "kept the claim on E1: still executing (finish or reset it)"
+assert_contains "$OUT" "released R1"; assert_contains "$OUT" "released R2"; assert_contains "$OUT" "unlocked (run $LABEL_A)"
+assert_not_contains "$OUT" "released E1"
+assert_not_contains "$OUT$ERR" "cleared" "no test env file cleared: R1's claim records no tree, and the main checkout's file is E1's run"
+run as_a ps_ claimed E1; assert_eq "$OUT" "mine" "E1's claim is still this session's"
+assert_eq "$(ps_ get plans/E1.plan.md status)" "executing" "E1 still executing"
+assert_eq "$(sed -n 's/^ASDLC_RUN_KEY=//p' "$ENVF" 2>/dev/null)" "E1" "E1's test env file stays (R1's release did not clear it)"
+[ ! -e plans/R1/.run.lock ] && [ ! -e plans/R2/.run.lock ] && ok || nok "a claim of a plan not executing was kept"
+[ -d plans/B1/.run.lock ] && [ -f "$(reg "$SID_B")" ] && ok || nok "A's unlock touched B's run"
+[ ! -e "plans/.runs/$SID_A" ] && ok || nok "A's registration left"
+run as_b ps_ reset-executing E1; assert_eq "$CODE" "10" "the kept claim keeps another session's reset-executing off E1"
+t "D1: this session's own executing claim from before a resume is kept too"
+rec_set plans/E1/.run.lock/owner pid "$DEAD"
+run as_a rs_ unlock; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "kept the claim on E1: still executing"
+[ -d plans/E1/.run.lock ] && ok || nok "the resumable executing claim was released"
+rec_set plans/E1/.run.lock/owner pid "$$"
+t "D1: a build claim that is not executing has its test env file cleared, then is released"
+as_a ps_ release E1 >/dev/null; as_a te_ clear >/dev/null
+plan R3; as_a ps_ claim R3 build >/dev/null
+run as_a te_ write R3; assert_eq "$CODE" "0" "R3's test env file written"
+run as_a rs_ unlock; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "cleared $SB/$ENVF (R3)"; assert_contains "$OUT" "released R3"
+[ ! -e "$ENVF" ] && ok || nok "R3's test env file left"
+[ ! -e plans/R3/.run.lock ] && ok || nok "R3's claim left"
+t "unlock clears a build's test env file in the plan worktree its claim records; the main checkout's stays"
+git worktree add -q -b wt-w1 "$SB/.worktrees/W1" 2>/dev/null; WTW="$SB/.worktrees/W1"
+plan W1; plan W2; as_a ps_ claim W1 build >/dev/null; as_a ps_ claim W2 build >/dev/null
+run as_a te_ write W1 --tree "$WTW"; assert_eq "$CODE" "0" "W1's file written in its worktree"
+run as_a te_ write W2; assert_eq "$CODE" "0" "W2's file written in the main checkout"
+as_a rs_ lock >/dev/null
+run as_a rs_ unlock; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "cleared $WTW/$ENVF (W1)" "W1's file cleared in the worktree"
+assert_contains "$OUT" "cleared $SB/$ENVF (W2)" "W2's file cleared in the main checkout"
+assert_contains "$OUT" "released W1"; assert_contains "$OUT" "released W2"
+[ ! -e "$WTW/$ENVF" ] && [ ! -e "$ENVF" ] && ok || nok "a test env file was left"
+plan W3; as_a ps_ claim W3 build >/dev/null
+run as_a te_ write W3 --tree "$WTW"; assert_eq "$CODE" "0"
+printf 'ASDLC_RUN_KEY=Z9\n' > "$ENVF"
+run as_a rs_ unlock; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "cleared $WTW/$ENVF (W3)" "the worktree's file cleared"
+assert_eq "$(cat "$ENVF")" "ASDLC_RUN_KEY=Z9" "the main checkout's file of another run is not touched"
+rm -f "$ENVF"; git worktree remove --force "$WTW"
+
+t "D2: a registration unlock must refuse (2) still releases this session's claims first"
+as_a rs_ lock >/dev/null; plan G1; plan G2
+as_a ps_ claim G1 build >/dev/null; as_a ps_ claim G2 plan >/dev/null; as_a ps_ claim E1 build >/dev/null
+rec_set "$(reg "$SID_A")" pid "$PID_C"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of "$PID_C")"
+cp "$(reg "$SID_A")" "$SB/reg.before"
+run as_a rs_ unlock "$LABEL_A"
+assert_eq "$CODE" "2" "still refused"; assert_contains "$ERR" "refusing: this session's run registration belongs to"
+assert_contains "$OUT" "released G1"; assert_contains "$OUT" "released G2"; assert_not_contains "$OUT" "unlocked"
+[ ! -e plans/G1/.run.lock ] && [ ! -e plans/G2/.run.lock ] && ok || nok "a refused unlock left this session's claims held"
+assert_contains "$OUT" "kept the claim on E1" "an executing claim is still kept"
+cmp -s "$(reg "$SID_A")" "$SB/reg.before" && ok || nok "the other process's registration changed"
+t "D2: an unreadable registration, and a registration path that is not a directory, release first too"
+as_a ps_ claim G1 build >/dev/null; printf 'garbage\n' > "$(reg "$SID_A")"
+run as_a rs_ unlock; assert_eq "$CODE" "2" "unreadable: refused"; assert_contains "$ERR" "cannot read"
+[ ! -e plans/G1/.run.lock ] && ok || nok "claim left behind an unreadable registration"
+rm -rf "plans/.runs/$SID_A"; ln -s "$SB" "plans/.runs/$SID_A"; as_a ps_ claim G1 build >/dev/null
+run as_a rs_ unlock; assert_eq "$CODE" "2" "symlinked registration: refused"; assert_contains "$ERR" "not a plain directory"
+[ ! -e plans/G1/.run.lock ] && ok || nok "claim left behind a symlinked registration"
+rm "plans/.runs/$SID_A"
+t "D2: another session's run id still refuses before anything is released"
+as_a rs_ lock >/dev/null; as_a ps_ claim G1 build >/dev/null
+run as_a rs_ unlock "$LABEL_B"; assert_eq "$CODE" "2" "refused"; assert_contains "$ERR" "is not this session's run"
+[ -d plans/G1/.run.lock ] && [ -f "$(reg "$SID_A")" ] && ok || nok "a wrong run id released something"
+as_a rs_ unlock >/dev/null 2>&1; as_a ps_ release E1 >/dev/null; as_b rs_ unlock >/dev/null 2>&1
+
+t "F5: unlock keeps an executing claim; this session's run-state.sh reset-executing then resets the plan and releases it"
+git_sandbox
+executing R8; as_b ps_ claim R8 build >/dev/null          # another session's build of another plan: untouched
+plan R9; as_a ps_ claim R9 build >/dev/null; as_a ps_ set plans/R9.plan.md status executing >/dev/null
+run as_a te_ write R9; assert_eq "$CODE" "0" "R9's test env file written"
+as_a rs_ lock >/dev/null
+run as_a rs_ unlock; assert_contains "$OUT" "kept the claim on R9: still executing" "unlock keeps R9's claim"
+run as_a ps_ holds-build; assert_contains "$OUT" "R9 mine" "the kept claim counts as a build"
+run as_b rs_ reset-executing; assert_contains "$OUT" "skipped R9: another session holds its claim live" "another session's reset stays off it"
+assert_contains "$OUT" "reset R8: executing -> approved" "B resets its own R8"
+assert_contains "$OUT" "R8: released this session's claim" "and releases its own claim on it"
+run as_a rs_ reset-executing; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "reset R9: executing -> approved" "the plan is reset"
+assert_contains "$OUT" "cleared $SB/$ENVF (R9)" "its test env file is cleared first"
+assert_contains "$OUT" "R9: released this session's claim" "then the claim is released"
+run as_a ps_ claimed R9; assert_eq "$OUT" "not claimed" "no claim left"
+run as_a ps_ holds-build; assert_not_contains "$OUT" "R9" "holds-build no longer lists it, so the review cap does not count it"
+[ ! -e "$ENVF" ] && ok || nok "R9's test env file left"
+assert_eq "$(ps_ check plans/R9.plan.md 2>/dev/null)" "RUNNABLE" "R9 is runnable again"
+t "F5: plan-state.sh reset-executing <plan> (implement-prd's mid-build form) still keeps this session's claim"
+as_a ps_ claim R9 build >/dev/null; as_a ps_ set plans/R9.plan.md status executing >/dev/null
+run as_a ps_ reset-executing R9; assert_eq "$CODE" "0" "exit"
+run as_a ps_ claimed R9; assert_eq "$OUT" "mine" "kept"
+as_a ps_ release R9 >/dev/null
 
 finish
