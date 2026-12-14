@@ -1078,6 +1078,7 @@ assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.1]' "the CHANGELOG has 1
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.12.2]' "the CHANGELOG has 1.12.2"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.13.0]' "the CHANGELOG has 1.13.0"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.14.0]' "the CHANGELOG has 1.14.0"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" '## [1.14.1]' "the CHANGELOG has 1.14.1"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" '**`bb-open-pr.sh --from-mcp` now needs `<source-branch>`**' "the CHANGELOG names the bb-open-pr --from-mcp break"
 # 1.12.1: an MCP transition is verified by reading the status back (issue #21 item 3).
 JT="$(sed -n '/^- Transition (step 2/,/^- Comment with a mention/p' "$P/commands/jira-run.md")"
@@ -1304,4 +1305,14 @@ assert_contains "$ts" 'the line `Test env: <ASDLC_RUN_KEY>, port <ASDLC_TEST_POR
 assert_contains "$ts" '`<port>` is its `ASDLC_TEST_PORT`: pass it as the dev server'"'"'s port argument' "the UI is served on ASDLC_TEST_PORT, as an argument"
 assert_contains "$ts" 'never as a variable prefix, and screenshot only that port.' "never a prefix; screenshots on that port only"
 assert_contains "$(cat "$SHARED/test-env.sh")" '#   and a fourth, "warn: ...", when another build claim is held in this checkout' "test-env.sh documents the baseline warning"
+
+t "1.14.1: the EXIT trap's temp variables are never declared local without a value; the guide says the file is data"
+# plan-lib.sh's EXIT trap reads $otmp and $btmp under set -u. A bare `local otmp` in a function leaves
+# the variable unset while a die inside it runs the trap, which then aborts ("unbound variable") and
+# turns the die's exit code into 1. So every local declaration of either gives it a value.
+hits="$(grep -rnIE '^[[:space:]]*(local|declare|typeset)([[:space:]]+[^;#]*)?[[:space:]][ob]tmp([[:space:];]|$)' "$ROOT/plugins" || true)"
+assert_eq "$hits" "" "a bare local otmp or btmp (write otmp=\"\")"
+assert_eq "$(grep -cE '^[[:space:]]*local[^;#]*[[:space:]]otmp=""' "$SHARED/claim-lib.sh")" "3" "the three claim-lib writers that set otmp late start it empty"
+assert_contains "$(cat "$P/jira/README.md")" 'The file is data. Never `source` it (or `.` it) in a shell, and never `include` it from a Makefile:' "the Jira guide says the test env file is never sourced"
+assert_contains "$(cat "$P/jira/README.md")" 'Never put credentials in `TEST_ENV`.' "the Jira guide says no credentials in TEST_ENV"
 finish

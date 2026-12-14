@@ -446,7 +446,8 @@ DB_TEST_NAME=app_test_proj_142
 - `ASDLC_TEST_DB_SUFFIX` is `_` and that id in lower case, with every character outside `[a-z0-9_]` made `_`.
 - `ASDLC_TEST_PORT` is in 8100-8899. A hash of the id picks the first port to try. A port another
   build's claim records, or one something listens on, is skipped. The port is also recorded in the
-  plan's claim.
+  plan's claim. The pick is best effort: two builds that write at the same moment can still pick
+  the same port, and a listener `lsof` cannot see (another user's, or one on IPv6 only) is missed.
 - Then one line per `TEST_ENV` pair. `TEST_ENV` in `.asdlc/jira.conf` is one line of space-separated
   `NAME=template` pairs, for example `TEST_ENV=DB_TEST_NAME=app_test{suffix} DEV_URL=http://localhost:{port}`.
   A template is literal text plus `{key}`, `{suffix}` and `{port}`. A name matches `^[A-Z][A-Z0-9_]*$`
@@ -454,14 +455,25 @@ DB_TEST_NAME=app_test_proj_142
   `HOME`, `SHELL`, `IFS` and `ASDLC_*` are refused. A template may not hold `$`, a backtick, a quote,
   a backslash or a control character. Values are never sourced or evaluated. `jira-setup.sh check`
   reports a bad pair, and a build with one stops before its baseline.
+- Never put credentials in `TEST_ENV`. `test-env.sh show` prints the file, and the file is readable
+  by every user on the machine.
+- Use `{suffix}`, not `{key}`, in database names, as `ASDLC_TEST_DB_SUFFIX` does. Different ids can
+  still map to the same suffix (`PROJ-12` and `proj_12` both give `_proj_12`), and PostgreSQL and MySQL
+  cut a name at 63 and 64 characters, so keep the prefix short.
+
+The file is data. Never `source` it (or `.` it) in a shell, and never `include` it from a Makefile:
+read it line by line, as the recipes below do.
 
 Nothing exports these variables. Claude Code asks before any command with a variable prefix, so no
 agent runs `NAME=value <cmd>`, `env` or `export`, and an unattended run would be refused. Your
 project's own test settings read the file. Each recipe below reads it only when it exists, so
 outside a build nothing changes. Without a recipe, builds use your usual test database and port, as
-before. The file is kept out of git through `.git/info/exclude` (`.asdlc/jira.conf` stays committed).
+before. The file, and the temp file it is written through, are kept out of git through
+`.git/info/exclude` (`.asdlc/jira.conf` stays committed).
 A crashed build leaves its file behind. The next build replaces it, and `test-env.sh clear` removes
-it once no live build owns it.
+it once no live build owns it. A `.asdlc/test.env` that test-env.sh did not write (one without a
+single well-formed `ASDLC_RUN_KEY` line) is never replaced or removed: `write` and `clear` refuse it
+and leave it as it is.
 
 `jira-setup.sh check` says whether your test settings read the file. It looks for the text
 `.asdlc/test.env`, `ASDLC_TEST_DB_SUFFIX` or `ASDLC_TEST_PORT` in your settings, `conftest.py`,
