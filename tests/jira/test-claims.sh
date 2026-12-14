@@ -473,6 +473,32 @@ mk_owner P1 'garbage'
 run as_a drv setport plans/P1.plan.md 8200; assert_eq "$OUT/$(cat plans/P1/.run.lock/owner)" "rc=10 plan=caller-plan/garbage" "unknown: 10"
 rm -rf plans/P1
 
+t "a die inside a claim-lib writer keeps its exit code: the EXIT trap reads an initialised otmp (1.14.1)"
+# claim_set_port dies 2 (claim_state) when the lock is swapped for a symbolic link after it was
+# claimed. A bare `local otmp` left the variable unset, so plan-lib.sh's trap aborted under set -u
+# ("otmp: unbound variable") and the exit code became 1. Run under every bash found: this one,
+# /bin/bash, and a bash 4 or later (Linux CI; Homebrew on macOS), where an unset local is the rule.
+mk Q1; as_a ps_ claim Q1 build >/dev/null
+mv plans/Q1/.run.lock "$SB/q1-lock.real"; ln -s "$SB/q1-lock.real" plans/Q1/.run.lock
+bashes=""; bash4=""
+for b in "$BASH" /bin/bash "$(command -v bash 2>/dev/null || true)" /opt/homebrew/bin/bash /usr/local/bin/bash; do
+  [ -n "$b" ] && [ -x "$b" ] || continue
+  case " $bashes " in *" $b "*) continue ;; esac
+  bashes="$bashes $b"
+  v="$("$b" -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null || true)"
+  case "$v" in ''|*[!0-9]*) ;; *) if [ "$v" -ge 4 ]; then bash4="$bash4 $b"; fi ;; esac
+  run env CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" ASDLC_LIBDIR="$SHARED" "$b" "$SB/drv.sh" setport plans/Q1.plan.md 8123
+  assert_eq "$CODE" "2" "exit 2, not 1 (under $b, bash $v)"
+  assert_not_contains "$ERR" "unbound variable" "the trap ran clean (under $b)"
+  assert_contains "$ERR" "is not a plain directory" "the die's own message (under $b)"
+done
+if [ -z "$bash4" ]; then
+  echo "  note: SKIPPED the bash 4+ run of the otmp trap case: no bash 4 or later found (tried \$BASH, /bin/bash, command -v bash, /opt/homebrew/bin/bash, /usr/local/bin/bash); ran under:$bashes"
+fi
+rm plans/Q1/.run.lock; mv "$SB/q1-lock.real" plans/Q1/.run.lock
+assert_eq "$(rec Q1 session)" "$SID_A" "the claim is untouched"
+as_a ps_ release Q1 >/dev/null; rm -rf plans/Q1 plans/Q1.plan.md
+
 t "claim_each: every plan claim once, in order; symbolic links and odd lock paths skipped; plan kept"
 rm -rf plans; mkdir plans
 for k in E1 E2 E3; do mk "$k"; done

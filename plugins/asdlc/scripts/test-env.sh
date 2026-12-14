@@ -22,11 +22,14 @@
 #   (asdlc_test_env_check). No jira.conf (a standalone implement-prd) means the three lines only.
 #
 # write: `plan-state.sh claimed <plan>` must print mine and the claim's purpose must be build, else
-#   exit 10. Refuses (exit 10) when the tree's file names a different run whose build claim another
-#   session holds live. Picks the port, adds .asdlc/test.env to <git-common-dir>/info/exclude once
-#   (.asdlc/jira.conf is committed, so .asdlc/ itself is not ignored), records the port in this
-#   session's claim record (claim_set_port in claim-lib.sh), then writes the file atomically (a
-#   temp file in <tree>/.asdlc, then mv). Prints three lines:
+#   exit 10. Refuses (exit 2) when the tree already has a file without one well-formed
+#   ASDLC_RUN_KEY line (this script did not write it), and (exit 10) when the file names a different
+#   run whose build claim another session holds (as clear below counts it); the file is left as it
+#   is. Picks the port, adds .asdlc/test.env and .asdlc/.test.env.tmp.* to
+#   <git-common-dir>/info/exclude, each once (.asdlc/jira.conf is committed, so .asdlc/ itself is
+#   not ignored), records the port in this session's claim record (claim_set_port in claim-lib.sh),
+#   then writes the file atomically (a temp file in <tree>/.asdlc, made mode 0644, then mv). Prints
+#   three lines:
 #     path: <tree>/.asdlc/test.env
 #     key: <id>
 #     port: <port>
@@ -36,7 +39,8 @@
 #   and test-config files for .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT). Both builds
 #   would then share one test database and port. The warning changes nothing.
 # clear: removes the file when its ASDLC_RUN_KEY names a plan whose build claim this session holds,
-#   or when no build claim held by a live session (or one on another host) names it. Otherwise it
+#   or when no build claim held by a live session (or one on another host) names it. A claim whose
+#   record cannot be read (unknown, CL_MALFORMED=1) counts as another session's build. Otherwise it
 #   leaves the file and says whose it is (exit 10). A build claim on plan <ID> names a key equal to
 #   <ID>, to that plan's report id, or of the form <ID>-s<k>. Prints "cleared <path> (<key>)", or
 #   "nothing to clear: no <path>".
@@ -47,9 +51,9 @@
 # Port: a stable hash of the id (POSIX cksum) picks the start in 8100-8899. From there, stepping by
 # one and wrapping inside the range, it skips every port recorded ("port: <n>") in another build
 # claim in this checkout (this session's on another plan, another live session's, or one on
-# another host; dead claims do not count) and every port something listens on: lsof -nP
-# -iTCP:<port> -sTCP:LISTEN when lsof exists, else a bash /dev/tcp connect to 127.0.0.1 (no network,
-# no nc). After 800 ports it gives up (exit 2). A test seam: ASDLC_PORT_PROBE, when it names an
+# another host; dead claims do not count, and an unreadable record has no port to read) and every
+# port something listens on: lsof -nP -iTCP:<port> -sTCP:LISTEN when lsof exists, else a bash
+# /dev/tcp connect to 127.0.0.1 (no network, no nc). After 800 ports it gives up (exit 2). A test seam: ASDLC_PORT_PROBE, when it names an
 # executable file, replaces the probe (called with the port; exit 0 = in use).
 #
 # Exit codes: 0 done; 1 show found no file; 10 write without this session's build claim, or a file
@@ -114,9 +118,12 @@ te_file_key() {
 
 # --- claims (claim_each in claim-lib.sh, the one walk over plans/<ID>/.run.lock) ---------------
 # A claim counts when it is held for building and is not known dead: mine, live or other-host (the
-# claims plan-state.sh holds-build lists). A planning claim, a dead one and an unreadable one
-# (unknown) never count.
+# claims plan-state.sh holds-build lists). A record that cannot be read (unknown, CL_MALFORMED=1: a
+# newer asdlc's or a damaged one, D4) counts too, whatever its purpose, since it may be a live build:
+# its file is not cleared or replaced. A planning claim, a dead one and a claim still being written
+# (unknown with no record yet) do not count.
 te_build_held() {
+  if [ "$CL_STATE" = unknown ] && [ "${CL_MALFORMED:-0}" = 1 ]; then return 0; fi
   [ "$CL_PURPOSE" = build ] || return 1
   case "$CL_STATE" in mine|live|other-host) return 0 ;; esac
   return 1
@@ -143,8 +150,9 @@ te_key_holder() {
 # The ports recorded in every other build claim held in this checkout (this session's on another
 # plan, live, or on another host; dead claims do not count): TE_TAKEN, " <p> <p> ... ", and the IDs
 # of those claims, whether or not they record a port: TE_OTHERS (for the warning). The port is
-# the record's port key, which claim_state reads (CL_PORT, empty when absent); a record that does
-# not parse is unknown and does not count.
+# the record's port key, which claim_state reads (CL_PORT, empty when absent). A record that does
+# not parse is unknown: it counts as held (te_build_held), but its port cannot be read, so it
+# blocks none.
 te_ports_one() {
   [ "$1" != "$TE_OWN" ] || return 0
   te_build_held || return 0
@@ -182,16 +190,20 @@ te_pick_port() {  # <id> <own plan ID> -> TE_PORT
   die 2 "refusing: no free port in $TE_PORT_LO-$((TE_PORT_LO + TE_PORT_N - 1)) after $TE_PORT_N tries (claimed by other builds or in use); nothing written"
 }
 
-# .asdlc/test.env in <git-common-dir>/info/exclude, once: one exclude file serves every work tree.
+# .asdlc/test.env and its temp files (.asdlc/.test.env.tmp.*, left only by a hard kill between
+# mktemp and mv) in <git-common-dir>/info/exclude, each line once and checked on its own, so a
+# 1.14.0 exclude file gains the second line: one exclude file serves every work tree.
 te_exclude() {
-  local info="$TE_COMMON/info" ex="$TE_COMMON/info/exclude"
+  local info="$TE_COMMON/info" ex="$TE_COMMON/info/exclude" line
   [ ! -L "$info" ] || die 2 "refusing: $info is a symbolic link"
   [ -d "$info" ] || mkdir "$info" || die 2 "could not create $info"
   [ ! -L "$ex" ] || die 2 "refusing: $ex is a symbolic link"
   [ ! -e "$ex" ] || [ -f "$ex" ] || die 2 "refusing: $ex is not a regular file"
-  if [ -f "$ex" ] && grep -qxF '.asdlc/test.env' "$ex"; then return 0; fi
-  if [ -s "$ex" ] && [ -n "$(tail -c1 "$ex")" ]; then printf '\n' >> "$ex"; fi
-  printf '%s\n' '.asdlc/test.env' >> "$ex"
+  for line in '.asdlc/test.env' '.asdlc/.test.env.tmp.*'; do
+    if [ -f "$ex" ] && grep -qxF "$line" "$ex"; then continue; fi
+    if [ -s "$ex" ] && [ -n "$(tail -c1 "$ex")" ]; then printf '\n' >> "$ex"; fi
+    printf '%s\n' "$line" >> "$ex"
+  done
 }
 
 # --- arguments ------------------------------------------------------------------------------------
@@ -261,9 +273,13 @@ case "$cmd" in
     if git -C "$TREE" ls-files --error-unmatch -- .asdlc/test.env >/dev/null 2>&1; then
       die 2 "refusing: .asdlc/test.env is tracked in git in $TREE; it must stay a local file (git rm --cached it)"
     fi
-    if [ -f "$TE_FILE" ] && te_old="$(te_file_key)" && [ "$te_old" != "$te_key" ]; then
-      te_key_holder "$te_old"
-      [ "$TE_KH" != other ] || die 10 "refusing: $TE_FILE belongs to the build of $TE_KH_WHO (run $te_old); nothing written"
+    if [ -f "$TE_FILE" ]; then
+      # A file without one well-formed run key was not written by this script: never replace it.
+      te_old="$(te_file_key)" || die 2 "refusing: $TE_FILE has no single well-formed ASDLC_RUN_KEY line, so test-env.sh did not write it; left as it is (remove it by hand if it is stale); nothing written"
+      if [ "$te_old" != "$te_key" ]; then
+        te_key_holder "$te_old"
+        [ "$TE_KH" != other ] || die 10 "refusing: $TE_FILE belongs to the build of $TE_KH_WHO (run $te_old); nothing written"
+      fi
     fi
     te_pick_port "$te_key" "$te_pid"
 
@@ -272,6 +288,7 @@ case "$cmd" in
     te_rc=0; claim_set_port "$plan" "$TE_PORT" || te_rc=$?
     [ "$te_rc" = 0 ] || die 2 "refusing: could not record port $TE_PORT in the claim on $te_pid (claim_set_port exit $te_rc: the claim changed meanwhile); test env file not written"
     te_tmp="$(mktemp "$TE_DIR/.test.env.tmp.XXXXXX")"
+    chmod 0644 "$te_tmp"   # mktemp makes it 0600; a test container running as another uid reads it
     {
       printf 'ASDLC_RUN_KEY=%s\n' "$te_key"
       printf 'ASDLC_TEST_DB_SUFFIX=%s\n' "$te_suffix"

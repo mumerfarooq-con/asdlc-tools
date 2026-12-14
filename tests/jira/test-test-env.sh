@@ -52,8 +52,20 @@ rec_add() { printf '%s\n' "$2" >> "plans/$1/.run.lock/owner"; }   # <ID> <line>
 rec_drop_ports() { grep -v 'port' "plans/$1/.run.lock/owner" > "$TOOLS/rec.tmp"; mv "$TOOLS/rec.tmp" "plans/$1/.run.lock/owner"; }
 hport() { echo $((8100 + $(printf '%s' "$1" | cksum | awk '{print $1}') % 800)); }   # the start port
 nextp() { echo $((8100 + ($1 - 8100 + 1) % 800)); }
+rec_save() { cp "plans/$1/.run.lock/owner" "$TOOLS/$1.owner.saved"; }      # <ID>
+rec_restore() { cp "$TOOLS/$1.owner.saved" "plans/$1/.run.lock/owner"; }  # <ID>
+# Another machine: both the machine id and the host name differ (D5 judges by machine id when both
+# sides have one, else by host name), so the claim is other-host on any reader. A record with no
+# machine line gains one.
+rec_other_host() {  # <ID>
+  rec_set "$1" host other-host.example
+  if grep -q '^machine: ' "plans/$1/.run.lock/owner"; then rec_set "$1" machine OTHER-MACHINE-0001
+  else rec_add "$1" "machine: OTHER-MACHINE-0001"; fi
+}
 ENVF=".asdlc/test.env"
 excl_count() { grep -cx '.asdlc/test.env' "$1" 2>/dev/null || true; }
+excl_count_tmp() { grep -cxF '.asdlc/.test.env.tmp.*' "$1" 2>/dev/null || true; }
+mode_of() { ls -l "$1" | cut -c1-10; }
 chk() { ( . "$S/lib.sh"; asdlc_test_env_check "$1" ); }
 
 # ---- the grammar ---------------------------------------------------------------------------------
@@ -141,19 +153,32 @@ OUT=a>pwned" "the file, values byte for byte"
 [ ! -e pwned ] && [ ! -e "$TOOLS/pwned" ] && ok || nok "a template was evaluated"
 assert_eq "$(ls -A .asdlc | tr '\n' ' ')" "jira.conf test.env " "no temp file left"
 assert_eq "$(excl_count .git/info/exclude)" "1" "exclude entry added"
+assert_eq "$(excl_count_tmp .git/info/exclude)" "1" "the temp file's exclude entry added (1.14.1)"
 assert_eq "$(git status --porcelain --untracked-files=all -- .asdlc/test.env)" "" "git does not see the file"
+assert_eq "$(mode_of "$ENVF")" "-rw-r--r--" "the file is readable by other users, 0644 (1.14.1)"
+: > .asdlc/.test.env.tmp.abc
+assert_eq "$(git status --porcelain --untracked-files=all -- .asdlc)" "?? .asdlc/jira.conf" "a temp file left by a hard kill is not seen by git either (1.14.1)"
+rm -f .asdlc/.test.env.tmp.abc
 assert_eq "$(git check-ignore .asdlc/jira.conf || true)" "" "jira.conf is not ignored"
 
 t "the port is stable and the exclude entry is added once"
 run as_a te_ write Ab-12.x
 assert_eq "$CODE/$(sed -n 's/^port: //p' <<<"$OUT")" "0/$P1" "same port on a rewrite"
-assert_eq "$(excl_count .git/info/exclude)" "1" "still one exclude entry"
+assert_eq "$(excl_count .git/info/exclude)/$(excl_count_tmp .git/info/exclude)" "1/1" "still one of each exclude entry after two writes"
 printf '# own lines\nfoo' > .git/info/exclude
 run as_a te_ write Ab-12.x
 assert_eq "$(cat .git/info/exclude)" "# own lines
 foo
-.asdlc/test.env" "appended on its own line after a file with no final newline"
-run as_a te_ write Ab-12.x; assert_eq "$(excl_count .git/info/exclude)" "1" "once"
+.asdlc/test.env
+.asdlc/.test.env.tmp.*" "appended on their own lines after a file with no final newline"
+run as_a te_ write Ab-12.x; assert_eq "$(excl_count .git/info/exclude)/$(excl_count_tmp .git/info/exclude)" "1/1" "once each"
+printf '# own lines\n.asdlc/test.env\n' > .git/info/exclude
+run as_a te_ write Ab-12.x
+assert_eq "$(cat .git/info/exclude)" "# own lines
+.asdlc/test.env
+.asdlc/.test.env.tmp.*" "a 1.14.0 exclude file (the first line only) gains the second line, once"
+run as_a te_ write Ab-12.x; assert_eq "$(excl_count .git/info/exclude)/$(excl_count_tmp .git/info/exclude)" "1/1" "still once each"
+assert_eq "$(mode_of "$ENVF")" "-rw-r--r--" "a rewrite keeps the file 0644"
 
 t "port: in this session's claim record"
 assert_eq "$(rec Ab-12.x port)" "$P1" "the record carries the port"
@@ -181,9 +206,9 @@ cmp -s "$ENVF" "$TOOLS/e2.before" && ok || nok "A's write changed B's file"
 printf 'ASDLC_RUN_KEY=E2-s2\n' > "$ENVF"
 run as_a te_ clear; assert_eq "$CODE" "10" "a later slice of B's plan is B's too"
 cp "$TOOLS/e2.before" "$ENVF"
-rec_set E2 host some-other-host
+rec_save E2; rec_other_host E2
 run as_a te_ clear; assert_eq "$CODE" "10" "a claim on another host still owns its file"
-rec_set E2 host "$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"
+rec_restore E2
 run as_b te_ clear; assert_eq "$CODE" "0" "B clears its own"
 [ ! -e "$ENVF" ] && ok || nok "B's clear left its file"
 
@@ -200,6 +225,64 @@ printf 'ASDLC_RUN_KEY=A\nASDLC_RUN_KEY=B\n' > "$ENVF"
 run as_a te_ clear; assert_eq "$CODE" "2" "two run keys: left"
 rm -f "$ENVF"
 
+t "write refuses a file it did not write: exit 2, the file byte-identical, nothing recorded (1.14.1)"
+mk F1; as_a ps_ claim F1 build >/dev/null
+cp .git/info/exclude "$TOOLS/excl.f1"
+for content in 'MY_OWN=1' $'ASDLC_RUN_KEY=F1\nASDLC_RUN_KEY=F1' $'ASDLC_RUN_KEY=NOPE-1\nASDLC_RUN_KEY=NOPE-2' \
+               'ASDLC_RUN_KEY=bad key' $'# no key\nASDLC_TEST_PORT=8100'; do
+  printf '%s\n' "$content" > "$ENVF"; cp "$ENVF" "$TOOLS/f1.before"
+  run as_a te_ write F1
+  assert_eq "$CODE" "2" "exit 2 [$content]"
+  assert_contains "$ERR" "so test-env.sh did not write it" "says why [$content]"
+  cmp -s "$ENVF" "$TOOLS/f1.before" && ok || nok "the file changed [$content]"
+  assert_eq "$(grep -c '^port: ' plans/F1/.run.lock/owner)" "0" "no port recorded in the claim [$content]"
+  assert_eq "$(ls -A .asdlc | tr '\n' ' ')" "jira.conf test.env " "no temp file left [$content]"
+  cmp -s .git/info/exclude "$TOOLS/excl.f1" && ok || nok "the exclude file changed [$content]"
+done
+printf 'ASDLC_RUN_KEY=NOPE-9\nASDLC_TEST_PORT=8100\n' > "$ENVF"
+run as_a te_ write F1; assert_eq "$CODE/$(sed -n 1p "$ENVF")" "0/ASDLC_RUN_KEY=F1" "a crashed build's file (a well-formed key no live claim names) is still replaced"
+run as_a te_ clear; assert_eq "$CODE" "0"
+as_a ps_ release F1 >/dev/null
+
+t "a build claim on another machine owns its file and its port (1.14.1: this leg was untested)"
+# Another machine id and host name, and a PID that is dead here: never judged dead (D5).
+mk O1; mk O2; as_b ps_ claim O1 build >/dev/null; as_a ps_ claim O2 build >/dev/null
+run as_b te_ write O1; assert_eq "$CODE" "0" "B writes its file"
+PO2="$(hport O2)"
+rec_other_host O1; rec_set O1 pid "$DEAD"; rec_drop_ports O1; rec_add O1 "port: $PO2"
+assert_eq "$(as_a ps_ claimed O1 | cut -d' ' -f1)" "other-host" "the claim is other-host"
+cp "$ENVF" "$TOOLS/o1.before"
+run as_a te_ write O2
+assert_eq "$CODE" "10" "write will not replace its file"
+assert_contains "$ERR" "belongs to the build of bbbb2222@" "names the holder"; assert_contains "$ERR" "(other-host, plan O1)" "as other-host"
+cmp -s "$ENVF" "$TOOLS/o1.before" && ok || nok "write changed the other machine's file"
+assert_eq "$(grep -c '^port: ' plans/O2/.run.lock/owner)" "0" "nothing recorded in A's claim"
+run as_a te_ clear
+assert_eq "$CODE" "10" "clear leaves it"; assert_contains "$ERR" "(other-host, plan O1)" "and says whose it is"
+cmp -s "$ENVF" "$TOOLS/o1.before" && ok || nok "clear changed the other machine's file"
+rm -f "$ENVF"   # with its file gone, its recorded port is still held
+run as_a te_ write O2
+assert_eq "$CODE/$(sed -n 's/^port: //p' <<<"$OUT")" "0/$(nextp "$PO2")" "its port is skipped"
+run as_a te_ clear; assert_eq "$CODE" "0" "A clears its own"
+as_a ps_ force-release O1 >/dev/null
+
+t "a build claim whose record cannot be read owns its file (1.14.1: unknown counts as held)"
+mk M2; as_b ps_ claim M2 build >/dev/null
+run as_b te_ write M2; assert_eq "$CODE" "0" "B writes its file"
+printf 'garbage' > plans/M2/.run.lock/owner; touch -t 202001010000 plans/M2/.run.lock
+assert_eq "$(as_a ps_ claimed M2)" "live unknown unknown" "the claim is unknown (unreadable), however old"
+cp "$ENVF" "$TOOLS/m2.before"
+run as_a te_ write O2
+assert_eq "$CODE" "10" "write will not replace its file"; assert_contains "$ERR" "(unknown, plan M2)" "says whose it is"
+cmp -s "$ENVF" "$TOOLS/m2.before" && ok || nok "write changed the file of an unreadable claim"
+run as_a te_ clear
+assert_eq "$CODE" "10" "clear leaves it"; assert_contains "$ERR" "(unknown, plan M2)" "says whose it is"
+cmp -s "$ENVF" "$TOOLS/m2.before" && ok || nok "clear changed the file of an unreadable claim"
+rm -f "$ENVF"   # its port cannot be read, so it blocks none
+run as_a te_ write O2; assert_eq "$CODE/$(sed -n 's/^port: //p' <<<"$OUT")" "0/$PO2" "no port is skipped for it"
+run as_a te_ clear; assert_eq "$CODE" "0"
+as_a ps_ force-release M2 >/dev/null; as_a ps_ release O2 >/dev/null
+
 t "port: another build claim's port is skipped, then a port in use"
 mk E3; as_a ps_ claim E3 build >/dev/null
 P3="$(hport E3)"
@@ -209,9 +292,9 @@ echo "$(nextp "$P3")" > "$TOOLS/busy"
 run as_a te_ write E3; assert_eq "$(sed -n 's/^port: //p' <<<"$OUT")" "$(nextp "$(nextp "$P3")")" "then a busy port"
 assert_contains "$(cat "$TOOLS/probe.log")" "$(nextp "$P3")" "the probe was asked"
 : > "$TOOLS/busy"
-rec_set E9 host some-other-host
+rec_save E9; rec_other_host E9
 run as_a te_ write E3; assert_eq "$(sed -n 's/^port: //p' <<<"$OUT")" "$(nextp "$P3")" "another host's claim's port is skipped"
-rec_set E9 pid "$DEAD"; rec_set E9 host "$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"
+rec_restore E9; rec_set E9 pid "$DEAD"
 run as_a te_ write E3; assert_eq "$(sed -n 's/^port: //p' <<<"$OUT")" "$P3" "a dead claim's port is free"
 rec_set E9 pid "$PID_B"; rec_drop_ports E9
 # A record with a bad port line does not parse: the claim is unknown and none of its ports count.

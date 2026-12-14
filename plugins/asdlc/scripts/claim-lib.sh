@@ -4,7 +4,9 @@
 # plans/.runs/<session>, and the claim checks of reset-executing, start-branch, next-slice, unlock
 # and status). Sourced, never run. The sourcing script owns the shell options and sources plan-lib.sh
 # first: die, re_ok, and the EXIT trap that removes $otmp (the temp record a writer below may leave
-# when it dies half way; each writer keeps its otmp local, and the trap sees it). This file refuses
+# when it dies half way; each writer keeps its otmp local, and the trap sees it, so every
+# `local otmp` is given a value, "" at the least: under set -u an unset one aborts the trap and turns
+# a die's exit code into 1). This file refuses
 # to load without them. It sources session-lib.sh itself. This header owns the record format and the
 # states; plan-state.sh's header describes what its claim subcommands do with them.
 #
@@ -262,7 +264,7 @@ claim_seize_owner() {
 # Take over the claim judged dead or resumable for purpose $1 (port $2 if given: a resumed session
 # keeps its port). Returns 1 when another process changed the claim first (the caller looks again).
 claim_takeover() {
-  local otmp
+  local otmp=""
   claim_seize_owner || return 1
   otmp="$CL_DIR/owner.tmp.$$"
   claim_record "$1" "$otmp" "" "${2:-}"
@@ -312,7 +314,7 @@ claim_guard() {
 # looks free while it goes and no taker can write a record into it; a claim taken over in between is
 # put back and kept. Returns 1 when the claim changed first.
 claim_reap() {
-  local otmp
+  local otmp=""
   claim_seize_owner || return 1
   otmp="$CL_DIR/owner.tmp.$$"
   : > "$otmp"
@@ -354,7 +356,7 @@ claim_each() {
 # went meanwhile). Dies 2 on a symlinked or non-directory lock path (claim_state). Two writers in
 # this same session can still lose an update (D8, S2).
 claim_set_port() {
-  local plan="${1-}" port="${2-}" otmp CLAIM_KIND=plan
+  local plan="${1-}" port="${2-}" otmp="" CLAIM_KIND=plan
   [ "$#" -eq 2 ] || return 2
   claim_port_ok "$port" || return 2
   claim_paths || return 2

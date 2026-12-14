@@ -4,6 +4,24 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.14.1] - 2026-12-11
+
+Fixes from the review of 1.14.0. Each build's test env file is now safe from being replaced or removed when asdlc cannot tell whose it is.
+
+### Fixed
+
+- **`test-env.sh write` no longer replaces a `.asdlc/test.env` it did not write.** A file without one well-formed `ASDLC_RUN_KEY` line (your own file, or one with two run keys) was silently replaced, and the same write hid the loss from `git status`. `write` now refuses it with exit 2, as `clear` already did, and leaves it byte for byte as it was. A crashed build's file still has a well-formed key, so the next build still replaces it.
+- **A claim record that cannot be read counts as a held build in `test-env.sh`.** A record in state `unknown` because it does not parse (D4) was skipped, so another session's `clear` could delete that build's file and a `write` could replace it. Such a claim now counts as another session's build: `clear` and `write` leave its file (exit 10). A claim still being written (no record yet) is still not counted.
+- **A failure inside the claim helpers keeps its exit code under bash 4 and 5.** In `claim_takeover`, `claim_reap` and `claim_set_port` a bare `local otmp` left the variable unset, so a `die` in them made the EXIT trap abort under `set -u` ("otmp: unbound variable") and the exit code became 1 instead of 2. In `test-env.sh`, 1 means "show found no file". Each `local otmp` now starts as `""`.
+- **A temp file left by a hard kill stays out of git.** `write` also adds `.asdlc/.test.env.tmp.*` to `.git/info/exclude`, once, so an exclude file from 1.14.0 gains the line on the next write.
+
+### Changed
+
+- **The test env file is mode 0644.** It was 0600, as `mktemp` makes it, so tests run as another user (in a container, for example) could not read it. By its grammar the file holds no secrets.
+- **The Jira guide, *Per-run test settings*,** now says: the file is data, so never `source` it, `.` it or `include` it from a Makefile; never put credentials in `TEST_ENV`, since `test-env.sh show` prints the file and every user can read it; use `{suffix}` in database names, keeping in mind that different ids can share a suffix and that PostgreSQL and MySQL cut names at 63 and 64 characters; and the port pick is best effort.
+- **Correction to 1.14.0:** the output of `holds-build` and `status` is unchanged except for the `unreadable` wording on records that do not parse (`status` prints `claim <ID> - unreadable unknown unknown`).
+- The tests now cover a claim from another machine (another machine id and host name) in the port skip, `write` and `clear`.
+
 ## [1.14.0] - 2026-12-11
 
 Each build gets its own test settings: a test database suffix and a port in a data file that the project's tests read. This is useful on its own, and it prepares the parallel builds of 1.15.0, where two builds must never share a test database.
@@ -21,7 +39,7 @@ Each build gets its own test settings: a test database suffix and a port in a da
 
 - **A claim record that cannot be read needs `force-release`** (D4). An owner record that has bytes in it but does not parse (written by a newer asdlc, or damaged) is now `unknown` at any age and is never taken over. Only a missing or empty record older than 60 seconds is dead, as before.
 - **Claim records include a machine id** (D5): the IOPlatformUUID on macOS, else `/etc/machine-id`. When both the record and the reader have one, it decides "this machine" instead of the host name, so a host-name change (a VPN or network switch on macOS) no longer turns a session's own claim into an other-host one. A 1.13.0 record has none and is judged by host name, as before. Records also gain an optional `port` key.
-- **One claim walk and one record format** (D12). `claim-lib.sh` owns the record format and the claim states, in its header. `plan-state.sh holds-build`, `run-state.sh unlock` and `status`, and `test-env.sh` walk the claims with one `claim_each`, which skips symbolic links. The output of `holds-build` and `status` is unchanged.
+- **One claim walk and one record format** (D12). `claim-lib.sh` owns the record format and the claim states, in its header. `plan-state.sh holds-build`, `run-state.sh unlock` and `status`, and `test-env.sh` walk the claims with one `claim_each`, which skips symbolic links. The output of `holds-build` and `status` is unchanged, except for the `unreadable` wording on records that do not parse (corrected in 1.14.1).
 - `jira-run`'s *Release the plan* lists 18 paths: a test env write that fails is the new one.
 
 ### Upgrading
