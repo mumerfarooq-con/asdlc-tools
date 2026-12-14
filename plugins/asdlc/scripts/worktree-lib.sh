@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Linked-worktree detection, sourced by jira/scripts/lib.sh and scripts/plan-state.sh (never run).
+# Linked-worktree detection and the worktree list, sourced by jira/scripts/lib.sh and scripts/plan-state.sh
+# (never run).
 # No dependencies and no shell options set; written for bash 3.2.
 #
 # asdlc_linked_worktree: returns 0 only when the current directory is in a linked git worktree
@@ -38,4 +39,18 @@ asdlc_linked_worktree() {
   ASDLC_WT_TOP="$(cd "$top" && pwd -P)"
   ASDLC_MAIN_CHECKOUT="$main"
   return 0
+}
+
+# asdlc_worktree_list <dir>: one line per worktree of the repository at <dir>, from git worktree list
+# --porcelain: "<path><TAB><ref>", where <ref> is the full branch ref (refs/heads/<name>) checked out
+# there, or "-" (detached HEAD, or the bare entry). The main worktree comes first. Paths are as git
+# lists them (a worktree whose directory was removed by hand is still listed until git worktree prune).
+# Returns git's failure. awk reads to the end, so a long list never fails git under pipefail.
+asdlc_worktree_list() {
+  local out
+  out="$(git -C "$1" worktree list --porcelain 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | awk '
+    /^worktree / {if (p != "") print p "\t" (b == "" ? "-" : b); p = substr($0, 10); b = ""; next}
+    /^branch / {b = substr($0, 8); next}
+    END {if (p != "") print p "\t" (b == "" ? "-" : b)}'
 }

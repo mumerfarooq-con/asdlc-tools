@@ -199,7 +199,7 @@ pr_state() {
 # waiting_plan <KEY>: approved, slice-1 branch created, slice-1 work logged, PR recorded, status waiting.
 waiting_plan() {
   approved "$1" 3 "$ROWS3"
-  B="$("$RS" start-branch "plans/$1.plan.md" "Add the thing" 2>/dev/null)"
+  B="$("$RS" start-branch "plans/$1.plan.md" "Add the thing" 2>/dev/null | head -n1)"
   printf -- '- Task 1: TEST PASS — migrated\n' >> "plans/$1.plan.md"
   "$PS" set "plans/$1.plan.md" pr "$URL" >/dev/null
   "$PS" set "plans/$1.plan.md" status executing >/dev/null; "$PS" set "plans/$1.plan.md" status waiting >/dev/null
@@ -229,9 +229,10 @@ assert_eq "$("$PS" validate PROJ-1)" "VALID" "still VALID"
 t "next-slice: the next branch is feature/<KEY>-<slug>-s2, cut from the target, and the old log no longer blocks it"
 echo merged > merged.txt; git checkout -q main; git add merged.txt; git commit -qm "slice 1 merged"; git push -q origin main
 run "$RS" start-branch plans/PROJ-1.plan.md "Add the thing"
-assert_eq "$CODE" "0" "exit (not 15)"; assert_eq "$OUT" "feature/PROJ-1-add-the-thing-s2" "branch"
-assert_eq "$(git symbolic-ref --short HEAD)" "feature/PROJ-1-add-the-thing-s2" "checked out"
-[ -f merged.txt ] && ok || nok "slice 2 was not cut from the updated target"
+assert_eq "$CODE" "0" "exit (not 15)"; assert_eq "$OUT" "feature/PROJ-1-add-the-thing-s2
+WORKTREE $SB/.worktrees/PROJ-1-s2" "branch, and the slice's own worktree <KEY>-s2"
+assert_eq "$(git -C .worktrees/PROJ-1-s2 symbolic-ref --short HEAD)" "feature/PROJ-1-add-the-thing-s2" "checked out in the worktree"
+[ -f .worktrees/PROJ-1-s2/merged.txt ] && ok || nok "slice 2 was not cut from the updated target"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md branch)" "feature/PROJ-1-add-the-thing-s2" "recorded"
 printf -- '- Task 2: TEST PASS — done\n' >> plans/PROJ-1.plan.md
 git checkout -q main; "$PS" set PROJ-1 branch "" >/dev/null
@@ -240,7 +241,7 @@ assert_eq "$CODE" "15" "work logged for slice 2 on a cleared branch still stops 
 "$PS" set PROJ-1 branch feature/PROJ-1-add-the-thing >/dev/null     # slice 1's name
 run "$RS" start-branch plans/PROJ-1.plan.md "x"; assert_eq "$CODE" "2" "a slice 1 branch is refused on slice 2"; assert_contains "$ERR" "not a slice 2 branch"
 "$PS" set PROJ-1 branch feature/PROJ-1-add-the-thing-s2 >/dev/null
-run "$RS" start-branch plans/PROJ-1.plan.md "x"; assert_eq "$CODE/$OUT" "0/feature/PROJ-1-add-the-thing-s2" "resumes its own slice branch"
+run "$RS" start-branch plans/PROJ-1.plan.md "x"; assert_eq "$CODE/$(printf '%s\n' "$OUT" | head -n1)" "0/feature/PROJ-1-add-the-thing-s2" "resumes its own slice branch"
 
 t "next-slice: slice 2 can wait again, and slice 3 branches as -s3"
 git checkout -q main; "$PS" set PROJ-1 status executing >/dev/null
@@ -249,7 +250,8 @@ run "$PS" set PROJ-1 status waiting; assert_eq "$CODE" "0" "slice 2 of 3 can wai
 run "$RS" next-slice PROJ-1; assert_eq "$CODE" "0" "second advance (bare id)"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md slice)" "3" "slice 3"
 git checkout -q main; run "$RS" start-branch plans/PROJ-1.plan.md "Add the thing"
-assert_eq "$OUT" "feature/PROJ-1-add-the-thing-s3" "slice 3 branch"
+assert_eq "$OUT" "feature/PROJ-1-add-the-thing-s3
+WORKTREE $SB/.worktrees/PROJ-1-s3" "slice 3 branch"
 assert_eq "$(grep -c '^- slice ' plans/PROJ-1.plan.md)" "2" "two markers"
 "$PS" set PROJ-1 status executing >/dev/null
 run "$PS" set PROJ-1 status waiting; assert_eq "$CODE" "2" "the last slice never waits"
@@ -324,7 +326,8 @@ run "$RS" next-slice PROJ-1; assert_eq "$CODE" "11" "an edited plan"; assert_eq 
 
 t "a plan with no slices: list, reset-executing and start-branch are unchanged"
 git_box; approved PROJ-1 3 ""
-run "$RS" start-branch plans/PROJ-1.plan.md "Plain change"; assert_eq "$OUT" "feature/PROJ-1-plain-change" "no suffix"
+run "$RS" start-branch plans/PROJ-1.plan.md "Plain change"; assert_eq "$OUT" "feature/PROJ-1-plain-change
+WORKTREE $SB/.worktrees/PROJ-1" "no suffix, worktree <KEY>"
 "$PS" set PROJ-1 status executing >/dev/null; run "$RS" reset-executing; assert_eq "$CODE" "0" "reset-executing"
 assert_eq "$("$PS" check PROJ-1)" "RUNNABLE" "back to approved"
 approved PROJ-2 3 "$ROWS3"; "$PS" set PROJ-2 status executing >/dev/null; "$PS" set PROJ-2 status waiting >/dev/null

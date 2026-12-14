@@ -192,14 +192,254 @@ FAKE
 chmod +x "$FB/git"
 assert_eq "$(cd "$P/wt" && PATH="$FB:$PATH" bash -c '. "$1/lib.sh"; if asdlc_linked_worktree; then echo 0; else echo 1; fi' x "$S")" "1" "old git"
 
-# ---- the reverse case -------------------------------------------------------------------------------
+# ---- plan worktrees (parallel builds S2a): start-branch makes <MAIN>/.worktrees/<id> ------------------
 
-t "case 9: start-branch from the main checkout names the worktree that holds the target branch"
-wt_sandbox tracked; git checkout -q -b other; git worktree add -q "$P/wt2" main 2>/dev/null
-plan_in "$M" PROJ-9
-run "$RS" start-branch plans/PROJ-9.plan.md "do it"
-assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "$P/wt2" "names the worktree"
-assert_contains "$ERR" "could not check out main"
-assert_eq "$("$PS" get plans/PROJ-9.plan.md branch)" "" "branch stays empty"
+# A bare "origin" in the sandbox's parent, with main pushed to it.
+wt_origin() {
+  git init -q --bare "$P/origin.git"; git -C "$M" remote add origin "$P/origin.git"; git -C "$M" push -q -u origin main
+}
+# A commit on origin's main that the main checkout does not have.
+upstream_commit() {
+  git clone -q "$P/origin.git" "$P/up" && (cd "$P/up" && echo up > upstream.txt && git add upstream.txt \
+    && git commit -qm upstream && git push -q origin main); rm -rf "$P/up"
+}
+head_of() { git -C "$1" symbolic-ref --short -q HEAD; }
+sha_of() { git -C "$1" rev-parse HEAD; }
+line() { printf '%s\n' "$1" | sed -n "${2}p"; }
+nlines() { printf '%s\n' "$1" | wc -l | tr -d ' '; }
+excl_count() { grep -cxF -- "$1" "$M/.git/info/exclude" 2>/dev/null || true; }
+wt_box() {  # a sandbox with the config tracked, an origin, and plan <ID> approved in the main checkout
+  wt_sandbox tracked; wt_origin; plan_in "$M" "$1"
+}
+
+t "case 9: a new plan gets its branch in <MAIN>/.worktrees/<id>, from origin's target; the main checkout is untouched"
+wt_box PROJ-10; upstream_commit
+echo "local edit" >> README                      # uncommitted work in the main checkout does not matter
+before_sha="$(sha_of "$M")"
+WT="$M/.worktrees/PROJ-10"
+run "$RS" start-branch plans/PROJ-10.plan.md "New thing!"
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(line "$OUT" 1)" "feature/PROJ-10-new-thing" "line 1: the branch"
+assert_eq "$(line "$OUT" 2)" "WORKTREE $WT" "line 2: the worktree"
+assert_eq "$(nlines "$OUT")" "2" "two lines, no LEGACY"
+assert_contains "$ERR" "created feature/PROJ-10-new-thing from origin/main in $WT"
+assert_eq "$(head_of "$WT")" "feature/PROJ-10-new-thing" "the worktree has the branch"
+[ -f "$WT/upstream.txt" ] && ok || nok "the worktree was not cut from origin's main after a fetch"
+run git -C "$WT" rev-parse --abbrev-ref --symbolic-full-name '@{u}'; [ "$CODE" -ne 0 ] && ok || nok "the branch tracks $OUT (want --no-track)"
+assert_eq "$("$PS" get plans/PROJ-10.plan.md branch)" "feature/PROJ-10-new-thing" "recorded in the plan"
+assert_eq "$(head_of "$M")" "main" "main checkout branch unchanged"
+assert_eq "$(sha_of "$M")" "$before_sha" "main checkout HEAD unchanged"
+assert_eq "$(git -C "$M" diff --name-only)" "README" "main checkout's own edit kept"
+[ ! -e "$M/upstream.txt" ] && ok || nok "the main checkout was fast-forwarded"
+assert_eq "$(excl_count '/.worktrees/')" "1" "/.worktrees/ excluded"
+assert_not_contains "$(git -C "$M" status --porcelain)" ".worktrees" "the main checkout's status does not list the worktrees"
+assert_eq "$("$PS" check plans/PROJ-10.plan.md)" "RUNNABLE" "still runnable"
+
+t "case 9: tree-path and tree-status read the plan's worktree"
+run "$RS" tree-path plans/PROJ-10.plan.md; assert_eq "$CODE/$OUT" "0/$WT" "tree-path"
+run "$RS" tree-path PROJ-10; assert_eq "$CODE/$OUT" "0/$WT" "tree-path, bare id"
+run "$RS" tree-status PROJ-10; assert_eq "$CODE/$OUT" "0/" "tree-status: clean (the main checkout's edit is not the plan's)"
+echo wip >> "$WT/README"; mkdir -p "$WT/plans"; echo x > "$WT/new.txt"
+run "$RS" tree-status PROJ-10; assert_eq "$CODE/$OUT" "0/ M README" "tree-status: tracked changes only"
+assert_eq "$(head_of "$M")/$(sha_of "$M")" "main/$before_sha" "read-only"
+
+t "case 9: resume reuses the worktree with its uncommitted work; the exclude entry is added once"
+run "$RS" start-branch plans/PROJ-10.plan.md "New thing!"
+assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" "feature/PROJ-10-new-thing
+WORKTREE $WT" "same two lines"
+assert_contains "$ERR" "resuming feature/PROJ-10-new-thing in $WT"
+assert_eq "$(git -C "$WT" diff --name-only)" "README" "the crashed run's work is still there"
+assert_eq "$(excl_count '/.worktrees/')" "1" "still one exclude line"
+assert_eq "$(head_of "$M")/$(sha_of "$M")" "main/$before_sha" "main checkout unchanged"
+
+t "case 10: a worktree removed by hand is re-added for the recorded branch, with its commits"
+git -C "$WT" checkout -q -- README; rm -f "$WT/new.txt"; rm -rf "$WT/plans"
+echo done > "$WT/work.txt"; git -C "$WT" add work.txt; git -C "$WT" commit -qm work; work_sha="$(sha_of "$WT")"
+rm -rf "$WT"
+run "$RS" tree-path PROJ-10; assert_eq "$CODE" "1" "tree-path: no worktree now"; assert_contains "$ERR" "was removed"
+run "$RS" start-branch plans/PROJ-10.plan.md "New thing!"
+assert_eq "$CODE" "0" "exit"; assert_eq "$(line "$OUT" 2)" "WORKTREE $WT" "line 2"
+assert_contains "$ERR" "re-added its worktree $WT"
+assert_eq "$(head_of "$WT")/$(sha_of "$WT")" "feature/PROJ-10-new-thing/$work_sha" "the branch and its commit"
+git -C "$M" worktree remove "$WT"                 # the clean way, by a human
+run "$RS" start-branch plans/PROJ-10.plan.md "New thing!"; assert_eq "$CODE" "0" "re-added after git worktree remove"
+assert_eq "$(head_of "$WT")" "feature/PROJ-10-new-thing" "branch"
+assert_eq "$(head_of "$M")/$(sha_of "$M")" "main/$before_sha" "main checkout unchanged"
+
+t "case 10: the plan's worktree on another branch: clean -> switched back; dirty -> 12 (the dirty check runs there)"
+git -C "$WT" checkout -q -b side-x
+run "$RS" start-branch plans/PROJ-10.plan.md "x"; assert_eq "$CODE" "0" "clean: exit"
+assert_eq "$(head_of "$WT")" "feature/PROJ-10-new-thing" "switched back"
+git -C "$WT" checkout -q side-x; echo dirty >> "$WT/README"
+run "$RS" start-branch plans/PROJ-10.plan.md "x"; assert_eq "$CODE" "12" "dirty: exit"
+assert_contains "$ERR" "uncommitted changes on 'side-x' in $WT"
+assert_eq "$(head_of "$WT")" "side-x" "left alone"; assert_eq "$(git -C "$WT" diff --name-only)" "README" "its changes kept"
+git -C "$WT" checkout -q -- README; git -C "$WT" checkout -q feature/PROJ-10-new-thing
+
+t "case 11: a worktree in the way is exit 20, and nothing is written"
+plan_in "$M" PROJ-11; mkdir -p "$M/.worktrees/PROJ-11"; echo keep > "$M/.worktrees/PROJ-11/mine.txt"
+run "$RS" start-branch plans/PROJ-11.plan.md "x"; assert_eq "$CODE" "20" "a plain directory at <WT>"
+assert_contains "$ERR" "$M/.worktrees/PROJ-11 already exists"; assert_contains "$ERR" "never removes a worktree"
+assert_eq "$("$PS" get plans/PROJ-11.plan.md branch)" "" "nothing recorded"
+assert_eq "$(git -C "$M" branch --list 'feature/PROJ-11-*')" "" "no branch created"
+assert_eq "$(cat "$M/.worktrees/PROJ-11/mine.txt")" "keep" "the directory is untouched"
+rm -rf "$M/.worktrees/PROJ-11"
+git -C "$M" worktree add -q "$P/elsewhere" -b feature/PROJ-11-x 2>/dev/null
+"$PS" set "$M/plans/PROJ-11.plan.md" branch feature/PROJ-11-x >/dev/null
+run "$RS" start-branch plans/PROJ-11.plan.md "x"; assert_eq "$CODE" "20" "the branch is checked out in another worktree"
+assert_contains "$ERR" "is checked out in another worktree, $P/elsewhere"
+[ ! -e "$M/.worktrees/PROJ-11" ] && ok || nok "a worktree was added"
+run "$RS" tree-path PROJ-11; assert_eq "$CODE" "1" "tree-path"; assert_contains "$ERR" "is checked out in $P/elsewhere"
+git -C "$M" worktree remove "$P/elsewhere"; git -C "$M" worktree add -q --detach "$M/.worktrees/PROJ-11" 2>/dev/null
+git -C "$M" branch feature/PROJ-11-y
+"$PS" set "$M/plans/PROJ-11.plan.md" branch feature/PROJ-11-y >/dev/null
+echo dirty >> "$M/.worktrees/PROJ-11/README"
+run "$RS" start-branch plans/PROJ-11.plan.md "x"; assert_eq "$CODE" "12" "a detached, dirty plan worktree"
+assert_contains "$ERR" "uncommitted changes on 'detached HEAD'"
+
+t "case 11: symlinked or tracked .worktrees, a symlinked <WT>: refused (2)"
+wt_box PROJ-12; mkdir "$P/real"; ln -s "$P/real" "$M/.worktrees"
+run "$RS" start-branch plans/PROJ-12.plan.md "x"; assert_eq "$CODE" "2" "symlinked .worktrees"
+assert_eq "$("$PS" get plans/PROJ-12.plan.md branch)" "" "nothing recorded"
+rm "$M/.worktrees"; mkdir -p "$M/.worktrees"; ln -s "$P/real" "$M/.worktrees/PROJ-12"
+run "$RS" start-branch plans/PROJ-12.plan.md "x"; assert_eq "$CODE" "2" "symlinked <WT>"
+rm "$M/.worktrees/PROJ-12"; echo t > "$M/.worktrees/tracked"; git -C "$M" add -f .worktrees/tracked; git -C "$M" commit -qm t
+run "$RS" start-branch plans/PROJ-12.plan.md "x"; assert_eq "$CODE" "2" "tracked .worktrees"
+assert_eq "$(git -C "$M" branch --list 'feature/*')" "" "no branch created"
+
+t "case 12: migration: a 1.14 plan whose branch is checked out in a dirty main checkout resumes in place (legacy)"
+wt_box PROJ-13
+git checkout -q -b feature/PROJ-13-old; echo old > old.txt; git add old.txt; git commit -qm old; old_sha="$(sha_of "$M")"
+"$PS" set plans/PROJ-13.plan.md branch feature/PROJ-13-old >/dev/null
+echo wip >> README
+run "$RS" start-branch plans/PROJ-13.plan.md "old"
+assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "feature/PROJ-13-old
+WORKTREE $M
+LEGACY" "branch, the main checkout as the tree, LEGACY"
+assert_contains "$ERR" "legacy mode"
+assert_eq "$(head_of "$M")/$(sha_of "$M")" "feature/PROJ-13-old/$old_sha" "still on its branch"
+assert_eq "$(git -C "$M" diff --name-only)" "README" "its work kept"
+[ ! -e "$M/.worktrees/PROJ-13" ] && ok || nok "a worktree was added in legacy mode"
+run "$RS" tree-path PROJ-13; assert_eq "$CODE/$OUT" "0/$M
+LEGACY" "tree-path: the main checkout, LEGACY"
+run "$RS" tree-status PROJ-13; assert_eq "$CODE/$OUT" "0/ M README" "tree-status of the main checkout"
+
+t "case 12: migration: clean, the main checkout goes back to the target and the branch moves into its worktree"
+git checkout -q -- README
+run "$RS" start-branch plans/PROJ-13.plan.md "old"
+assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "feature/PROJ-13-old
+WORKTREE $M/.worktrees/PROJ-13" "the worktree, no LEGACY"
+assert_contains "$ERR" "moved it out of the main checkout"
+assert_eq "$(head_of "$M")" "main" "the main checkout is on the target branch"
+assert_eq "$(head_of "$M/.worktrees/PROJ-13")/$(sha_of "$M/.worktrees/PROJ-13")" "feature/PROJ-13-old/$old_sha" "the worktree has the branch and its commit"
+assert_eq "$(excl_count '/.worktrees/')" "1" "excluded"
+run "$RS" tree-path PROJ-13; assert_eq "$CODE/$OUT" "0/$M/.worktrees/PROJ-13" "tree-path"
+
+t "case 12: migration: the target branch held by another worktree -> exit 1 naming it; nothing changes"
+wt_box PROJ-14
+git worktree add -q "$P/held" -b held-x 2>/dev/null; git checkout -q -b feature/PROJ-14-old
+git -C "$P/held" checkout -q main            # the target branch, free now, held by another worktree
+"$PS" set plans/PROJ-14.plan.md branch feature/PROJ-14-old >/dev/null
+run "$RS" start-branch plans/PROJ-14.plan.md "old"
+assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "main is checked out in the worktree $P/held" "names the worktree"
+assert_eq "$(head_of "$M")" "feature/PROJ-14-old" "the main checkout is still on its branch"
+[ ! -e "$M/.worktrees/PROJ-14" ] && ok || nok "a worktree was added"
+
+t "case 12: a new plan does not need the target branch: works while another worktree has it checked out"
+plan_in "$M" PROJ-15
+run "$RS" start-branch plans/PROJ-15.plan.md "free"
+assert_eq "$CODE/$(line "$OUT" 2)" "0/WORKTREE $M/.worktrees/PROJ-15" "exit and worktree"
+assert_eq "$(head_of "$M")" "feature/PROJ-14-old" "the main checkout's branch unchanged"
+
+t "case 13: a new plan with no origin: exit 1, nothing recorded"
+wt_sandbox tracked; plan_in "$M" PROJ-16
+run "$RS" start-branch plans/PROJ-16.plan.md "x"; assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "could not fetch main from origin"
+assert_eq "$("$PS" get plans/PROJ-16.plan.md branch)" "" "nothing recorded"
+assert_eq "$(git -C "$M" branch --list 'feature/*')" "" "no branch"
+
+t "case 13: worktree add fails -> the recorded branch is cleared again"
+wt_box PROJ-17; git branch feature/PROJ-17-x/y          # a ref below the name makes 'worktree add -b' fail
+run "$RS" start-branch plans/PROJ-17.plan.md "x"; assert_eq "$CODE" "1" "exit"
+assert_eq "$("$PS" get plans/PROJ-17.plan.md branch)" "" "branch field cleared"
+assert_eq "$(head_of "$M")" "main" "main checkout unchanged"
+
+t "case 13: tree-path and tree-status: no branch recorded (1), bad input (2)"
+run "$RS" tree-path PROJ-17; assert_eq "$CODE" "1" "no branch"; assert_contains "$ERR" "records no branch"
+run "$RS" tree-status PROJ-17; assert_eq "$CODE" "1" "tree-status, no branch"
+run "$RS" tree-path PROJ-99; assert_eq "$CODE" "2" "no such plan"
+run "$RS" tree-path '../x'; assert_eq "$CODE" "2" "a bad id"
+run "$RS" tree-path; assert_eq "$CODE" "2" "usage"
+
+# ---- WORKTREE_LINKS ----------------------------------------------------------------------------------
+
+t "case 14: WORKTREE_LINKS: bad paths are refused (2) before any git step"
+wt_box PROJ-20; mkdir -p "$M/.venv" "$M/sub/deep"; echo e > "$M/.env"; echo t > "$M/sub/tracked.txt"
+git -C "$M" add sub/tracked.txt; git -C "$M" commit -qm sub; git -C "$M" push -q origin main
+mkdir -p "$P/up"                                  # so '../up' exists: refused for its '..', not as missing
+for pair in "../up|'..' segment" "/abs/path|absolute" "plans|belongs to the main checkout" "prds/x|belongs to the main checkout" \
+            ".asdlc|belongs to the main checkout" ".git|names .git" "a/.git/b|names .git" ".worktrees|belongs to the main checkout" \
+            "sub/../plans|'..' segment" "./plans|'.' segment" "sub//deep|empty or '.' segment" "-rf|starts with '-'" \
+            "a*b|use only letters" "missing|does not exist" "README|tracked by git" "sub/tracked.txt|tracked by git" "sub|tracked by git"; do
+  bad="${pair%%|*}"; why="${pair#*|}"
+  { grep -v '^WORKTREE_LINKS=' "$M/.asdlc/jira.conf"; printf 'WORKTREE_LINKS=%s\n' "$bad"; } > "$P/c" && cp "$P/c" "$M/.asdlc/jira.conf"
+  run "$RS" start-branch plans/PROJ-20.plan.md "x"
+  assert_eq "$CODE" "2" "'$bad' exit"; assert_contains "$ERR" "WORKTREE_LINKS path '$bad' is refused: " "'$bad' named"
+  assert_contains "$ERR" "$why" "'$bad' reason"
+done
+assert_eq "$("$PS" get plans/PROJ-20.plan.md branch)" "" "nothing recorded"
+[ ! -e "$M/.worktrees" ] && ok || nok ".worktrees was created"
+assert_eq "$(git -C "$M" branch --list 'feature/*')" "" "no branch"
+git -C "$M" checkout -q -- .asdlc/jira.conf
+
+t "case 14: WORKTREE_LINKS: each path is linked into a new worktree and git-excluded"
+printf 'WORKTREE_LINKS=.venv, .env sub/deep/,.venv\n' >> "$M/.asdlc/jira.conf"
+echo m > "$M/CLAUDE.md"
+run "$RS" start-branch plans/PROJ-20.plan.md "x"; assert_eq "$CODE" "0" "exit"
+WT="$M/.worktrees/PROJ-20"
+for l in .venv .env sub/deep; do
+  [ -L "$WT/$l" ] && ok || nok "$l is not a link"
+  assert_eq "$(readlink "$WT/$l")" "$M/$l" "$l target"
+  assert_eq "$(excl_count "/$l")" "1" "$l excluded once"
+done
+assert_eq "$(git -C "$WT" status --porcelain)" "" "the links leave the worktree clean"
+assert_contains "$ERR" "warn: CLAUDE.md is in the main checkout but not in the plan worktree" "untracked CLAUDE.md warned"
+assert_not_contains "$ERR" "docs/access-rules.md" "no ACCESS_RULES_PATH in the main checkout: no warning"
+t "case 14: on resume a missing link is re-made; something else at the path is left alone"
+rm "$WT/.venv"; rm "$WT/.env"; echo own > "$WT/.env"
+run "$RS" start-branch plans/PROJ-20.plan.md "x"; assert_eq "$CODE" "0" "exit"
+[ -L "$WT/.venv" ] && ok || nok ".venv not re-linked"
+assert_eq "$(cat "$WT/.env")" "own" "a file at a link path is kept"; assert_contains "$ERR" "warn: WORKTREE_LINKS: .env already exists"
+t "case 14: a symbolic link among a link's parents in the worktree is never followed"
+wt_box PROJ-21; mkdir -p "$M/deps/node_modules" "$P/outside"
+printf 'WORKTREE_LINKS=deps/node_modules\n' >> "$M/.asdlc/jira.conf"
+run "$RS" start-branch plans/PROJ-21.plan.md "x"; assert_eq "$CODE" "0" "exit"
+WT="$M/.worktrees/PROJ-21"; [ -L "$WT/deps/node_modules" ] && ok || nok "deps/node_modules not linked (parent made)"
+rm -rf "$WT/deps"; ln -s "$P/outside" "$WT/deps"    # a parent that leads outside the worktree
+run "$RS" start-branch plans/PROJ-21.plan.md "x"
+assert_eq "$CODE" "0" "exit"; assert_contains "$ERR" "is a symbolic link or a file" "warned"
+[ ! -e "$P/outside/node_modules" ] && [ ! -L "$P/outside/node_modules" ] && ok || nok "a link was made outside the worktree"
+t "case 14: context files: an untracked ACCESS_RULES_PATH warns; tracked ones do not"
+wt_box PROJ-22; mkdir -p "$M/docs"; echo r > "$M/docs/access-rules.md"; echo c > "$M/CLAUDE.md"
+git -C "$M" add CLAUDE.md; git -C "$M" commit -qm c; git -C "$M" push -q origin main
+run "$RS" start-branch plans/PROJ-22.plan.md "x"; assert_eq "$CODE" "0" "exit"
+assert_contains "$ERR" "warn: docs/access-rules.md is in the main checkout but not in the plan worktree"
+assert_not_contains "$ERR" "CLAUDE.md" "tracked and pushed CLAUDE.md: no warning"
+
+t "case 15: jira-setup check: the .worktrees exclude, a bad WORKTREE_LINKS fails, suggestions, untracked context"
+wt_sandbox tracked; mkdir -p .venv node_modules; echo c > CLAUDE.md
+run "$JS" check
+assert_contains "$OUT" "ok    plan worktrees: each build works in .worktrees/<id>; run-state.sh start-branch adds /.worktrees/"
+assert_contains "$OUT" "warn  plan worktrees get none of this checkout's untracked files: to give each build .venv, node_modules, set WORKTREE_LINKS=.venv,node_modules"
+assert_contains "$OUT" "warn  not tracked by git: CLAUDE.md"
+printf '/.worktrees/\n' >> .git/info/exclude; printf 'WORKTREE_LINKS=.venv\n' >> .asdlc/jira.conf
+run "$JS" check
+assert_contains "$OUT" "ok    plan worktrees: each build works in .worktrees/<id>, which git ignores"
+assert_contains "$OUT" "ok    WORKTREE_LINKS: .venv linked into each plan worktree"
+assert_contains "$OUT" "set WORKTREE_LINKS=.venv,node_modules" "the suggestion keeps the configured path"
+printf 'WORKTREE_LINKS=../x\n' >> .asdlc/jira.conf
+run "$JS" check
+assert_contains "$OUT" "FAIL  WORKTREE_LINKS path '../x' is refused: it has a '..' segment"; assert_eq "$CODE" "1" "exit"
 
 finish

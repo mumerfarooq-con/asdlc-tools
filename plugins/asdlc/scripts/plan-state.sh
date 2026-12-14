@@ -42,7 +42,7 @@
 #   plan-state.sh release <plan>             # drop this session's claim (only the session that holds it)
 #   plan-state.sh force-release <plan>       # HUMAN ONLY, never pre-approved: drop any claim (dead, live, other host, legacy)
 #   plan-state.sh claimed <plan>             # read-only: not claimed | mine | live <label> <host> | dead <label> | other-host <label> <host>
-#   plan-state.sh holds-build                # read-only: one line "<ID> mine|live|other-host <label> <host>" per build claim held
+#   plan-state.sh holds-build                # read-only: one line "<ID> mine|live|other-host|unknown <label> <host>" per build claim held
 # <plan> is a path, or a bare ticket id (no '/', not ending .md) meaning ./plans/<ID>.plan.md.
 #
 # Claims (parallel builds, D-P4). A claim says one Claude Code session is building (build) or
@@ -125,13 +125,20 @@ cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|rep
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
 # not known dead (mine, live, or on another host). Read-only. Used by the review cap and the
-# one-build-per-checkout guard.
+# one-build-per-checkout guard. A lock with no record yet (unknown while younger than the grace: a
+# claim being written, or a crash between its mkdir and its record) may be a build, so it is listed
+# too, as "<ID> unknown unknown unknown": the cap and the guard count it as another session's build
+# (fail closed) instead of missing it. A record that does not parse (CL_MALFORMED, unknown at any
+# age until a human clears it) is not listed.
 if [ "$cmd" = holds-build ]; then
   [ "$#" -eq 1 ] || die 2 "usage: plan-state.sh holds-build"
   HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
   hb_line() {
-    [ "$CL_PURPOSE" = build ] || return 0
-    case "$CL_STATE" in mine|live|other-host) echo "$1 $CL_STATE $CL_LABEL $CL_HOST" ;; esac
+    case "$CL_STATE" in
+      unknown) if [ "${CL_MALFORMED:-0}" = 0 ]; then echo "$1 unknown ${CL_LABEL:-unknown} ${CL_HOST:-unknown}"; fi ;;
+      mine|live|other-host) if [ "$CL_PURPOSE" = build ]; then echo "$1 $CL_STATE $CL_LABEL $CL_HOST"; fi ;;
+    esac
+    return 0
   }
   claim_each hb_line plans    # refuses (2) a symlinked plans
   exit 0

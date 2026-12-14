@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-state.sh with claims (parallel builds S1 Task 2): run registration, the version-2 sentinel and
-# the legacy lock, unlock/status/force-unlock, both reset-executing forms, the start-branch guard and
+# the legacy lock, unlock/status/force-unlock, both reset-executing forms, start-branch with claims and
 # next-slice on a claimed plan. Synthetic sessions only, as in test-claims.sh: every call sets its own
 # CLAUDE_PID and CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); other live sessions are
 # "holder" processes (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`.
@@ -235,33 +235,35 @@ sed 's/^Do it\.$/Do something else./' plans/Y4.plan.md > "$SB/y4" && mv "$SB/y4"
 run as_a ps_ reset-executing Y4; assert_eq "$CODE" "11" "changed plan"
 [ -d plans/Y4/.run.lock ] && ok || nok "the claim went although nothing was reset"
 
-# ---- start-branch: one build per checkout ----------------------------------------------------------
+# ---- start-branch: plan worktrees (1.15.0) retire the one-build-per-checkout guard (exit 18) --------
 
-t "start-branch refuses (18) while another session holds a build claim on a different plan"
+t "start-branch builds in a worktree while another session holds a build claim on a different plan (18 retired)"
 git_sandbox; plan S1; plan S9
 as_b ps_ claim S9 build >/dev/null
+main_sha="$(git rev-parse HEAD)"
 run as_a rs_ start-branch plans/S1.plan.md "do it"
-assert_eq "$CODE" "18" "exit"; assert_contains "$ERR" "another session is building in this checkout: S9 ($LABEL_B"
-assert_contains "$ERR" "1.15.0"
-assert_eq "$(branch_now)" "main" "nothing checked out"; assert_eq "$(ps_ get plans/S1.plan.md branch)" "" "nothing recorded"
-t "start-branch: an other-host build claim counts; a plan claim and a dead build claim do not"
+assert_eq "$CODE" "0" "exit"; assert_not_contains "$ERR" "another session is building" "no guard"
+assert_eq "$OUT" "feature/S1-do-it
+WORKTREE $SB/.worktrees/S1" "the branch and its worktree"
+assert_eq "$(branch_now)/$(git rev-parse HEAD)" "main/$main_sha" "the main checkout is untouched"
+assert_eq "$(ps_ get plans/S1.plan.md branch)" "feature/S1-do-it" "recorded"
+t "start-branch: an other-host build claim, a plan claim and a dead build claim do not block either"
 rec_set plans/S9/.run.lock/owner host elsewhere.example; rec_del plans/S9/.run.lock/owner machine
-run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "18" "other host"
+plan S6; run as_a rs_ start-branch plans/S6.plan.md "do it"; assert_eq "$CODE" "0" "other host"
 as_a ps_ force-release S9 >/dev/null
 as_b ps_ claim S9 plan >/dev/null
-run as_a rs_ start-branch plans/S1.plan.md "do it"; assert_eq "$CODE" "0" "a plan (planning) claim does not block"
-git checkout -q main
+plan S7; run as_a rs_ start-branch plans/S7.plan.md "do it"; assert_eq "$CODE" "0" "a plan (planning) claim"
 as_b ps_ release S9 >/dev/null; as_b ps_ claim S9 build >/dev/null; rec_set plans/S9/.run.lock/owner pid "$DEAD"
 plan S2
-run as_a rs_ start-branch plans/S2.plan.md "do it"; assert_eq "$CODE" "0" "a dead build claim does not block"
-git checkout -q main; as_a ps_ force-release S9 >/dev/null
+run as_a rs_ start-branch plans/S2.plan.md "do it"; assert_eq "$CODE" "0" "a dead build claim"
+as_a ps_ force-release S9 >/dev/null
+assert_eq "$(branch_now)/$(git rev-parse HEAD)" "main/$main_sha" "the main checkout is still untouched"
 
 t "start-branch ignores the caller's own claims (on this plan and on another)"
 plan S3; plan S4
 as_a ps_ claim S3 build >/dev/null; as_a ps_ claim S4 build >/dev/null
 run as_a rs_ start-branch plans/S3.plan.md "mine"; assert_eq "$CODE" "0" "exit"
-assert_eq "$OUT" "feature/S3-mine" "branch"
-git checkout -q main
+assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "feature/S3-mine" "branch"
 as_a ps_ release S3 >/dev/null; as_a ps_ release S4 >/dev/null
 
 t "start-branch refuses (10) a plan another session claims live, before any git step"
@@ -314,7 +316,8 @@ claim U1 - being-written unknown unknown
 claim U2 - dead unknown unknown" "the whole status"
 run as_a ps_ holds-build; assert_eq "$OUT" "A1 mine $LABEL_A $HOST
 B1 live $LABEL_B $HOST
-O1 other-host $LABEL_B elsewhere.example" "holds-build"
+O1 other-host $LABEL_B elsewhere.example
+U1 unknown unknown unknown" "holds-build (m5: a lock being written may be a build; a dead one is not)"
 rm -rf plans/X1
 
 t "D4: a malformed claim or registration is reported unreadable, never reaped, reset or released"

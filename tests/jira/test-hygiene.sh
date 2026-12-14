@@ -57,7 +57,7 @@ done
 for s in mcp__claude_ai_Gmail__search mcp__claude_ai_Atlassian__getJiraIssue mcp__gmail__bitbucketThing mcp__x__Bitbucket__y; do
   printf '%s' "$s" | grep -qE "$BBM" && nok "bb matcher takes $s" || ok
 done
-assert_contains "$(sed -n '/^compgen/p' "$P/hooks/mcp-capture.sh")" "plans/*/.mcp/request.json" "the one-glob fast path"
+assert_contains "$(sed -n '/^compgen/p' "$P/hooks/mcp-capture.sh")" "plans/*/.mcp/*/request.json" "the one-glob fast path (a ticket slot per session)"
 assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$P/hooks/mcp-capture.sh")" "0" "the hook makes no network calls"
 assert_eq "$(grep -c 'lib.sh' "$P/hooks/mcp-capture.sh")" "0" "the hook parses no config"
 

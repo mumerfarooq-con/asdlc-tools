@@ -5,7 +5,10 @@
 #                                  # pre-filled from the env vars older setups used
 #   jira-setup.sh check            # config complete, tokens set, one Jira + one
 #                                  # Bitbucket call, workflow statuses exist (Jira calls are
-#                                  # skipped under JIRA_TRANSPORT=mcp, or auto with no token)
+#                                  # skipped under JIRA_TRANSPORT=mcp, or auto with no token);
+#                                  # plan worktrees: the .worktrees/ exclude, WORKTREE_LINKS
+#                                  # (a bad one fails) and what it could link, untracked CLAUDE.md
+#                                  # or ACCESS_RULES_PATH (warnings)
 #   jira-setup.sh docs             # create the access-rules and known-traps files if missing
 # Exit 1 when a check fails; warnings alone exit 0. Exit 2 in a linked git worktree (all three
 # subcommands): setup belongs in the main checkout.
@@ -91,6 +94,43 @@ do_docs() {
   done
 }
 
+# Plan worktrees (parallel builds): each build works in .worktrees/<id> of this checkout, a fresh
+# checkout of TARGET_BRANCH that has none of this checkout's untracked files unless WORKTREE_LINKS
+# links them. Local checks only: the .worktrees/ exclude, WORKTREE_LINKS (run-state.sh start-branch
+# refuses a bad one, so a bad one fails here), the usual candidates for it, and the context files
+# (root CLAUDE.md, ACCESS_RULES_PATH) a worktree would not get because git does not track them.
+do_check_worktrees() {
+  local why links rc s sug="" f untracked=""
+  rc=0; git -C "$TOP" check-ignore -q .worktrees/x 2>/dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then ok "plan worktrees: each build works in .worktrees/<id>, which git ignores"
+  elif [ "$rc" -eq 1 ]; then ok "plan worktrees: each build works in .worktrees/<id>; run-state.sh start-branch adds /.worktrees/ to .git/info/exclude on first use"; fi
+  if ! why="$(asdlc_worktree_links_check "$TOP" 2>&1 >/dev/null)"; then fail "$why"; return 0; fi
+  links="$(asdlc_worktree_links_check "$TOP" 2>/dev/null)"
+  if [ -n "$links" ]; then
+    ok "WORKTREE_LINKS: $(printf '%s\n' "$links" | tr '\n' ' ' | sed 's/ $//') linked into each plan worktree (links share them across branches: an install in one build is seen by every build)"
+  fi
+  for s in .venv .env node_modules; do
+    { [ -e "$TOP/$s" ] || [ -L "$TOP/$s" ]; } || continue
+    printf '%s\n' "$links" | grep -qxF -- "$s" && continue
+    [ -z "$(git -C "$TOP" ls-files -- ":(literal)$s" 2>/dev/null)" ] || continue
+    sug="$sug${sug:+,}$s"
+  done
+  if [ -n "$sug" ]; then
+    warn "plan worktrees get none of this checkout's untracked files: to give each build $(printf '%s' "$sug" | sed 's/,/, /g'), set WORKTREE_LINKS=$(
+      if [ -n "$links" ]; then printf '%s,' "$(printf '%s\n' "$links" | paste -sd, -)"; fi)$sug (links share them across branches: an install in one build is seen by every build)"
+  fi
+  for f in CLAUDE.md "$ACCESS_RULES_PATH"; do
+    case "$f" in ''|/*|*..*) continue ;; esac
+    [ -f "$TOP/$f" ] || continue
+    printf '%s\n' "$links" | grep -qxF -- "$f" && continue
+    git -C "$TOP" ls-files --error-unmatch -- ":(literal)$f" >/dev/null 2>&1 || untracked="$untracked $f"
+  done
+  if [ -n "$untracked" ]; then
+    warn "not tracked by git:$untracked — a plan worktree won't have it, so agents building there won't see it; commit it, or add it to WORKTREE_LINKS"
+  fi
+  return 0
+}
+
 do_check() {
   [ -f "$ASDLC_CONF_FILE" ] || { fail "no config at $ASDLC_CONF_FILE — run: jira-setup.sh init"; return; }
   ok "config: $ASDLC_CONF_FILE"
@@ -123,6 +163,7 @@ do_check() {
   else
     warn "no test settings read .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT: each build uses the project's usual test database and port (recipes: the Jira guide, Per-run test settings)"
   fi
+  do_check_worktrees
   # Where the tokens would go: refuse before any call. The checks exit on a bad
   # value, so run them in a subshell and report the reason as a FAIL line.
   if [ -n "$JIRA_BASE_URL" ] && ! why="$(asdlc_check_jira_url "$JIRA_BASE_URL" 2>&1)"; then fail "$why"; fi

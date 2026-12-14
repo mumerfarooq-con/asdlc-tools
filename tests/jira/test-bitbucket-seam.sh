@@ -3,7 +3,7 @@
 # --mcp-args and --from-mcp, and the capture hook's bb mode. Synthetic tool names, no network.
 . "$(dirname "$0")/helpers.sh"
 # The session these scripts and the hook see (never the developer's own; $$ stands in for the claude process).
-export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=bb-seam-session
+BS=bb-seam-session; export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID="$BS"
 OPEN="$S/bb-open-pr.sh"; CMT="$S/bb-pr-comment.sh"; HOOK="$ROOT/plugins/asdlc/hooks/mcp-capture.sh"
 PROFILE="$ROOT/plugins/asdlc/jira/mcp/bitbucket-test.json"
 SRV=bbfixture
@@ -15,13 +15,14 @@ bbhook() {  # <stdin json> [mode]
   local in="$1"; shift
   run env CLAUDE_PROJECT_DIR="$SB" bash -c 'printf "%s" "$1" | "$2" "${@:3}"' _ "$in" "$HOOK" "${@:-bb}"
 }
-hook_in() {  # <tool_name> <tool_input json> <response json|array> 
-  jq -nc --arg tn "$1" --argjson ti "$2" --arg r "$3" \
-    '{session_id: "s1", cwd: "/x", hook_event_name: "PostToolUse", tool_name: $tn, tool_input: $ti,
+hook_in() {  # <tool_name> <tool_input json> <response json|array> [session id, default this session's]
+  jq -nc --arg tn "$1" --argjson ti "$2" --arg r "$3" --arg sid "${4:-$BS}" \
+    '{session_id: $sid, cwd: "/x", hook_event_name: "PostToolUse", tool_name: $tn, tool_input: $ti,
       tool_response: [{type: "text", text: $r}], tool_use_id: "toolu_x"}'
 }
-# The request slots: open-<branch slug> for opening a PR (feature/x has a / so it gets a checksum), pr-<id> for a comment.
-OS="open-feature-x-$(printf '%s' feature/x | cksum | cut -d' ' -f1)"
+# The request slots: open-<branch slug> for opening a PR (feature/x has a / so it gets a checksum), pr-<id> for a
+# comment, each with @<session> after it: this session's slots end in @$BS.
+OS="open-feature-x-$(printf '%s' feature/x | cksum | cut -d' ' -f1)@$BS"
 reqargs() { jq -c '.args' "$SB/plans/.mcp/bb/${1:-$OS}/request.json"; }
 ncap() { find "$SB/plans/.mcp/bb" -name 'cap-*.json' 2>/dev/null | grep -c . || true; }
 receipt() { printf '%s' "$OUT" | jq -r '.hookSpecificOutput.updatedMCPToolOutput // empty' 2>/dev/null; }
@@ -132,7 +133,7 @@ run "$OPEN" --from-mcp feature/x; assert_eq "$CODE/$OUT" "0/5 $URL" "the valid o
 "$OPEN" --mcp-args feature/x "Add x" >/dev/null; jq '.expires_epoch = 1' $req > r.tmp && mv r.tmp $req
 run "$OPEN" --from-mcp feature/x; assert_eq "$CODE" "1" "expired"; assert_contains "$ERR" "expired"
 # Slots keep a comment request out of the open_pr slot; the op check still holds if one lands there.
-"$CMT" --mcp-args 7 "[asdlc] hi" >/dev/null; cp plans/.mcp/bb/pr-7/request.json "$req"
+"$CMT" --mcp-args 7 "[asdlc] hi" >/dev/null; cp plans/.mcp/bb/pr-7@$BS/request.json "$req"
 run "$OPEN" --from-mcp feature/x; assert_eq "$CODE" "1" "a comment request is not an open_pr request"; assert_contains "$ERR" "is for pr_comment"
 
 t "pr_comment: --mcp-args, capture and --from-mcp"
@@ -144,7 +145,7 @@ run "$CMT" --mcp-args 7 <<<"[asdlc] from stdin"; assert_contains "$OUT" '"conten
 run "$CMT" --mcp-args 7x "[asdlc] hi"; assert_eq "$CODE" "2" "pr id must be a number"
 "$CMT" --mcp-args 7 "[asdlc] looks good" >/dev/null
 run "$CMT" --from-mcp 7; assert_eq "$CODE" "1" "no capture"
-bbhook "$(hook_in "$CT" "$(reqargs pr-7)" '{"id": 501, "links": {"html": {"href": "https://bitbucket.example.test/c/501"}}}')"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-7@$BS")" '{"id": 501, "links": {"html": {"href": "https://bitbucket.example.test/c/501"}}}')"
 assert_contains "$(receipt)" "(id 501)" "receipt"
 run "$CMT" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "the REST contract line"
 run "$CMT" --from-mcp 7; assert_eq "$CODE" "1" "use once"
@@ -152,7 +153,7 @@ run "$CMT" --from-mcp 7; assert_eq "$CODE" "1" "use once"
 t "pr_comment over MCP: the marker rule, --record and --file shape the request text"
 sandbox 'BB_TRANSPORT=mcp'; use_test_profile
 run "$CMT" --mcp-args 7 "unmarked"; assert_eq "$CODE" "2" "unmarked"; assert_eq "$OUT" "" "no request printed"
-assert_eq "$([ -e plans/.mcp/bb/pr-7/request.json ] && echo open || echo none)" "none" "no request opened"
+assert_eq "$([ -e plans/.mcp/bb/pr-7@$BS/request.json ] && echo open || echo none)" "none" "no request opened"
 REC="[asdlc] Human review: hunks a.py:1-2 at 0123456789abcdef0123456789abcdef01234567"
 run "$CMT" --mcp-args 7 "$REC"; assert_eq "$CODE" "2" "record without --record"
 run "$CMT" --mcp-args 7 --record "$REC"; assert_eq "$CODE" "0" "record with --record"; assert_contains "$OUT" "Human review: hunks a.py:1-2" "text in the request"
@@ -190,38 +191,87 @@ rm -rf "$nodesc"
 t "slots: open-<branch slug> per source branch, pr-<id> per PR; an empty slug and a missing branch are refused"
 sandbox 'BB_TRANSPORT=mcp'; use_test_profile
 run "$OPEN" --mcp-args main "Add"; assert_eq "$CODE" "0" "a plain branch name"
-[ -f plans/.mcp/bb/open-main/request.json ] && ok || nok "open-main slot"
+[ -f plans/.mcp/bb/open-main@$BS/request.json ] && ok || nok "open-main slot"
 run "$OPEN" --mcp-args feature/x "Add x"; [ -f "plans/.mcp/bb/$OS/request.json" ] && ok || nok "feature/x slot $OS"
-run "$OPEN" --mcp-args feature-x "Add x"; [ -f plans/.mcp/bb/open-feature-x/request.json ] && ok || nok "feature-x has a slot of its own"
+run "$OPEN" --mcp-args feature-x "Add x"; [ -f plans/.mcp/bb/open-feature-x@$BS/request.json ] && ok || nok "feature-x has a slot of its own"
 [ -f "plans/.mcp/bb/$OS/request.json" ] && ok || nok "feature-x did not touch feature/x's slot"
 run "$OPEN" --mcp-args "$(printf 'x%.0s' $(seq 1 120))/../y" "Add"; assert_eq "$CODE" "0" "a long branch"
-assert_eq "$(ls plans/.mcp/bb | awk 'length > 85' | wc -l | tr -d ' ')" "0" "slot names stay short"
-assert_eq "$(ls plans/.mcp/bb | grep -c '[^A-Za-z0-9._-]' || true)" "0" "slot names are [A-Za-z0-9._-]"
+assert_eq "$(ls plans/.mcp/bb | sed 's/@.*//' | awk 'length > 85' | wc -l | tr -d ' ')" "0" "slot names stay short (before the @<session>)"
+assert_eq "$(ls plans/.mcp/bb | sed 's/@.*//' | grep -c '[^A-Za-z0-9._-]' || true)" "0" "slot names are [A-Za-z0-9._-] (before the @<session>)"
+assert_eq "$(ls plans/.mcp/bb | grep -vc "@$BS\$" || true)" "0" "every slot ends in @<this session>"
 run "$OPEN" --mcp-args "///" "Add"; assert_eq "$CODE" "2" "an empty slug"; assert_contains "$ERR" "empty slot name"
 run "$OPEN" --mcp-args "..." "Add"; assert_eq "$CODE" "2" "dots only"
 run "$OPEN" --from-mcp; assert_eq "$CODE" "2" "--from-mcp without the branch"; assert_contains "$ERR" "--from-mcp <source-branch>"
-run "$CMT" --mcp-args 7 "[asdlc] a"; [ -f plans/.mcp/bb/pr-7/request.json ] && ok || nok "pr-7 slot"
+run "$CMT" --mcp-args 7 "[asdlc] a"; [ -f plans/.mcp/bb/pr-7@$BS/request.json ] && ok || nok "pr-7 slot"
 
 t "two bb requests for different PRs, and an open_pr next to them, all complete"
 sandbox 'BB_TRANSPORT=mcp'; use_test_profile
 "$CMT" --mcp-args 7 "[asdlc] on seven" >/dev/null
 "$CMT" --mcp-args 8 "[asdlc] on eight" >/dev/null
 "$OPEN" --mcp-args feature/x "Add x" >/dev/null
-assert_eq "$(ls plans/.mcp/bb | sort | tr '\n' ' ')" "$OS pr-7 pr-8 " "three slots"
-bbhook "$(hook_in "$CT" "$(reqargs pr-8)" '{"id": 801, "links": {"html": {"href": "https://bitbucket.example.test/c/801"}}}')"
+assert_eq "$(ls plans/.mcp/bb | sort | tr '\n' ' ')" "$OS pr-7@$BS pr-8@$BS " "three slots"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-8@$BS")" '{"id": 801, "links": {"html": {"href": "https://bitbucket.example.test/c/801"}}}')"
 assert_contains "$(receipt)" "(id 801)" "PR 8 captured"
-bbhook "$(hook_in "$CT" "$(reqargs pr-7)" '{"id": 701, "links": {"html": {"href": "https://bitbucket.example.test/c/701"}}}')"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-7@$BS")" '{"id": 701, "links": {"html": {"href": "https://bitbucket.example.test/c/701"}}}')"
 assert_contains "$(receipt)" "(id 701)" "PR 7 captured"
 bbhook "$(hook_in "$OT" "$(reqargs)" "$OK_RESP")"; assert_contains "$(receipt)" "(id 42)" "open_pr captured"
-assert_eq "$(find plans/.mcp/bb/pr-7 -name 'cap-*' | wc -l | tr -d ' ')/$(find plans/.mcp/bb/pr-8 -name 'cap-*' | wc -l | tr -d ' ')/$(find "plans/.mcp/bb/$OS" -name 'cap-*' | wc -l | tr -d ' ')" "1/1/1" "each capture in its own slot"
-assert_eq "$(jq -r .response.id plans/.mcp/bb/pr-7/cap-*.json)/$(jq -r .response.id plans/.mcp/bb/pr-8/cap-*.json)" "701/801" "the right id in each slot"
+assert_eq "$(find plans/.mcp/bb/pr-7@$BS -name 'cap-*' | wc -l | tr -d ' ')/$(find plans/.mcp/bb/pr-8@$BS -name 'cap-*' | wc -l | tr -d ' ')/$(find "plans/.mcp/bb/$OS" -name 'cap-*' | wc -l | tr -d ' ')" "1/1/1" "each capture in its own slot"
+assert_eq "$(jq -r .response.id plans/.mcp/bb/pr-7@$BS/cap-*.json)/$(jq -r .response.id plans/.mcp/bb/pr-8@$BS/cap-*.json)" "701/801" "the right id in each slot"
 run "$CMT" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "PR 7 completes"
 run "$CMT" --from-mcp 8; assert_eq "$CODE/$OUT" "0/Posted comment to PR 8" "PR 8 completes"
 run "$OPEN" --from-mcp feature/x; assert_eq "$CODE/$OUT" "0/42 $URL" "open_pr completes"
 [ ! -e plans/.mcp ] && ok || nok "all three used up"
 # A call that matches no slot's arguments, while slots of its tool are open, is still withheld.
 "$CMT" --mcp-args 7 "[asdlc] on seven" >/dev/null
-bbhook "$(hook_in "$CT" "$(reqargs pr-7 | jq -c '.pull_request_id = "9"')" '{"id": 901}')"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-7@$BS" | jq -c '.pull_request_id = "9"')" '{"id": 901}')"
 assert_contains "$(receipt)" "arguments differ" "PR 9 call: withheld"; assert_eq "$(ncap)" "0" "PR 9 call: nothing stored"
+
+# ---- S2 Task 5 (D11 m3, D9): a bb slot per PR (or branch) AND per session -----------------------
+t "D11 m3: two sessions comment on one PR: neither replaces the other's request, and both complete"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+"$CMT" --mcp-args 7 "[asdlc] from A" >/dev/null
+env CLAUDE_CODE_SESSION_ID=bb-seam-b "$CMT" --mcp-args 7 "[asdlc] from B" >/dev/null
+assert_eq "$(ls plans/.mcp/bb | sort | tr '\n' ' ')" "pr-7@bb-seam-b pr-7@$BS " "two slots on PR 7"
+assert_eq "$(jq -r .args.content "plans/.mcp/bb/pr-7@$BS/request.json")" "[asdlc] from A" "A's request is still A's"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-7@$BS")" '{"id": 701, "links": {"html": {"href": "https://bitbucket.example.test/c/701"}}}')"
+assert_contains "$(receipt)" "(id 701)" "A's call is captured, not rejected as arguments that differ"
+bbhook "$(hook_in "$CT" "$(reqargs pr-7@bb-seam-b)" '{"id": 702, "links": {"html": {"href": "https://bitbucket.example.test/c/702"}}}' bb-seam-b)"
+assert_contains "$(receipt)" "(id 702)" "B's call is captured"
+assert_eq "$(jq -r .response.id "plans/.mcp/bb/pr-7@$BS"/cap-*.json)/$(jq -r .response.id plans/.mcp/bb/pr-7@bb-seam-b/cap-*.json)" "701/702" "each id in its own session's slot"
+run "$CMT" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "A completes"
+run env CLAUDE_CODE_SESSION_ID=bb-seam-b "$CMT" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "B completes"
+[ ! -e plans/.mcp ] && ok || nok "both used up"
+# Two sessions opening a PR from one branch keep two requests too.
+"$OPEN" --mcp-args feature/x "Add x" >/dev/null; env CLAUDE_CODE_SESSION_ID=bb-seam-b "$OPEN" --mcp-args feature/x "Add x (B)" >/dev/null
+assert_eq "$(ls plans/.mcp/bb | wc -l | tr -d ' ')/$(jq -r .args.title "plans/.mcp/bb/$OS/request.json")" "2/Add x" "open_pr: two slots, A's untouched"
+
+t "D9: another session's open bb request never withholds this session's call; this session's own still does"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+env CLAUDE_CODE_SESSION_ID=bb-seam-b "$CMT" --mcp-args 7 "[asdlc] from B" >/dev/null
+bbhook "$(hook_in "$CT" "$(reqargs pr-7@bb-seam-b | jq -c '.content = "[asdlc] mine"')" '{"id": 703}')"
+assert_eq "$CODE/$OUT/$ERR" "0//" "another session's request: this call passes"; assert_eq "$(ncap)" "0" "nothing stored"
+jq '.expires_epoch = 1' plans/.mcp/bb/pr-7@bb-seam-b/request.json > r.tmp && mv r.tmp plans/.mcp/bb/pr-7@bb-seam-b/request.json
+bbhook "$(hook_in "$CT" "$(reqargs pr-7@bb-seam-b)" '{"id": 704}')"
+assert_eq "$CODE/$OUT/$ERR" "0//" "another session's expired request: passes"
+"$CMT" --mcp-args 8 "[asdlc] mine" >/dev/null
+bbhook "$(hook_in "$CT" "$(reqargs "pr-8@$BS" | jq -c '.content = "[asdlc] other"')" '{"id": 705}')"
+assert_contains "$(receipt)" "arguments differ" "this session's own request: an unmatched call is withheld"
+jq '.expires_epoch = 1' "plans/.mcp/bb/pr-8@$BS/request.json" > r.tmp && mv r.tmp "plans/.mcp/bb/pr-8@$BS/request.json"
+bbhook "$(hook_in "$CT" "$(reqargs "pr-8@$BS")" '{"id": 706}')"; assert_contains "$(receipt)" "request has expired" "this session's own expired request"
+
+t "a legacy bb slot (no @<session>, 1.13-1.14) is not read by the hook or by --from-mcp"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+"$CMT" --mcp-args 7 "[asdlc] hi" >/dev/null; mv "plans/.mcp/bb/pr-7@$BS" plans/.mcp/bb/pr-7
+bbhook "$(hook_in "$CT" "$(reqargs pr-7)" '{"id": 707}')"; assert_eq "$CODE/$OUT/$ERR" "0//" "the hook ignores it"
+assert_eq "$(ncap)" "0" "nothing stored"
+run "$CMT" --from-mcp 7; assert_eq "$CODE" "1" "--from-mcp does not read it"; assert_contains "$ERR" "no open Bitbucket MCP request" "message"
+
+t "no session: a bb request is refused (exit 2) and nothing is written"
+sandbox 'BB_TRANSPORT=mcp'; use_test_profile
+nosess() { run env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ASDLC_SESSION_COMM=no-such-session-process "$@"; }
+nosess "$CMT" --mcp-args 7 "[asdlc] hi"; assert_eq "$CODE" "2" "--mcp-args"; assert_contains "$ERR" "no Claude Code session" "message"
+nosess "$OPEN" --mcp-args feature/x "Add x"; assert_eq "$CODE" "2" "open_pr --mcp-args"
+nosess "$CMT" --from-mcp 7; assert_eq "$CODE" "2" "--from-mcp"
+[ ! -e plans ] && ok || nok "a request was written without a session"
 
 finish

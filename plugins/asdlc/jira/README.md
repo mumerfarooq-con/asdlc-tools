@@ -244,18 +244,20 @@ So that ticket text never reaches the orchestrator model, the plugin ships a hoo
 (`hooks/mcp-capture.sh`, registered in `hooks/hooks.json`) for MCP calls. A script opens a request
 first (`jira-context.sh mcp-request`, `jira-mine.sh --mcp-args`, `jira-transition.sh --mcp-args`,
 `jira-notify.sh --adf`, or the Bitbucket equivalents). While a request is open, the hook:
-- writes the response of the matching tool call to a capture file next to the request:
-  `plans/<KEY>/.mcp/` for a ticket, `plans/.mcp/search/<session>/` for a ticket search (one per
-  Claude Code session), `plans/.mcp/bb/pr-<id>/` or `plans/.mcp/bb/open-<branch>/` for a Bitbucket
-  call (and only the PR id and URL for a Bitbucket call, only the comment id for a Jira comment). A
-  call that matches several open requests (two sessions running the same search, or two sessions'
-  tickets that share a parent) is stored in each of them;
+- writes the response of the matching tool call to a capture file next to the request, in the slot
+  of the Claude Code session that opened it: `plans/<KEY>/.mcp/<session>/` for a ticket,
+  `plans/.mcp/search/<session>/` for a ticket search, `plans/.mcp/bb/pr-<id>@<session>/` or
+  `plans/.mcp/bb/open-<branch>@<session>/` for a Bitbucket call (and only the PR id and URL for a
+  Bitbucket call, only the comment id for a Jira comment). A call that matches several open requests
+  (two sessions fetching one ticket or running the same search, or two sessions' tickets that share a
+  parent) is stored in each of them;
 - replaces the tool output the model sees with a short receipt (a count or an id, no ticket text),
   so the orchestrator gets "captured" and the script reads the capture;
-- refuses a call that does not match the open request (another key, other arguments, a stringified
-  `fields`) with a receipt and no capture, so nothing leaks;
+- refuses a call that matches no open request (another key, other arguments, a stringified
+  `fields`) with a receipt and no capture, so nothing leaks, while the calling session has a request
+  of that kind open. Another session's open request never withholds this session's unrelated read;
 - blocks, before it runs, a comment that does not start with the marker, and any edit of an issue
-  while a request for it is open.
+  while a request for it is open (any session's request: this protects the ticket).
 
 A request expires after 10 minutes. A capture is used up when a script reads it, and `run-state.sh lock`
 and `unlock` sweep leftovers. With no open request the hook does nothing: it exits after a few glob tests and
@@ -281,18 +283,22 @@ The one description of how a script, the hook and `jira-run.md` hand an MCP call
 scripts (`jira/scripts/mcp-lib.sh`, `jira-mine.sh`), the hook header (`hooks/mcp-capture.sh`) and
 `commands/jira-run.md` each cite this section in one line and do not repeat it.
 
-**Request.** One request per directory (a slot), so parallel sessions never share one:
-`plans/<KEY>/.mcp/request.json` (a ticket), `plans/.mcp/search/<session>/request.json` (a search;
-`<session>` is the session's `CLAUDE_CODE_SESSION_ID`, or `pid-<pid>` of its `claude` process
-when that is unset; outside a Claude Code session `jira-mine.sh` refuses rather than share a
-slot), `plans/.mcp/bb/pr-<id>/request.json` (a comment on PR `<id>`) or
-`plans/.mcp/bb/open-<branch>/request.json` (opening a PR from `<branch>`, in a `[A-Za-z0-9._-]`
-form with a checksum added when the name had to change). One JSON object, written by
-`mcp_request_open` (`jira/scripts/mcp-lib.sh`) through a temp file and `mv`, and never through a
-symbolic link (`plans/`, `plans/<KEY>`, the `.mcp` directory or the slot). Opening a request drops
-the earlier request and captures in its own slot only. Requests and captures of 1.12.x and older,
-directly in `plans/.mcp/search/` or `plans/.mcp/bb/`, are no longer read; `run-state.sh lock` sweeps
-them once they expire.
+**Request.** One request per directory (a slot), and every slot belongs to the Claude Code session
+that opened it, so parallel sessions never share one, even on one ticket or one PR:
+`plans/<KEY>/.mcp/<session>/request.json` (a ticket), `plans/.mcp/search/<session>/request.json`
+(a search), `plans/.mcp/bb/pr-<id>@<session>/request.json` (a comment on PR `<id>`) or
+`plans/.mcp/bb/open-<branch>@<session>/request.json` (opening a PR from `<branch>`, in a
+`[A-Za-z0-9._-]` form with a checksum added when the name had to change). `<session>` is the
+session's `CLAUDE_CODE_SESSION_ID` (`[A-Za-z0-9_-]`, at most 80 characters), or `pid-<pid>` of its
+`claude` process when that is unset; outside a Claude Code session every opener refuses (exit 2)
+rather than share a slot, and so does every reader. One JSON object, written by `mcp_request_open`
+(`jira/scripts/mcp-lib.sh`) through a temp file and `mv`, and never through a symbolic link
+(`plans/`, `plans/<KEY>`, the `.mcp` directory or the slot). Opening a request drops the earlier
+request and captures in its own slot only. A reader removes its slot once done, and the empty
+directories above it with `rmdir`; an opener whose `mkdir -p` loses a race with that `rmdir` tries
+again, so no request is lost. Older requests are no longer read, and `run-state.sh lock` sweeps them
+once they expire: those of 1.12.x and older, directly in `plans/.mcp/search/` or `plans/.mcp/bb/`, and
+those of 1.13.x and 1.14.x, in `plans/<KEY>/.mcp/request.json` or a bb slot without `@<session>`.
 
 | Field | Meaning |
 |---|---|
@@ -309,7 +315,11 @@ them once they expire.
 exact arguments, not expired, under the size cap), and stores
 `{nonce, tool_name, session_id, captured_epoch, role, response}` as `cap-<epoch>-<random>.json` next
 to the request. Every open request is checked on its own, and the capture goes to each one the call
-matches, under that request's nonce. `role` is `issue`, `parent`, `getTransitionsForJiraIssue`, `transitionJiraIssue`,
+matches, whichever session opened it, under that request's nonce. A call that matches none is
+withheld (a rejection receipt) only when the calling session has a request of that kind open, or an
+expired one naming the call's ticket; otherwise the hook leaves it alone. The calling session is the
+hook payload's `session_id` (the environment's `CLAUDE_CODE_SESSION_ID` when the payload has none),
+and `pid-<CLAUDE_PID>` too. The comment guard counts every session's request. `role` is `issue`, `parent`, `getTransitionsForJiraIssue`, `transitionJiraIssue`,
 `addCommentToJiraIssue`, `search` or `bb`. A comment keeps only its id, a Bitbucket answer only the
 PR id and URL, a transition nothing. The model sees a receipt.
 
@@ -333,8 +343,8 @@ tool, it is not older than the request, and its content fits (the issue is the r
 valid capture wins; the captures are deleted once read. A request that is missing, unreadable, of
 another kind or expired is refused with the reason on stderr.
 
-**Exit codes.** `jira-context.sh mcp-request` exits 2 for a bad setup or a symbolic link and 1 for a
-failed write; the other openers exit 1 (2 for a bad setup). The `--from-mcp` readers and
+**Exit codes.** `jira-context.sh mcp-request` exits 2 for a bad setup, no session or a symbolic link
+and 1 for a failed write; the other openers exit 1 (2 for a bad setup or no session). The `--from-mcp` readers and
 `fetch --source mcp` exit 1 when there is no valid capture; `check` says `UNCHECKED` (21) and never
 changes the plan. The hook always exits 0, except `guard`, which exits 2 to block a call.
 

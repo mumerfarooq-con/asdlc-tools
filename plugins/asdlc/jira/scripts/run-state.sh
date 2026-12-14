@@ -8,7 +8,9 @@
 #   run-state.sh force-unlock                  # HUMAN ONLY: clear a legacy lock and dead registrations
 #   run-state.sh reset-executing               # every plan left executing -> approved, if unchanged and not claimed live
 #   run-state.sh list                          # every plan: id, state, branch, pr
-#   run-state.sh start-branch <plan> <summary> # create, or resume, the plan's feature branch
+#   run-state.sh start-branch <plan> <summary> # create, or resume, the plan's feature branch in its worktree
+#   run-state.sh tree-path <plan>              # read-only: the plan's worktree (where its branch is checked out)
+#   run-state.sh tree-status <plan>            # read-only: git status --porcelain of the plan's worktree
 #   run-state.sh next-slice <plan>             # a WAITING plan whose slice PR is merged -> the next slice
 #
 # force-unlock is deliberately not a prefix of any other subcommand, so a permission rule
@@ -41,17 +43,51 @@
 #   reset-executing skips a plan another session claims live (reported "skipped", not a refusal); an
 #             executing plan that is unclaimed or claimed dead is reset, and plan-state.sh
 #             reset-executing releases the dead claim.
-#   start-branch refuses (10) a plan another session claims live, and (18) while plan-state.sh
-#             holds-build lists a build claim on a different plan by another session (live, or on another
-#             host): until plan worktrees (1.15.0) one plan builds per checkout. The caller's own
-#             claims never count.
+#   start-branch refuses (10) a plan another session claims live, before any git step. Since 1.15.0
+#             each plan builds in its own worktree, so another session's build claim on a different
+#             plan no longer stops it (exit 18 is retired).
 #   next-slice refuses (10) a plan another session claims live, before Bitbucket is asked and again
 #             just before the write.
 #
-# start-branch prints the branch name on stdout. A plan whose header has no branch gets a new
-# feature/<KEY>-<slug> off an up-to-date TARGET_BRANCH. A plan that recorded a branch in an
-# earlier, crashed run resumes on that branch. An existing branch the plan didn't record is
-# never reused or reset. From slice 2 on the name ends -s<k>: feature/<KEY>-<slug>-s<k>.
+# Plan worktrees (parallel builds, D-P1, D-P2, D-P12). start-branch runs in the main checkout <MAIN>
+# (it refuses in a linked worktree, D-P6) and never switches or dirties it, except for the migration
+# below. Each plan builds in its own git worktree <WT> = <MAIN>/.worktrees/<id>, where <id> is the
+# plan's report id (plan-state.sh report-id: <KEY>, or <KEY>-s<k> on slice k > 1). Its stdout is:
+#   line 1: the branch name
+#   line 2: WORKTREE <absolute path of the tree the build works in>
+#   line 3: LEGACY, only in legacy mode (below), where that tree is <MAIN> itself
+# Progress and warnings go to stderr; a warning line starts "warn: ".
+# - A plan whose header has no branch gets a new feature/<KEY>-<slug> (from slice 2 on,
+#   feature/<KEY>-<slug>-s<k>): git fetch origin <TARGET_BRANCH> (into origin/<TARGET_BRANCH>), then
+#   git worktree add --no-track -b <branch> <WT> origin/<TARGET_BRANCH>. The branch is recorded in the
+#   plan before it is created, and the record is cleared again if git fails. The main checkout's
+#   uncommitted changes don't matter: nothing is checked out there.
+# - A plan that recorded a branch in an earlier, crashed run resumes on that branch, with its work:
+#   in <WT> when <WT> has it checked out; re-added at <WT> when nothing has it (a worktree removed by
+#   hand is first forgotten with git worktree prune); checked out in <WT> when <WT> holds another
+#   branch with no uncommitted changes (12 when it has some: the dirty check runs in <WT>).
+# - Migration (a plan started under 1.13 or 1.14, its branch checked out in <MAIN>): with uncommitted
+#   changes in <MAIN> it resumes in place, in legacy mode (line 3; one build per checkout until it is
+#   committed); with none, <MAIN> is switched to TARGET_BRANCH and <WT> is added for the branch.
+# - An existing branch the plan didn't record is never reused or reset (13). A worktree is never
+#   removed or reset: a <WT> path that is in the way, or the branch checked out in another worktree, is 20.
+# - Before any git step: WORKTREE_LINKS is checked (asdlc_worktree_links_check in lib.sh: repo-relative,
+#   untracked paths that exist in <MAIN>; never plans, prds, .asdlc, .git, .worktrees, an absolute path
+#   or '..'; a bad one is 2). Each path is git-excluded as /<path> and linked into <WT> as a symbolic
+#   link to <MAIN>/<path>, when <WT> is made and on every resume (an existing link is kept; anything
+#   else at the path is left alone, with a warning).
+# - /.worktrees/ is added to <git-common-dir>/info/exclude on first use, before any worktree is added,
+#   so the main checkout's git status never lists the plan worktrees. A symlinked or tracked
+#   .worktrees, or a symlinked <WT>, is refused (2).
+# - A warning when root CLAUDE.md or ACCESS_RULES_PATH is in <MAIN> but not in <WT> (untracked, or not
+#   on the branch): agents working in <WT> would not see it.
+# tree-path <plan> prints the tree the plan's recorded branch is checked out in: <WT>, or <MAIN> plus a
+# second line LEGACY for a legacy-mode plan. tree-status <plan> prints, for that tree, exactly
+# git status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds' (nothing when it
+# is clean): the command the test baseline's clean-tree check runs, here on the plan's tree (the drift
+# check runs the same command on the main checkout, from the main checkout). Both are read-only (no prune, no add)
+# and exit 1, with the reason, when the plan records no branch or no worktree has it (start-branch
+# re-adds one), or it is checked out somewhere other than <WT> or <MAIN>.
 #
 # next-slice (item 7, D-H9: a plan can be split into up to 3 sequential PR slices) moves a plan that
 # is `waiting` (a slice's PR is open and later slices remain) back to `approved` for the next slice. It
@@ -68,14 +104,20 @@
 # Then, in one write: it appends `- slice <k>: <pr url> merged` under Progress, sets slice to k+1,
 # clears branch and pr, and sets status approved. start-branch then cuts a new branch from the target.
 #
-# Exit codes: 0 ok; 2 bad input or refused (lock and start-branch also refuse in a git worktree; lock and unlock with no
-# session); 10 lock: this session id's registration is held by another live process (the session was resumed twice);
+# Exit codes: 0 ok; 1 a git step failed (fetch, worktree add, checkout; start-branch clears a branch it recorded
+# but could not create); 2 bad input or refused (lock and start-branch also refuse in a git worktree; lock and unlock
+# with no session; a bad WORKTREE_LINKS; a symlinked or tracked .worktrees); 10 lock: this session id's registration
+# is held by another live process (the session was resumed twice);
 # start-branch and next-slice: another session holds the plan's claim live (nothing written); 11 reset-executing refused
-# some plan (its approved part changed); 12 the working tree has uncommitted changes;
+# some plan (its approved part changed); 12 start-branch: the plan's worktree has uncommitted changes on another branch;
 # 13 the branch exists but this plan didn't record it; 14 the plan's recorded branch is gone;
 # 15 the plan has logged progress but records no branch (the branch is gone or was cleared);
 # 17 lock and status: an older asdlc run holds the repo lock (a legacy plans/.jira-run.lock without "version: 2");
-# 18 start-branch: another session holds a build claim on a different plan in this checkout.
+# 18 retired in 1.15.0, no longer emitted (start-branch's one-build-per-checkout guard of 1.13.0 and 1.14.x);
+# 20 start-branch: a worktree is in the way: <WT> exists but is not this plan's (not a worktree of this repository, or
+#    a worktree while the plan records no branch, or while its branch must move there from the main checkout), or the
+#    recorded branch is checked out in another worktree; a human removes or switches it (nothing written).
+# tree-path and tree-status: 0 printed; 1 the plan has no worktree now (see above); 2 bad input.
 # next-slice: 0 moved to the next slice; 2 refused (not waiting, no later slice, bad config); 10 claimed live by
 # another session; 11 the approved part changed (re-stamp, re-approve); 16 no header block; 19 the merge is not confirmed.
 set -euo pipefail
@@ -181,11 +223,159 @@ slugify() {
   printf '%s' "${s:-work}"
 }
 
+# ---- plan worktrees (start-branch, tree-path, tree-status; see "Plan worktrees" above) ----
+# The plan argument: a path, or a bare id meaning ./plans/<id>.plan.md. Sets plan.
+plan_arg() {
+  case "$1" in
+    */*|*.md) plan="$1" ;;
+    *) [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 2 "refusing: a bare plan id must match [A-Za-z0-9][A-Za-z0-9._-]* (or pass a path)"
+       plan="./plans/$1.plan.md" ;;
+  esac
+}
+# MAIN: the main checkout's top level, symlinks resolved. From a linked worktree (tree-path and
+# tree-status only; start-branch refuses there) it is that worktree's main checkout.
+wt_main() {
+  local top
+  if asdlc_linked_worktree; then MAIN="$ASDLC_MAIN_CHECKOUT"; return 0; fi
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "refusing: the current directory is not in a git checkout"
+  MAIN="$(cd "$top" && pwd -P)" || die 2 "refusing: cannot resolve $top"
+}
+# WT_ID and WT: the plan's report id (<KEY>, or <KEY>-s<k> on slice k > 1) and its worktree path.
+wt_paths() {
+  WT_ID="$("$PS" report-id "$plan" 2>&1)" || die 2 "refusing: plan-state.sh report-id failed: $(printf '%s' "$WT_ID" | head -n1 | tr -cd '[:print:]')"
+  [[ $WT_ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 2 "refusing: the plan's report id '$(printf '%s' "$WT_ID" | tr -cd '[:print:]')' is not usable as a directory name"
+  WT="$MAIN/.worktrees/$WT_ID"
+}
+# Where git has refs/heads/<branch> checked out: WT_AT is that worktree's path (symlinks resolved when
+# its directory exists), empty when no worktree has it; WT_AT_GONE=1 when its directory is gone.
+wt_where() {  # <branch>
+  local list p r
+  WT_AT=""; WT_AT_GONE=0
+  list="$(asdlc_worktree_list "$MAIN")" || die 1 "could not list the worktrees of $MAIN (git worktree list)"
+  while IFS=$'\t' read -r p r; do
+    [ "$r" = "refs/heads/$1" ] || continue
+    if [ -d "$p" ]; then WT_AT="$(cd "$p" && pwd -P)"; else WT_AT="$p"; WT_AT_GONE=1; fi
+    return 0
+  done <<EOF
+$list
+EOF
+  return 0
+}
+# Whether git lists $WT as a worktree: WT_REG=1, with WT_REG_REF (its branch ref, or -) and WT_REG_GONE=1
+# when its directory is gone.
+wt_registered() {
+  local list p r q
+  WT_REG=0; WT_REG_REF=""; WT_REG_GONE=0
+  list="$(asdlc_worktree_list "$MAIN")" || die 1 "could not list the worktrees of $MAIN (git worktree list)"
+  while IFS=$'\t' read -r p r; do
+    [ -n "$p" ] || continue
+    if [ -d "$p" ]; then q="$(cd "$p" && pwd -P)"; else q="$p"; fi
+    [ "$q" = "$WT" ] || continue
+    WT_REG=1; WT_REG_REF="$r"; [ -d "$p" ] || WT_REG_GONE=1
+    return 0
+  done <<EOF
+$list
+EOF
+  return 0
+}
+# git worktree prune forgets only worktrees whose directory is gone (a human removed it by hand).
+wt_prune() { git -C "$MAIN" worktree prune || die 1 "could not prune the removed worktrees (git worktree prune)"; }
+# Read-only checks on <MAIN>/.worktrees and <WT>, before any write.
+wt_dir_ok() {
+  local d="$MAIN/.worktrees"
+  [ ! -L "$d" ] || die 2 "refusing: $d is a symbolic link"
+  [ ! -e "$d" ] || [ -d "$d" ] || die 2 "refusing: $d is not a directory"
+  [ -z "$(git -C "$MAIN" ls-files -- ':(literal).worktrees' 2>/dev/null)" ] \
+    || die 2 "refusing: .worktrees holds files tracked by git; plan worktrees need that directory for themselves"
+  [ ! -L "$WT" ] || die 2 "refusing: $WT is a symbolic link"
+}
+# One line in <git-common-dir>/info/exclude, once (one exclude file serves every worktree).
+wt_exclude_add() {  # <line>
+  local c info ex
+  c="$(git -C "$MAIN" rev-parse --git-common-dir 2>/dev/null)" || die 2 "refusing: cannot find the git directory of $MAIN"
+  case "$c" in /*) ;; *) c="$MAIN/$c" ;; esac
+  info="$c/info"; ex="$info/exclude"
+  [ ! -L "$info" ] || die 2 "refusing: $info is a symbolic link"
+  [ -d "$info" ] || mkdir "$info" || die 2 "could not create $info"
+  [ ! -L "$ex" ] || die 2 "refusing: $ex is a symbolic link"
+  [ ! -e "$ex" ] || [ -f "$ex" ] || die 2 "refusing: $ex is not a regular file"
+  if [ -f "$ex" ] && grep -qxF -- "$1" "$ex"; then return 0; fi
+  if [ -s "$ex" ] && [ -n "$(tail -c1 "$ex")" ]; then printf '\n' >> "$ex"; fi
+  printf '%s\n' "$1" >> "$ex"
+}
+# <MAIN>/.worktrees exists and /.worktrees/ is git-excluded: written before any worktree is added.
+wt_dir_make() {
+  wt_exclude_add "/.worktrees/"
+  [ -d "$MAIN/.worktrees" ] || mkdir "$MAIN/.worktrees" 2>/dev/null || [ -d "$MAIN/.worktrees" ] \
+    || die 2 "could not create $MAIN/.worktrees"
+}
+# One WORKTREE_LINKS path into <WT>: an absolute symbolic link to <MAIN>/<path>. A link to that target
+# already there is kept; anything else at the path, or a symbolic link or file among its parents in
+# <WT> (a tracked link could lead outside the worktree), is left alone with a warning.
+wt_link_one() {  # <path>
+  local rel="$1" dst="$WT/$1" cur="$WT" rest seg
+  rest=""; case "$rel" in */*) rest="${rel%/*}" ;; esac
+  while [ -n "$rest" ]; do
+    seg="${rest%%/*}"
+    if [ "$seg" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+    cur="$cur/$seg"
+    if [ -L "$cur" ] || { [ -e "$cur" ] && [ ! -d "$cur" ]; }; then
+      echo "warn: WORKTREE_LINKS: $rel not linked into $WT: $cur is a symbolic link or a file" >&2; return 0
+    fi
+  done
+  if [ -L "$dst" ]; then
+    [ "$(readlink "$dst")" = "$MAIN/$rel" ] || echo "warn: WORKTREE_LINKS: $dst is a link to something else; left alone" >&2
+    return 0
+  fi
+  if [ -e "$dst" ]; then echo "warn: WORKTREE_LINKS: $rel already exists in $WT; not linked" >&2; return 0; fi
+  if mkdir -p "${dst%/*}" && ln -s "$MAIN/$rel" "$dst"; then return 0; fi
+  echo "warn: WORKTREE_LINKS: could not link $rel into $WT" >&2
+}
+# Every WORKTREE_LINKS path (checked into WT_LINKS before any git step): git-excluded as /<path> (a
+# symbolic link never matches a dir/ pattern of .gitignore, and git add must not commit it), then linked.
+wt_links_make() {
+  local rel
+  [ -n "$WT_LINKS" ] || return 0
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    wt_exclude_add "/$rel"
+    wt_link_one "$rel"
+  done <<EOF
+$WT_LINKS
+EOF
+}
+# Root CLAUDE.md and ACCESS_RULES_PATH: in the main checkout but not in <WT> (untracked, or not on the
+# branch) means agents working in <WT> don't see them. A warning only.
+wt_context_warn() {
+  local f
+  for f in CLAUDE.md "$ACCESS_RULES_PATH"; do
+    case "$f" in ''|/*|*..*) continue ;; esac
+    if { [ -e "$MAIN/$f" ] || [ -L "$MAIN/$f" ]; } && [ ! -e "$WT/$f" ] && [ ! -L "$WT/$f" ]; then
+      echo "warn: $f is in the main checkout but not in the plan worktree $WT (untracked, or not on its branch): agents working there will not see it. Commit and push it, or add it to WORKTREE_LINKS" >&2
+    fi
+  done
+}
+# The output of start-branch (see "Plan worktrees" above).
+wt_print() {  # <branch> <tree> [legacy]
+  printf '%s\nWORKTREE %s\n' "$1" "$2"
+  if [ -n "${3:-}" ]; then echo "LEGACY"; fi
+}
+# After the worktree exists: links, the context warning, then the output.
+wt_done() {  # <branch> <message>
+  wt_links_make; wt_context_warn
+  echo "$2" >&2
+  wt_print "$1" "$WT"
+  exit 0
+}
+
 # An MCP capture request left by a crashed run is dead after its expires_epoch. Each request has a
-# directory (slot) of its own: plans/<KEY>/.mcp/, plans/.mcp/search/<session>/, plans/.mcp/bb/pr-<id>/
-# and plans/.mcp/bb/open-<branch slug>/. Each slot is swept by its own request, never by a
+# directory (slot) of its own, named by the session that opened it: plans/<KEY>/.mcp/<session>/,
+# plans/.mcp/search/<session>/, plans/.mcp/bb/pr-<id>@<session>/ and
+# plans/.mcp/bb/open-<branch slug>@<session>/. Each slot is swept by its own request, never by a
 # neighbour's; a slot with no readable request goes after 10 minutes. Best effort, never fatal, and
-# never through a symbolic link (plans, plans/<KEY>, .mcp, the kind's directory or a slot).
+# never through a symbolic link (plans, plans/<KEY>, .mcp, the kind's directory or a slot). The empty
+# directories above the slots are removed with rmdir, which only ever removes an empty one; another
+# session's mkdir -p that races it is retried by mcp_request_open, so no request is lost.
 sweep_one() {  # <dir>: remove it if its request.json expired (or it has none and is 10 minutes old)
   local d="$1" f="$1/request.json" exp="" now; now="$(date +%s)"
   if [ -L "$d" ] || [ ! -d "$d" ]; then return 0; fi
@@ -197,10 +387,12 @@ sweep_one() {  # <dir>: remove it if its request.json expired (or it has none an
   fi
   return 0
 }
-# Before 1.13.0 a search or bb request sat in the kind's directory itself (plans/.mcp/search/request.json,
-# plans/.mcp/bb/request.json) with its captures. Those files are swept by the same rule, without
-# touching the slots next to them: an expired request (or, with none readable, files untouched for 10
-# minutes) takes its captures and temp files with it.
+# Older layouts: before 1.13.0 a search or bb request sat in the kind's directory itself
+# (plans/.mcp/search/request.json, plans/.mcp/bb/request.json), and before 1.15.0 a ticket request sat
+# in plans/<KEY>/.mcp/request.json and a bb slot had no @<session> suffix (plans/.mcp/bb/pr-<id>/, a
+# slot like any other to the sweep). Those files are swept by the same rule, without touching the
+# slots next to them: an expired request (or, with none readable, files untouched for 10 minutes)
+# takes its captures and temp files with it. The capture hook and the scripts no longer read them.
 sweep_legacy() {  # <kind dir>
   local d="$1" f="$1/request.json" exp="" now dead=0; now="$(date +%s)"
   if [ -L "$d" ] || [ ! -d "$d" ]; then return 0; fi
@@ -217,8 +409,10 @@ sweep_mcp() {
   local d k s
   if [ -L "$PLANS" ]; then return 0; fi
   for d in "$PLANS"/*/.mcp; do
-    if [ -L "${d%/.mcp}" ]; then continue; fi
-    sweep_one "$d"
+    if [ -L "${d%/.mcp}" ] || [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
+    sweep_legacy "$d"                               # 1.13.0 and 1.14.x: plans/<KEY>/.mcp/request.json
+    for s in "$d"/*; do sweep_one "$s"; done        # one slot per session
+    rmdir "$d" 2>/dev/null || true                  # only when nothing live is left in it
   done
   d="$PLANS/.mcp"
   if [ ! -L "$d" ] && [ -d "$d" ]; then
@@ -233,7 +427,7 @@ sweep_mcp() {
   return 0
 }
 
-cmd="${1:?usage: run-state.sh <lock|unlock|status|force-unlock|reset-executing|list|start-branch|next-slice> ...}"
+cmd="${1:?usage: run-state.sh <lock|unlock|status|force-unlock|reset-executing|list|start-branch|tree-path|tree-status|next-slice> ...}"
 case "$cmd" in
   lock)
     asdlc_refuse_worktree "run-state.sh lock"
@@ -375,28 +569,21 @@ case "$cmd" in
     ;;
   start-branch)
     asdlc_refuse_worktree "run-state.sh start-branch"
-    plan="${2:?usage: run-state.sh start-branch <plan> <summary>}"; summary="${3-}"
-    case "$plan" in
-      */*|*.md) ;;
-      *) [[ $plan =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 2 "refusing: a bare plan id must match [A-Za-z0-9][A-Za-z0-9._-]* (or pass a path)"
-         plan="./plans/$plan.plan.md" ;;
-    esac
+    [ "$#" -ge 2 ] || die 2 "usage: run-state.sh start-branch <plan> <summary>"
+    plan_arg "$2"; summary="${3-}"
     [ "$("$PS" check "$plan" 2>/dev/null || true)" = "RUNNABLE" ] \
       || die 2 "refusing: $plan is not RUNNABLE ($("$PS" check "$plan" 2>/dev/null || true))"
-    # Claims, before any git step: another session's live claim on this plan (10), or a build claim
-    # another session holds on a different plan (18: one build per checkout until plan worktrees).
+    # Another session's live claim on this plan: 10, before any git step. (Exit 18, the one-build-per-
+    # checkout guard of 1.13.0 and 1.14.x, is retired: each plan builds in its own worktree.)
     claim_guard
-    sb_id="$(basename "$plan" .plan.md)"
-    sb_hb="$("$PS" holds-build)" || die 2 "could not list the build claims (plan-state.sh holds-build)"
-    sb_other="$(printf '%s\n' "$sb_hb" | awk -v me="$sb_id" 'NF >= 4 && $1 != me && $2 != "mine" {printf "%s%s (%s on %s)", sep, $1, $3, $4; sep = ", "}')"
-    [ -z "$sb_other" ] || die 18 "refusing: another session is building in this checkout: $sb_other. Until parallel builds (asdlc 1.15.0) one plan builds per checkout; wait for that build to finish"
     key="$("$PS" get "$plan" ticket)"
     recorded="$("$PS" get "$plan" branch)"
     slice="$("$PS" get "$plan" slice)"; slice="${slice:-1}"
     [[ $slice =~ ^[1-9][0-9]{0,2}$ ]] || die 2 "refusing: the plan's slice '$(printf '%s' "$slice" | tr -cd '[:print:]')' is not a whole number"
     sfx=""; if [ "$slice" -gt 1 ]; then sfx="-s$slice"; fi
-    dirty="$(git status --porcelain --untracked-files=no)"
-    current="$(git symbolic-ref --short -q HEAD || true)"
+    wt_main; wt_paths; wt_dir_ok
+    WT_LINKS="$(asdlc_worktree_links_check "$MAIN")" \
+      || die 2 "refusing: fix WORKTREE_LINKS in ${ASDLC_CONF_FILE:-.asdlc/jira.conf} (above); nothing was changed"
 
     if [ -n "$recorded" ]; then
       # Resume: an earlier run of this plan created the branch, then crashed.
@@ -408,13 +595,56 @@ case "$cmd" in
       case "$recorded" in *"$sfx") ;; *) die 2 "refusing: recorded branch '$recorded' is not a slice $slice branch (it should end $sfx)" ;; esac
       git show-ref --verify --quiet "refs/heads/$recorded" \
         || die 14 "$plan recorded branch '$recorded', but it no longer exists — re-stamp and re-approve the plan to start fresh"
-      if [ -n "$dirty" ] && [ "$current" != "$recorded" ]; then
-        die 12 "uncommitted changes on '$current' — commit or stash them before resuming '$recorded'"
+      wt_where "$recorded"
+      if [ "$WT_AT_GONE" = 1 ]; then wt_prune; wt_where "$recorded"; fi
+      if [ -n "$WT_AT" ] && [ "$WT_AT" = "$WT" ]; then
+        wt_dir_make
+        wt_done "$recorded" "resuming $recorded in $WT (left by an earlier run of this plan)"
       fi
-      [ "$current" = "$recorded" ] || git checkout --quiet "$recorded"
-      echo "resuming $recorded (left by an earlier run of this plan)" >&2
-      echo "$recorded"
-      exit 0
+      if [ -n "$WT_AT" ] && [ "$WT_AT" = "$MAIN" ]; then
+        # Started under 1.13 or 1.14, in the main checkout. With uncommitted work there it resumes in
+        # place (legacy mode); clean, the branch moves into the plan's worktree.
+        if [ -n "$(git -C "$MAIN" status --porcelain --untracked-files=no)" ]; then
+          echo "legacy mode: resuming $recorded in the main checkout, where an earlier asdlc version started it and left uncommitted work; this build runs there, so let it finish before starting other builds in this checkout" >&2
+          wt_print "$recorded" "$MAIN" legacy
+          exit 0
+        fi
+        wt_registered
+        [ "$WT_REG" = 0 ] && [ ! -e "$WT" ] \
+          || die 20 "$WT already exists, so '$recorded' cannot move out of the main checkout into it; remove it (git worktree remove, after checking it holds nothing you need) and run again. start-branch never removes a worktree"
+        check_branch_name "TARGET_BRANCH" "$TARGET_BRANCH"
+        wt_dir_make
+        if ! git -C "$MAIN" checkout --quiet "$TARGET_BRANCH"; then
+          # git refuses when another worktree has the branch: say which one. awk reads to the end (no
+          # early exit): under pipefail a long list would otherwise fail git and drop the answer.
+          other="$(asdlc_worktree_list "$MAIN" | awk -F '\t' -v ref="refs/heads/$TARGET_BRANCH" 'NR>1 && !found && $2==ref {print $1; found=1}')" || other=""
+          if [ -n "$other" ]; then
+            die 1 "could not check out $TARGET_BRANCH in the main checkout to move '$recorded' into its worktree: $TARGET_BRANCH is checked out in the worktree $other; switch that worktree to another branch or remove it"
+          fi
+          die 1 "could not check out $TARGET_BRANCH in the main checkout to move '$recorded' into its worktree"
+        fi
+        if ! git -C "$MAIN" worktree add --quiet "$WT" "$recorded"; then
+          git -C "$MAIN" checkout --quiet "$recorded" || true
+          die 1 "could not add the worktree $WT for '$recorded'; the main checkout is back on '$recorded'"
+        fi
+        wt_done "$recorded" "resuming $recorded: moved it out of the main checkout into the plan worktree $WT; the main checkout is now on $TARGET_BRANCH"
+      fi
+      [ -z "$WT_AT" ] || die 20 "'$recorded' is checked out in another worktree, $WT_AT, not in the plan's worktree $WT; remove that worktree (or switch it to another branch) and run again. start-branch never removes a worktree"
+      # Checked out nowhere: the plan's worktree holds another branch, or was removed.
+      wt_registered
+      if [ "$WT_REG_GONE" = 1 ]; then wt_prune; wt_registered; fi
+      if [ "$WT_REG" = 1 ]; then
+        current="${WT_REG_REF#refs/heads/}"; [ "$current" != "-" ] || current="detached HEAD"
+        [ -z "$(git -C "$WT" status --porcelain --untracked-files=no)" ] \
+          || die 12 "uncommitted changes on '$current' in $WT — commit or stash them before resuming '$recorded'"
+        git -C "$WT" checkout --quiet "$recorded" || die 1 "could not check out '$recorded' in $WT"
+        wt_dir_make
+        wt_done "$recorded" "resuming $recorded in $WT (left by an earlier run of this plan)"
+      fi
+      [ ! -e "$WT" ] || die 20 "$WT exists but is not a git worktree of this repository; move it away and run again"
+      wt_dir_make
+      git -C "$MAIN" worktree add --quiet "$WT" "$recorded" || die 1 "could not add the worktree $WT for '$recorded'"
+      wt_done "$recorded" "resuming $recorded: re-added its worktree $WT (it had been removed)"
     fi
 
     # A plan with no branch but a non-empty log ran on a branch that is gone or was cleared.
@@ -426,33 +656,61 @@ case "$cmd" in
       f==1 && $0 !~ /^[ \t\r]*$/ && $0 !~ /^## Progress[ \t\r]*$/ {n++}
       END {print n+0}' "$plan")"
     [ "$logged" -eq 0 ] || die 15 "$plan logged progress on a branch that is gone or was cleared — re-stamp and re-approve it"
-    [ -z "$dirty" ] || die 12 "uncommitted changes on '${current:-detached HEAD}' — commit or stash them first"
     check_branch_name "TARGET_BRANCH" "$TARGET_BRANCH"
     branch="feature/$key-$(slugify "$summary")$sfx"
     check_branch_name "branch" "$branch"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
       die 13 "branch '$branch' already exists but $plan didn't record it — delete or rename that branch, or set the plan's branch: field to it to resume there"
     fi
-    if ! git checkout --quiet "$TARGET_BRANCH"; then
-      # git refuses when another worktree has the branch: say which one. awk reads to the end (no
-      # early exit): under pipefail a long list would otherwise fail git and drop the answer.
-      other="$(git worktree list --porcelain 2>/dev/null | awk -v ref="refs/heads/$TARGET_BRANCH" '
-        /^worktree / {n++; p=substr($0,10)} n>1 && !found && $1=="branch" && $2==ref {print p; found=1}')" || other=""
-      if [ -n "$other" ]; then
-        die 1 "could not check out $TARGET_BRANCH: it is checked out in the worktree $other; switch that worktree to another branch or remove it"
-      fi
-      die 1 "could not check out $TARGET_BRANCH"
-    fi
-    git pull --ff-only --quiet || die 1 "could not fast-forward $TARGET_BRANCH from its upstream"
+    wt_registered
+    if [ "$WT_REG_GONE" = 1 ]; then wt_prune; wt_registered; fi
+    [ "$WT_REG" = 0 ] && [ ! -e "$WT" ] \
+      || die 20 "$WT already exists but $plan records no branch (left by an earlier run?); remove it (git worktree remove, after checking it holds nothing you need) and run again. start-branch never removes a worktree"
+    # The new branch starts from the target branch as origin has it now (D-P12); the main checkout's
+    # own branches and working tree are never touched. Another session fetching at the same moment
+    # holds the ref lock briefly, so up to three attempts (no wait between them).
+    sb_try=0
+    until git -C "$MAIN" fetch --quiet origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"; do
+      sb_try=$((sb_try + 1))
+      [ "$sb_try" -lt 3 ] || die 1 "could not fetch $TARGET_BRANCH from origin"
+    done
+    git -C "$MAIN" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH^{commit}" >/dev/null \
+      || die 1 "origin/$TARGET_BRANCH is not a commit after the fetch"
+    wt_dir_make
     # Record first: a crash between the two steps leaves a recorded-but-missing branch (exit 14,
     # re-stamp), never an unrecorded one that blocks forever (exit 13).
     "$PS" set "$plan" branch "$branch" >/dev/null
-    if ! git checkout --quiet -b "$branch"; then
+    if ! git -C "$MAIN" worktree add --quiet --no-track -b "$branch" "$WT" "refs/remotes/origin/$TARGET_BRANCH"; then
       "$PS" set "$plan" branch "" >/dev/null || true
-      die 1 "could not create branch '$branch'"
+      die 1 "could not create branch '$branch' in the worktree $WT"
     fi
-    echo "created $branch from $TARGET_BRANCH" >&2
-    echo "$branch"
+    wt_done "$branch" "created $branch from origin/$TARGET_BRANCH in $WT"
+    ;;
+  tree-path|tree-status)
+    # Read-only: never prunes, adds or switches anything.
+    [ "$#" -eq 2 ] || die 2 "usage: run-state.sh $cmd <plan>"
+    plan_arg "$2"
+    [ -f "$plan" ] || die 2 "no such plan: $plan"
+    wt_main; wt_paths
+    tp_branch="$("$PS" get "$plan" branch 2>/dev/null)" || die 2 "refusing: cannot read the branch of $plan (plan-state.sh get)"
+    [ -n "$tp_branch" ] || die 1 "$plan records no branch, so it has no worktree yet (run-state.sh start-branch makes one)"
+    wt_where "$tp_branch"
+    tp_legacy=""
+    if [ -z "$WT_AT" ]; then
+      die 1 "'$tp_branch' is not checked out in any worktree; run-state.sh start-branch re-adds $WT"
+    elif [ "$WT_AT_GONE" = 1 ]; then
+      die 1 "the worktree of '$tp_branch' ($WT_AT) was removed; run-state.sh start-branch re-adds it"
+    elif [ "$WT_AT" = "$WT" ]; then tp_tree="$WT"
+    elif [ "$WT_AT" = "$MAIN" ]; then tp_tree="$MAIN"; tp_legacy=1
+    else die 1 "'$tp_branch' is checked out in $WT_AT, not in the plan's worktree $WT"
+    fi
+    if [ "$cmd" = tree-path ]; then
+      echo "$tp_tree"
+      if [ -n "$tp_legacy" ]; then echo "LEGACY"; fi
+    else
+      git -C "$tp_tree" status --porcelain --untracked-files=no -- . ':(exclude)plans' ':(exclude)prds' \
+        || die 1 "git status failed in $tp_tree"
+    fi
     ;;
   next-slice)
     asdlc_refuse_test_modes "run-state.sh next-slice"

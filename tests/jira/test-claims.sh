@@ -160,8 +160,11 @@ mkdir plans/K1/.run.lock
 run as_a ps_ claimed K1; assert_eq "$OUT" "live unknown unknown" "young: being written"
 run as_a ps_ claim K1 build; assert_eq "$CODE" "10" "young: not taken"
 run as_a ps_ log K1 1 EXECUTOR DONE "x"; assert_eq "$CODE" "10" "young: writes refused"
+# m5: it may be a build being claimed, so holds-build lists it (the cap and the guard count it).
+run as_a ps_ holds-build; assert_eq "$OUT/$CODE" "K1 unknown unknown unknown/0" "young: holds-build lists it as unknown"
 touch -t 202001010000 plans/K1/.run.lock
 run as_a ps_ claimed K1; assert_eq "$OUT" "dead unknown" "old: dead"
+run as_a ps_ holds-build; assert_eq "$OUT/$CODE" "/0" "old: dead, holds-build drops it"
 run as_a ps_ claim K1 build; assert_eq "$CODE" "0"; assert_contains "$OUT" "took over a dead claim from unknown"
 assert_eq "$(rec K1 session)" "$SID_A" "record written"
 as_a ps_ release K1 >/dev/null

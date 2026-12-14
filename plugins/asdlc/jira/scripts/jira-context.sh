@@ -175,8 +175,8 @@ source_read() {  # <source> <KEY> <rawdir> <fetch|check>
 }
 
 # --- the mcp source: consuming a capture -------------------------------------------------------
-# jira-context.sh mcp-request opened plans/<KEY>/.mcp/request.json and the capture hook stored
-# the Atlassian responses next to it (cap-*.json). Here they are used, once (see "Capture protocol"
+# jira-context.sh mcp-request opened plans/<KEY>/.mcp/<session>/request.json (this session's slot)
+# and the capture hook stored the Atlassian responses next to it (cap-*.json). Here they are used, once (see "Capture protocol"
 # in jira/README.md; the reading itself is asdlc_mcp_take in mcp-lib.sh).
 
 # Take the captures of the open request for <KEY> into <outdir> as mcp-issue.json (the issue
@@ -626,11 +626,12 @@ cmd_transport() {
 }
 
 # --- mcp-request (capture protocol: jira/README.md; opened by mcp-lib.sh, stored by hooks/mcp-capture.sh) -------------------------
-# Opens plans/<KEY>/.mcp/request.json and prints ONE JSON line, {"tool":..., "args":{...}}: the
-# only MCP call the model may make for this request, passed on unchanged. While the request is
-# open (10 minutes) the plugin's capture hook stores the Atlassian response under .mcp/ and hands
-# the model a receipt with no ticket text. Starting a request drops any earlier request and
-# captures of the same ticket. No network, and no token needed. The server name is per install:
+# Opens plans/<KEY>/.mcp/<session>/request.json (this Claude Code session's slot; exit 2 with no
+# session) and prints ONE JSON line, {"tool":..., "args":{...}}: the only MCP call the model may make
+# for this request, passed on unchanged. While the request is open (10 minutes) the plugin's capture
+# hook stores the Atlassian response in that slot and hands the model a receipt with no ticket text.
+# Starting a request drops this session's earlier request and captures of the same ticket, never
+# another session's. No network, and no token needed. The server name is per install:
 # ASDLC_JIRA_MCP_SERVER (default claude_ai_Atlassian), set in the user's environment, not the repo.
 cmd_mcp_request() {
   local key="${1:-}" purpose="${3:-}"

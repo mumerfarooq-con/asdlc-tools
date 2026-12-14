@@ -7,6 +7,9 @@ PS="$SHARED/plan-state.sh"
 API=jira/rest/api/2
 # The stale check refuses fixture mode unless a test says otherwise (see the refusal test below).
 export ASDLC_TEST_FIXTURE_CHECK=1
+# The session the scripts see (never the developer's own; $$ stands in for the claude process): an MCP
+# ticket request lives in its slot, plans/<KEY>/.mcp/<session>/.
+SESS=context-session; export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID="$SESS"
 
 ctx_sandbox() {  # [conf lines...]: a sandbox with the context fixtures and a tiny PNG for attachment 10001
   sandbox "$@"; use_fixtures context
@@ -31,12 +34,12 @@ variant_comments() {  # <name> <jq filter over comments-0.json>
 # Captures as the MCP hook writes them (see the mcp tests below); the hook itself is tested in test-mcp-capture.sh.
 MCPFX="$FIXTURES/context-mcp"
 write_cap() {  # <KEY> <role> <response file> [epoch offset from the request] [nonce override] [jq filter on the issue node]
-  local req="plans/$1/.mcp/request.json" node="${6:-.}"
+  local req="plans/$1/.mcp/$SESS/request.json" node="${6:-.}"
   jq -n --slurpfile r "$3" --slurpfile q "$req" --arg role "$2" --argjson off "${4:-0}" --arg nonce "${5:-}" '
     {nonce: (if $nonce == "" then $q[0].nonce else $nonce end), tool_name: "mcp__\($q[0].server)__getJiraIssue",
      session_id: "s1", captured_epoch: ($q[0].created_epoch + $off), role: $role, response: ($r[0] | del(.context))}
     | .response.issues.nodes[0] |= ('"$node"')' \
-    > "plans/$1/.mcp/cap-$(jq -r '.created_epoch' "$req")-$RANDOM$RANDOM.json"
+    > "plans/$1/.mcp/$SESS/cap-$(jq -r '.created_epoch' "$req")-$RANDOM$RANDOM.json"
 }
 mcp_caps() {  # [issue filter]: open a fetch request for PROJ-1 and capture the issue and its parent
   run "$JC" mcp-request PROJ-1 --for fetch
@@ -702,7 +705,7 @@ for st in pending approved executing done; do
   run "$JC" fetch PROJ-1 --source mcp
   assert_eq "$CODE" "2" "exit ($st)"; assert_contains "$ERR" "refusing" "message ($st)"
   cmp -s plans/PROJ-1.plan.md "$SB/before" && ok || nok "plan changed ($st)"
-  assert_file plans/PROJ-1/.mcp/request.json; [ ! -e plans/PROJ-1/raw ] && ok || nok "wrote a bundle ($st)"
+  assert_file plans/PROJ-1/.mcp/$SESS/request.json; [ ! -e plans/PROJ-1/raw ] && ok || nok "wrote a bundle ($st)"
 done
 mcp_sandbox; plan_file PROJ-1 pending; run "$JC" build PROJ-1 --source mcp; assert_eq "$CODE" "2" "build refuses too"
 
@@ -765,21 +768,21 @@ ctx_sandbox; run "$JC" fetch PROJ-1 --source mcp
 assert_eq "$CODE" "1" "no request"; assert_contains "$ERR" "no open MCP request for PROJ-1" "message"; [ ! -e plans/PROJ-1/raw ] && ok || nok "wrote raw"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "request but no capture"; assert_contains "$ERR" "no valid capture of PROJ-1" "message"
-assert_file plans/PROJ-1/.mcp/request.json
+assert_file plans/PROJ-1/.mcp/$SESS/request.json
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" 0 "ffffffffffffffffffffffff"
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "another request's nonce"; assert_contains "$ERR" "no valid capture" "message"
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" -1
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a capture older than the request"
-assert_file plans/PROJ-1/.mcp/request.json; assert_eq "$(ls plans/PROJ-1/.mcp | grep -c '^cap-')" "2" "rejected captures are left alone, not used"
+assert_file plans/PROJ-1/.mcp/$SESS/request.json; assert_eq "$(ls "plans/PROJ-1/.mcp/$SESS" | grep -c '^cap-')" "2" "rejected captures are left alone, not used"
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" 0 "" '.key = "PROJ-2"'
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a capture of another ticket"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for check; write_cap PROJ-1 issue "$MCPFX/issue.response.json"
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a check request is not a fetch request"; assert_contains "$ERR" "is for check, not fetch" "message"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch; write_cap PROJ-1 issue "$MCPFX/issue.response.json"
-jq '.expires_epoch = (.created_epoch - 1)' plans/PROJ-1/.mcp/request.json > plans/t && mv plans/t plans/PROJ-1/.mcp/request.json
+jq '.expires_epoch = (.created_epoch - 1)' plans/PROJ-1/.mcp/$SESS/request.json > plans/t && mv plans/t plans/PROJ-1/.mcp/$SESS/request.json
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "expired request"; assert_contains "$ERR" "has expired" "message"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch; write_cap PROJ-1 issue "$MCPFX/issue.response.json"
-jq '.v = 2' plans/PROJ-1/.mcp/request.json > plans/t && mv plans/t plans/PROJ-1/.mcp/request.json
+jq '.v = 2' plans/PROJ-1/.mcp/$SESS/request.json > plans/t && mv plans/t plans/PROJ-1/.mcp/$SESS/request.json
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "unreadable request"; assert_contains "$ERR" "unreadable" "message"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" 1 "" '.fields.summary = "Older capture"'
@@ -794,12 +797,12 @@ ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch; write_cap PROJ-1 issue "$
 mv plans/PROJ-1/.mcp "$SB/mcpdir"; ln -s "$SB/mcpdir" plans/PROJ-1/.mcp
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a symlinked .mcp"; assert_contains "$ERR" "symbolic link" "message"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch; write_cap PROJ-1 issue "$MCPFX/issue.response.json"
-mv plans/PROJ-1/.mcp/cap-*.json "$SB/real.json"; ln -s "$SB/real.json" plans/PROJ-1/.mcp/cap-1-1.json
+mv plans/PROJ-1/.mcp/$SESS/cap-*.json "$SB/real.json"; ln -s "$SB/real.json" plans/PROJ-1/.mcp/$SESS/cap-1-1.json
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a symlinked capture is not read"
 
 t "mcp transport: JIRA_TRANSPORT=rest refuses an mcp fetch; a bad value and a bad --source are usage errors; REST fetch is unchanged"
 mcp_sandbox; conf_set JIRA_TRANSPORT rest; run "$JC" fetch PROJ-1 --source mcp
-assert_eq "$CODE" "2" "rest transport"; assert_contains "$ERR" "JIRA_TRANSPORT=rest" "message"; assert_file plans/PROJ-1/.mcp/request.json
+assert_eq "$CODE" "2" "rest transport"; assert_contains "$ERR" "JIRA_TRANSPORT=rest" "message"; assert_file plans/PROJ-1/.mcp/$SESS/request.json
 conf_set JIRA_TRANSPORT bogus; run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "2" "bad transport"
 run "$JC" fetch PROJ-1 --source ftp; assert_eq "$CODE" "2" "unknown source"
 run "$JC" fetch PROJ-1 --source; assert_eq "$CODE" "2" "source without a value"
@@ -868,12 +871,12 @@ t "mcp check: UNCHECKED, plan byte-identical, for no capture, no request, an old
 mcp_approved_plan; run "$JC" mcp-request PROJ-1 --for check
 run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "21" "request, no capture"; assert_contains "$OUT" "no valid capture of PROJ-1" "reason"
 assert_contains "$OUT" "connect the Atlassian MCP (/mcp)" "connect or replan"; unchanged_plan "no capture"
-assert_file plans/PROJ-1/.mcp/request.json
+assert_file plans/PROJ-1/.mcp/$SESS/request.json
 mcp_approved_plan; run "$JC" check plans/PROJ-1.plan.md
 assert_eq "$CODE" "21" "no request"; assert_contains "$OUT" "no open MCP request for PROJ-1" "reason"; unchanged_plan "no request"
 mcp_approved_plan; check_caps "" -1; run "$JC" check plans/PROJ-1.plan.md
 assert_eq "$CODE" "21" "a capture older than its request"; assert_contains "$OUT" "no valid capture" "reason"; unchanged_plan "older capture"
-mcp_approved_plan; check_caps; jq '.expires_epoch = (now | floor) - 5' plans/PROJ-1/.mcp/request.json > "$SB/r" && mv "$SB/r" plans/PROJ-1/.mcp/request.json
+mcp_approved_plan; check_caps; jq '.expires_epoch = (now | floor) - 5' plans/PROJ-1/.mcp/$SESS/request.json > "$SB/r" && mv "$SB/r" plans/PROJ-1/.mcp/$SESS/request.json
 run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "21" "an expired request"; assert_contains "$OUT" "has expired" "reason"; unchanged_plan "expired"
 mcp_approved_plan; check_caps '.key = "PROJ-2"'; run "$JC" check plans/PROJ-1.plan.md
 assert_eq "$CODE" "21" "a capture of another ticket"; unchanged_plan "mismatch"

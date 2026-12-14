@@ -211,12 +211,13 @@ for mode in grep rg; do
   assert_not_contains "$M" "tfvars" "$mode tfvars not listed"
 done
 
-t "plans/prds/.asdlc are skipped at the root only"
+t "plans/prds/.asdlc/.worktrees are skipped at the root only"
 for mode in grep rg; do
   if [ "$mode" = rg ] && [ -z "$RGDIR" ]; then echo "  note: no rg binary on PATH; rg nesting check skipped"; continue; fi
   repo
-  mkdir -p src/plans lib/prds
+  mkdir -p src/plans lib/prds .worktrees/PROJ-9/src src/.worktrees
   echo 'access nested' > src/plans/x.py; echo 'access nested' > lib/prds/y.py
+  echo 'access twice' > .worktrees/PROJ-9/src/views.py; echo 'access nested' > src/.worktrees/z.py
   if [ "$mode" = grep ]; then ASDLC_IMPACT_NO_RG=1 run "$SCAN" PROJ-1; else run "$SCAN" PROJ-1; fi
   M="$(cat plans/PROJ-1/impact.md)"
   assert_contains "$M" "- src/plans/x.py:1: access nested" "$mode nested plans found"
@@ -224,6 +225,8 @@ for mode in grep rg; do
   assert_not_contains "$M" "- plans/" "$mode root plans skipped"
   assert_not_contains "$M" "- prds/" "$mode root prds skipped"
   assert_not_contains "$M" "- .asdlc/" "$mode root .asdlc skipped"
+  assert_not_contains "$M" "- .worktrees/" "$mode root .worktrees (plan worktrees) skipped"
+  assert_contains "$M" "- src/.worktrees/z.py:1: access nested" "$mode nested .worktrees found"
 done
 
 t "a failed search exits 2, says so, and writes no impact.md"

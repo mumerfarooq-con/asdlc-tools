@@ -6,8 +6,10 @@
 #
 # Openers:   asdlc_mcp_ticket_request (kind fetch|check|transition|comment), jira-mine.sh (search),
 #            asdlc_bb_mcp_open in lib.sh (bb). All three go through mcp_request_open.
-# Slots:     one request per directory: plans/<KEY>/.mcp (a ticket), plans/.mcp/search/<session> (a
-#            search, per session) and plans/.mcp/bb/pr-<id> or plans/.mcp/bb/open-<branch slug> (bb).
+# Slots:     one request per directory, each named by the Claude Code session that opened it:
+#            plans/<KEY>/.mcp/<session> (a ticket), plans/.mcp/search/<session> (a search) and
+#            plans/.mcp/bb/pr-<id>@<session> or plans/.mcp/bb/open-<branch slug>@<session> (bb).
+#            So two sessions never share a request, even on one ticket or one PR.
 # Consumers: asdlc_mcp_take (the ticket requests), jira-mine.sh --from-mcp and asdlc_bb_mcp_take.
 #            All three go through mcp_request_load and mcp_pick_capture.
 
@@ -38,27 +40,56 @@ mcp_path_clean() {  # <relative path>
   done
 }
 
+# The calling session's slot name (MCP_SID): asdlc_session_id, [A-Za-z0-9_-], at most 80 characters
+# (the capture hook keeps 80 of the payload's session_id). Returns 1 with MCP_WHY set when there is no
+# session: a shared fallback slot would let two sessions overwrite each other's request.
+mcp_session() {
+  MCP_SID="$(asdlc_session_id 2>/dev/null)" || MCP_SID=""
+  [[ $MCP_SID =~ ^[A-Za-z0-9_-]{1,80}$ ]] && return 0
+  MCP_SID=""
+  MCP_WHY="no Claude Code session found (CLAUDE_CODE_SESSION_ID is unset or malformed and no claude process runs this script); an MCP request is filed per session, so run it from a Claude Code session"
+  return 1
+}
+
+# The ticket slot of <KEY> for this session: MCP_DIR=plans/<KEY>/.mcp/<session>. Returns 1 (MCP_WHY).
+# Before 1.15.0 the request sat in plans/<KEY>/.mcp itself; that file is no longer read (run-state.sh
+# lock sweeps it when it expires).
+mcp_ticket_slot() {  # <KEY>
+  MCP_DIR=""
+  mcp_session || return 1
+  MCP_DIR="plans/$1/.mcp/$MCP_SID"
+}
+
 # Open a request in <dir> (one slot): drop the earlier request and captures of that slot only, never a
 # neighbour's, and write <dir>/request.json with the fields every request carries (v, kind, server,
 # nonce, created_epoch, expires_epoch) plus the members of <extra-json>. Returns 2 (MCP_WHY set) for a symbolic link, 1 for a failed write.
+# Another session may remove an empty kind directory (rmdir plans/.mcp/bb plans/.mcp after its own
+# take) between the levels mkdir -p creates, or sweep an old empty slot before the temp file lands in
+# it: the directory and the temp file are therefore made together, and tried again when that fails.
 mcp_request_open() {  # <dir> <kind> <server> <extra-json>
-  local dir="$1" kind="$2" server="$3" extra="$4" now nonce tmp
+  local dir="$1" kind="$2" server="$3" extra="$4" now nonce tmp="" n
   MCP_WHY=""
   mcp_path_clean "$dir" || return 2
-  mkdir -p "$dir"; rm -f "$dir"/request.json "$dir"/cap-*.json
+  for n in 1 2 3 4 5 6 7 8; do
+    if mkdir -p "$dir" 2>/dev/null && tmp="$(mktemp "$dir/.request.XXXXXX" 2>/dev/null)"; then break; fi
+    tmp=""
+  done
+  [ -n "$tmp" ] || { MCP_WHY="could not create the request directory $dir"; return 1; }
+  mcp_path_clean "$dir" || { rm -f "$tmp"; return 2; }
+  rm -f "$dir"/request.json "$dir"/cap-*.json
   now="$(date +%s)"; nonce="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-  tmp="$(mktemp "$dir/.request.XXXXXX")"
   jq -n --arg kind "$kind" --arg server "$server" --arg nonce "$nonce" --argjson now "$now" --argjson ttl "$MCP_TTL" --argjson extra "$extra" \
       '{v: 1, kind: $kind, server: $server, nonce: $nonce, created_epoch: $now, expires_epoch: ($now + $ttl)} + $extra' > "$tmp" ||
     { rm -f "$tmp"; MCP_WHY="could not write the request"; return 1; }
   mv "$tmp" "$dir/request.json"
 }
 
-# Open a ticket request (plans/<KEY>/.mcp) for <kind> (fetch|check|transition|comment) and print the
-# one call the model may make: {"tool":...,"args":{...}}. Needs JIRA_BASE_URL and the pipeline
-# marker. Returns what mcp_request_open does; MCP_WHY says why.
+# Open a ticket request (plans/<KEY>/.mcp/<session>) for <kind> (fetch|check|transition|comment) and
+# print the one call the model may make: {"tool":...,"args":{...}}. Needs JIRA_BASE_URL, the pipeline
+# marker and a session (2 without one). Returns what mcp_request_open does; MCP_WHY says why.
 asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
   local key="$1" kind="$2" ifields="$3" server host extra
+  mcp_ticket_slot "$key" || return 2
   host="$(asdlc_mcp_cloud)" || { MCP_WHY="JIRA_BASE_URL has no usable host for the MCP cloudId"; return 2; }
   server="$(asdlc_mcp_server)" || { MCP_WHY="ASDLC_JIRA_MCP_SERVER must be letters, digits, _ and - only"; return 2; }
   extra="$(jq -nc --arg key "$key" --arg purpose "$kind" --arg cloud "$host" --arg marker "$PIPELINE_COMMENT_MARKER" \
@@ -70,9 +101,9 @@ asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
                elif $purpose == "transition" then {getJiraIssue: md(["status"]), getTransitionsForJiraIssue: {}, transitionJiraIssue: {}}
                else {addCommentToJiraIssue: {}} end),
        allow_keys: [$key]}')" || { MCP_WHY="could not write the request"; return 1; }
-  mcp_request_open "plans/$key/.mcp" "$kind" "$server" "$extra" || return $?
+  mcp_request_open "$MCP_DIR" "$kind" "$server" "$extra" || return $?
   jq -nc --arg t "mcp__${server}__$(if [ "$kind" = comment ]; then echo addCommentToJiraIssue; else echo getJiraIssue; fi)" \
-        --arg cloud "$host" --arg key "$key" --slurpfile r "plans/$key/.mcp/request.json" '
+        --arg cloud "$host" --arg key "$key" --slurpfile r "$MCP_DIR/request.json" '
       {tool: $t, args: ({cloudId: $cloud, issueIdOrKey: $key}
         + (if $r[0].calls.getJiraIssue then {fields: $r[0].calls.getJiraIssue.fields, responseContentFormat: "markdown", updateHistory: false} else {} end))}'
 }
@@ -124,7 +155,7 @@ MCP_FILTER_ISSUE='(.response | type) == "object" and ((.response.issues.nodes //
 MCP_FILTER_SEARCH='(.response.issues.nodes | type) == "array"'
 MCP_FILTER_BB='(.response.id | type) == "string" and (.response.id | test("^[0-9]{1,18}$"))'
 
-# Read the captures of plans/<KEY>/.mcp for <kind> into <outdir>/<role>.json (the stored response
+# Read the captures of this session's plans/<KEY>/.mcp/<session> for <kind> into <outdir>/<role>.json (the stored response
 # of each role: "issue" and "parent" are getJiraIssue nodes, any other role is the tool's own name
 # and its whole response). The request must be of <kind>, be about <KEY> and not have expired; a
 # capture counts only if its nonce is the request's, it came from the request's server and tool,
@@ -135,7 +166,8 @@ MCP_FILTER_BB='(.response.id | type) == "string" and (.response.id | test("^[0-9
 asdlc_mcp_take() {  # <KEY> <kind> <outdir> <role>...
   local key="$1" kind="$2" out="$3" dir role tool best want filter pk
   shift 3
-  dir="plans/$key/.mcp"
+  mcp_ticket_slot "$key" || return 1
+  dir="$MCP_DIR"
   mcp_request_load "$dir/request.json" "MCP request for $key" "$kind" "with jira-context.sh mcp-request $key --for $kind" "$key" || return 1
   mkdir -p "$out"
   for role in "$@"; do
@@ -159,9 +191,13 @@ asdlc_mcp_take() {  # <KEY> <kind> <outdir> <role>...
   rm -f "$dir"/cap-*.json
 }
 
-# Drop the request of <KEY> (and any capture still there): nothing more is expected of it.
+# Drop this session's request of <KEY> (and any capture still there): nothing more is expected of
+# it. Another session's request of the same ticket is left alone; the empty .mcp goes too. An
+# rmdir that races another session's mkdir -p is harmless: mcp_request_open tries again.
 asdlc_mcp_close() {  # <KEY>
-  local dir="plans/$1/.mcp"
-  [ -L plans ] || [ -L "plans/$1" ] || [ -L "$dir" ] && return 0
-  rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" 2>/dev/null || true
+  local dir
+  mcp_ticket_slot "$1" || return 0
+  dir="$MCP_DIR"
+  [ -L plans ] || [ -L "plans/$1" ] || [ -L "plans/$1/.mcp" ] || [ -L "$dir" ] && return 0
+  rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" "plans/$1/.mcp" 2>/dev/null || true
 }

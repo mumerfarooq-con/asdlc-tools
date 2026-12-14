@@ -21,7 +21,7 @@ NOTIFY_ACCOUNT_IDS TEMPLATE_BUG_TYPES TICKET_CHECK_MODE PIPELINE_COMMENT_MARKER
 LINK_BLOCKER_TYPES LINK_DUPLICATE_TYPES SENSITIVE_TOPICS
 ACCESS_RULES_PATH KNOWN_TRAPS_PATH IMPACT_EXTRA_PATHS IMPACT_EXCLUDE
 MAX_IMAGES MAX_IMAGE_MB REVIEW_COUNCIL_FILES REVIEW_COUNCIL_LINES REVIEW_COUNCIL_PATHS
-REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT TEST_ENV"
+REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT TEST_ENV WORKTREE_LINKS"
 
 # Defaults: generic values only. Project values (site, keys, branch) have none.
 asdlc_conf_defaults() {
@@ -38,7 +38,7 @@ asdlc_conf_defaults() {
   MAX_IMAGES="10"; MAX_IMAGE_MB="5"
   JIRA_TRANSPORT="auto"; BB_TRANSPORT="rest"
   REVIEW_COUNCIL_FILES="10"; REVIEW_COUNCIL_LINES="400"; REVIEW_QUEUE_MAX="3"
-  TEST_ENV=""
+  TEST_ENV=""; WORKTREE_LINKS=""
   REVIEW_COUNCIL_PATHS='(migration|migrations|auth|security|secret|credential|password|payment|billing|Dockerfile|\.github/|\.asdlc/|terraform|helm|k8s|deploy|infra)'
   # Added lines that put a PR in the security depth (review-mode.sh): a case-insensitive POSIX ERE,
   # word-bounded with bracket classes, never \b, \< or \| (BSD and GNU grep differ on those).
@@ -285,6 +285,63 @@ asdlc_test_env_refs() {
   return "$found"
 }
 
+# WORKTREE_LINKS (parallel builds, D-P8): untracked paths of the main checkout that each plan worktree
+# (.worktrees/<id>, made by run-state.sh start-branch) gets as a symbolic link to <main>/<path>, for
+# example WORKTREE_LINKS=.venv,.env,node_modules. A plan worktree is a fresh checkout of the target
+# branch, so without a link it has no untracked file of the main checkout (virtualenv, .env, installed
+# packages). Links share those files across branches: an install made in one build is seen by every
+# build. Repo-relative paths, separated by commas or spaces; empty (the default) links nothing.
+# Each path: only [A-Za-z0-9._@+/-]; not absolute, not starting with '-'; no empty, '.', '..' or '.git'
+# segment; its first segment is none of plans, prds, .asdlc, .worktrees (the main checkout's own state,
+# never shared into a worktree); it exists in <main> and is not tracked by git (a tracked path is in
+# every worktree already). One trailing '/' is dropped.
+# asdlc_worktree_links_check <main>: prints each path once, in order; returns 0 when every path is
+# good, else 1 with one line on stderr naming WORKTREE_LINKS and the first bad path. It never exits.
+asdlc_worktree_links_check() {
+  local main="$1" v p seen=" " shown rest seg first
+  v="${WORKTREE_LINKS//$'\t'/ }"
+  if ( LC_ALL=C; [[ $v == *[[:cntrl:]]* ]] ); then
+    echo "WORKTREE_LINKS is refused: it holds a newline or other control character" >&2
+    return 1
+  fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    shown="$(printf '%s' "$p" | LC_ALL=C tr -c '[:print:]' '?')"
+    case "$p" in
+      /*) echo "WORKTREE_LINKS path '$shown' is refused: it is absolute (paths are relative to the repository root)" >&2; return 1 ;;
+      -*) echo "WORKTREE_LINKS path '$shown' is refused: it starts with '-'" >&2; return 1 ;;
+    esac
+    if ! ( LC_ALL=C; [[ $p =~ ^[A-Za-z0-9._@+/-]+$ ]] ); then
+      echo "WORKTREE_LINKS path '$shown' is refused: use only letters, digits and . _ @ + / -" >&2; return 1
+    fi
+    p="${p%/}"; rest="$p/"; first=""
+    while [ -n "$rest" ]; do
+      seg="${rest%%/*}"; rest="${rest#*/}"
+      case "$seg" in
+        ''|.) echo "WORKTREE_LINKS path '$shown' is refused: it has an empty or '.' segment" >&2; return 1 ;;
+        ..) echo "WORKTREE_LINKS path '$shown' is refused: it has a '..' segment" >&2; return 1 ;;
+        .git) echo "WORKTREE_LINKS path '$shown' is refused: it names .git" >&2; return 1 ;;
+      esac
+      [ -n "$first" ] || first="$seg"
+    done
+    case "$first" in
+      plans|prds|.asdlc|.worktrees)
+        echo "WORKTREE_LINKS path '$shown' is refused: $first belongs to the main checkout (plans, prds, .asdlc and .worktrees are never linked)" >&2
+        return 1 ;;
+    esac
+    case "$seen" in *" $p "*) continue ;; esac
+    seen="$seen$p "
+    if [ ! -e "$main/$p" ] && [ ! -L "$main/$p" ]; then
+      echo "WORKTREE_LINKS path '$p' is refused: it does not exist in the main checkout ($main)" >&2; return 1
+    fi
+    if [ -n "$(git -C "$main" ls-files -- ":(literal)$p" 2>/dev/null)" ]; then
+      echo "WORKTREE_LINKS path '$p' is refused: it is tracked by git, so every worktree has it already" >&2; return 1
+    fi
+    printf '%s\n' "$p"
+  done < <(printf '%s\n' "$v" | LC_ALL=C tr ', ' '\n\n')
+  return 0
+}
+
 asdlc_need_jira() {
   [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
   asdlc_check_jira_url "$JIRA_BASE_URL"
@@ -494,10 +551,12 @@ asdlc_rest_ready() { [ -n "${ASDLC_FIXTURES:-}" ] || { [ -n "${JIRA_EMAIL:-}" ] 
 # the server name) are per install, so they come from the user's environment, never from the
 # repo's config. The only profile shipped is "test" (synthetic tool names); it is refused unless
 # ASDLC_ALLOW_TEST_BB_PROFILE=1, because it names no real server.
-# The call is opened with a request in a slot of its own, plans/.mcp/bb/<slot>/request.json: pr-<id>
-# for a comment on PR <id>, open-<branch slug> for opening a PR from that branch (it has no id yet),
-# so calls for different PRs never share a request. The capture hook stores only the PR id and URL
-# of the answer, and the --from-mcp scripts print them: "<id> <url>".
+# The call is opened with a request in a slot of its own, plans/.mcp/bb/<slot>@<session>/request.json:
+# <slot> is pr-<id> for a comment on PR <id>, open-<branch slug> for opening a PR from that branch (it
+# has no id yet), and <session> is the Claude Code session that opened it. So calls for different PRs
+# never share a request, and neither do two sessions commenting on one PR (a jira-run review and a
+# human's review tour): each one's --from-mcp reads its own. The capture hook stores only the PR id
+# and URL of the answer, and the --from-mcp scripts print them: "<id> <url>".
 
 # Check BB_TRANSPORT and, for mcp, the server and profile. Sets BBM_SERVER and BBM_PROFILE_FILE.
 # Prints the reason and returns 1 when mcp cannot be used.
@@ -546,16 +605,23 @@ asdlc_bb_slot_open() {  # <source-branch>
 asdlc_bb_slot_ok() {  # <slot>
   [[ $1 =~ ^(pr-[0-9]{1,18}|open-[A-Za-z0-9._-]{1,80})$ ]] || { echo "not a Bitbucket request slot: $1" >&2; return 1; }
 }
+# The directory of <slot> for this session: BB_SLOT_DIR=plans/.mcp/bb/<slot>@<session>. No session,
+# no slot (exit 2): a slot shared by two sessions would let one replace the other's request. A slot
+# without the @<session> suffix (1.13.0, 1.14.x) is no longer read; run-state.sh lock sweeps it.
+asdlc_bb_slot_dir() {  # <slot>
+  mcp_session || { echo "$MCP_WHY" >&2; exit 2; }
+  BB_SLOT_DIR="plans/.mcp/bb/$1@$MCP_SID"
+}
 
-# Open a request for <op> (open_pr|pr_comment) in plans/.mcp/bb/<slot> with the placeholder values in
-# <vars-json>, and print the one call to make: {"tool":"mcp__<server>__<tool>","args":{...}}. Only
-# that slot's earlier request and captures are dropped. Dies on a bad setup.
+# Open a request for <op> (open_pr|pr_comment) in plans/.mcp/bb/<slot>@<session> with the placeholder
+# values in <vars-json>, and print the one call to make: {"tool":"mcp__<server>__<tool>","args":{...}}.
+# Only that slot's earlier request and captures are dropped. Dies on a bad setup.
 asdlc_bb_mcp_open() {  # <slot> <op> <vars-json>
   local slot="$1" op="$2" vars="$3" dir args extra
   asdlc_bb_slot_ok "$slot" || exit 2
-  dir="plans/.mcp/bb/$slot"
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = mcp ] || { echo "BB_TRANSPORT is rest: the --mcp-args and --from-mcp options need BB_TRANSPORT=mcp" >&2; exit 2; }
+  asdlc_bb_slot_dir "$slot"; dir="$BB_SLOT_DIR"
   [ -n "$BB_WORKSPACE" ] || asdlc_die "BB_WORKSPACE is not set in $ASDLC_CONF_FILE"
   [ -n "$BB_REPO" ]      || asdlc_die "BB_REPO is not set in $ASDLC_CONF_FILE"
   asdlc_check_bb_target
@@ -569,15 +635,15 @@ asdlc_bb_mcp_open() {  # <slot> <op> <vars-json>
   jq -c '{tool: ("mcp__" + .server + "__" + .tool), args: .args}' "$dir/request.json"
 }
 
-# Read the capture of the open <op> request in plans/.mcp/bb/<slot> and print "<id> <url>" (the REST
-# contract); that slot's request and captures are used up. Returns 1 with the reason on stderr when
-# there is nothing valid.
+# Read the capture of this session's open <op> request in plans/.mcp/bb/<slot>@<session> and print
+# "<id> <url>" (the REST contract); that slot's request and captures are used up. Returns 1 with the
+# reason on stderr when there is nothing valid; exits 2 with no session.
 asdlc_bb_mcp_take() {  # <slot> <op>
   local slot="$1" op="$2" dir best out
   asdlc_bb_slot_ok "$slot" || return 1
-  dir="plans/.mcp/bb/$slot"
   asdlc_bb_mcp_check || return 1
   [ "$BB_TRANSPORT" = mcp ] || { echo "BB_TRANSPORT is rest: the --mcp-args and --from-mcp options need BB_TRANSPORT=mcp" >&2; return 1; }
+  asdlc_bb_slot_dir "$slot"; dir="$BB_SLOT_DIR"
   mcp_request_load "$dir/request.json" "Bitbucket MCP request" bb "with --mcp-args" || { echo "$MCP_WHY" >&2; return 1; }
   [ "$MCP_SERVER" = "$BBM_SERVER" ] || { echo "the Bitbucket MCP request is for another server; open a new one with --mcp-args" >&2; return 1; }
   [ "$MCP_OP" = "$op" ] || { echo "the open Bitbucket MCP request is for $MCP_OP, not $op; open a new one" >&2; return 1; }
@@ -585,6 +651,8 @@ asdlc_bb_mcp_take() {  # <slot> <op>
   [ -n "$best" ] || { echo "no valid capture under the open Bitbucket MCP request (make the call --mcp-args printed, with exactly those args)" >&2; return 1; }
   out="$(jq -r '"\(.response.id) \(.response.url // "")"' "$best" 2>/dev/null)" || { echo "could not read the capture" >&2; return 1; }
   if [ "$op" = open_pr ] && [ "${out#* }" = "" ]; then echo "the capture holds no PR URL (check response.url in the profile)" >&2; return 1; fi
+  # The empty kind directories go too; another session's mkdir -p racing this rmdir is retried by
+  # mcp_request_open, so its request is never lost.
   rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" plans/.mcp/bb plans/.mcp 2>/dev/null || true
   printf '%s\n' "$out"
 }
