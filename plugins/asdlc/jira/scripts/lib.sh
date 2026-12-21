@@ -10,6 +10,7 @@ ASDLC_JIRA_HOME="$(dirname "$ASDLC_JIRA_SCRIPTS")"
 ASDLC_SHARED_SCRIPTS="$(cd "$ASDLC_JIRA_HOME/../scripts" && pwd)"
 . "$ASDLC_SHARED_SCRIPTS/worktree-lib.sh"   # asdlc_linked_worktree
 . "$ASDLC_SHARED_SCRIPTS/session-lib.sh"    # asdlc_session_id (the search request slot)
+. "$ASDLC_SHARED_SCRIPTS/test-env-lib.sh"   # the TEST_ENV grammar (asdlc_test_env_check, _lines, _refs)
 
 # Keys a project's .asdlc/jira.conf may set. The file is parsed, never sourced,
 # and anything outside this list is ignored with a warning, so a committed
@@ -21,7 +22,8 @@ NOTIFY_ACCOUNT_IDS TEMPLATE_BUG_TYPES TICKET_CHECK_MODE PIPELINE_COMMENT_MARKER
 LINK_BLOCKER_TYPES LINK_DUPLICATE_TYPES SENSITIVE_TOPICS
 ACCESS_RULES_PATH KNOWN_TRAPS_PATH IMPACT_EXTRA_PATHS IMPACT_EXCLUDE
 MAX_IMAGES MAX_IMAGE_MB REVIEW_COUNCIL_FILES REVIEW_COUNCIL_LINES REVIEW_COUNCIL_PATHS
-REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT TEST_ENV WORKTREE_LINKS"
+REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT TEST_ENV WORKTREE_LINKS
+EDIT_GUARD"
 
 # Defaults: generic values only. Project values (site, keys, branch) have none.
 asdlc_conf_defaults() {
@@ -39,6 +41,7 @@ asdlc_conf_defaults() {
   JIRA_TRANSPORT="auto"; BB_TRANSPORT="rest"
   REVIEW_COUNCIL_FILES="10"; REVIEW_COUNCIL_LINES="400"; REVIEW_QUEUE_MAX="3"
   TEST_ENV=""; WORKTREE_LINKS=""
+  EDIT_GUARD="off"   # hooks/edit-guard.sh: on, or anything else for off
   REVIEW_COUNCIL_PATHS='(migration|migrations|auth|security|secret|credential|password|payment|billing|Dockerfile|\.github/|\.asdlc/|terraform|helm|k8s|deploy|infra)'
   # Added lines that put a PR in the security depth (review-mode.sh): a case-insensitive POSIX ERE,
   # word-bounded with bracket classes, never \b, \< or \| (BSD and GNU grep differ on those).
@@ -193,107 +196,8 @@ asdlc_check_bb_target() {
   done
 }
 
-# TEST_ENV (parallel builds, D-P9): extra test settings that scripts/test-env.sh writes into a
-# build's <tree>/.asdlc/test.env. One line of space-separated NAME=template pairs, for example
-#   TEST_ENV=DB_TEST_NAME=app_test{suffix} DEV_PORT={port}
-# A name matches ^[A-Z][A-Z0-9_]*$, appears once, and is none of PATH, LD_*, DYLD_*, BASH_ENV, ENV,
-# NODE_OPTIONS, PYTHON*, GIT_*, HOME, SHELL, IFS, or ASDLC_* (reserved for the file's own lines).
-# A template is literal text plus the placeholders {key} (the run id), {suffix} (the test DB suffix)
-# and {port} (the run's port), nothing else in braces. It may not hold $, a backtick, a quote, a
-# backslash, or a newline, tab or other control character. Values are data: they are never
-# sourced, evaluated or expanded by a shell, only substituted by asdlc_test_env_lines.
-# asdlc_test_env_check <value>: 0 when every pair is good (an empty value is good); else 1, with one
-# line on stderr naming TEST_ENV and the bad pair. It never exits: jira-setup.sh check reports it.
-asdlc_test_env_check() {
-  local v="$1" rest pair name tpl seen=" " shown
-  if ( LC_ALL=C; [[ $v == *[[:cntrl:]]* ]] ); then
-    shown="$(printf '%s' "$v" | LC_ALL=C tr -c '[:print:]' '?')"
-    echo "TEST_ENV '$shown' is refused: it holds a tab, newline or other control character (pairs are separated by single spaces)" >&2
-    return 1
-  fi
-  rest="$v"
-  while [ -n "$rest" ]; do
-    pair="${rest%% *}"
-    if [ "$pair" = "$rest" ]; then rest=""; else rest="${rest#* }"; fi
-    [ -n "$pair" ] || continue
-    case "$pair" in
-      *=*) ;;
-      *) echo "TEST_ENV pair '$pair' is refused: it is not NAME=template" >&2; return 1 ;;
-    esac
-    name="${pair%%=*}"; tpl="${pair#*=}"
-    if ! ( LC_ALL=C; [[ $name =~ ^[A-Z][A-Z0-9_]*$ ]] ); then
-      echo "TEST_ENV pair '$pair' is refused: the name must match ^[A-Z][A-Z0-9_]*\$" >&2; return 1
-    fi
-    case "$name" in
-      PATH|BASH_ENV|ENV|NODE_OPTIONS|HOME|SHELL|IFS|LD_*|DYLD_*|PYTHON*|GIT_*|ASDLC_*)
-        echo "TEST_ENV pair '$pair' is refused: $name is a denied name (PATH, LD_*, DYLD_*, BASH_ENV, ENV, NODE_OPTIONS, PYTHON*, GIT_*, HOME, SHELL, IFS and the reserved ASDLC_*)" >&2
-        return 1 ;;
-    esac
-    case "$seen" in *" $name "*) echo "TEST_ENV pair '$pair' is refused: $name is set twice" >&2; return 1 ;; esac
-    seen="$seen$name "
-    case "$tpl" in
-      *'$'*|*'`'*|*'"'*|*"'"*|*'\'*)
-        echo "TEST_ENV pair '$pair' is refused: a template may not hold \$, a backtick, a quote or a backslash (values are data, never expanded)" >&2
-        return 1 ;;
-    esac
-    tpl="${tpl//\{key\}/}"; tpl="${tpl//\{suffix\}/}"; tpl="${tpl//\{port\}/}"
-    case "$tpl" in
-      *'{'*|*'}'*) echo "TEST_ENV pair '$pair' is refused: the only placeholders are {key}, {suffix} and {port}" >&2; return 1 ;;
-    esac
-  done
-  return 0
-}
-
-# asdlc_test_env_lines <value> <key> <suffix> <port>: one NAME=value line per pair of a value that
-# asdlc_test_env_check accepted, with the placeholders replaced by plain string substitution.
-asdlc_test_env_lines() {
-  local rest="$1" key="$2" suffix="$3" port="$4" pair tpl
-  while [ -n "$rest" ]; do
-    pair="${rest%% *}"
-    if [ "$pair" = "$rest" ]; then rest=""; else rest="${rest#* }"; fi
-    [ -n "$pair" ] || continue
-    tpl="${pair#*=}"
-    tpl="${tpl//\{key\}/$key}"; tpl="${tpl//\{suffix\}/$suffix}"; tpl="${tpl//\{port\}/$port}"
-    printf '%s=%s\n' "${pair%%=*}" "$tpl"
-  done
-}
-
-# asdlc_test_env_refs <tree>: the project's test settings that read a build's test env file. It
-# looks at the settings, conftest, .env* and test-config files of <tree> (git ls-files: tracked, or
-# untracked and not ignored; plus the .env* files at the top, which are usually ignored) and prints,
-# one per line relative to <tree>, each one that holds one of the literal strings .asdlc/test.env,
-# ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT. It also looks at every other text file under the top-level
-# tests/, test/ and spec/ directories (a test helper such as tests/asdlc_env.py that loads the file,
-# 1.15.0), for the literal .asdlc/test.env only. Returns 1 when none does. Read-only: git ls-files and
-# grep -F, nothing else. Used by scripts/test-env.sh write (its warning) and jira-setup.sh check.
-asdlc_test_env_refs() {
-  local tree="$1" f seen=" " found=1 test_dir
-  while IFS= read -r -d '' f; do
-    case "$seen" in *" $f "*) continue ;; esac
-    seen="$seen$f "
-    test_dir=0
-    case "${f##*/}" in
-      conftest.py|*settings*.py|.env|.env.*|pytest.ini|tox.ini|setup.cfg|pyproject.toml|package.json) ;;
-      jest.config.*|jest.setup.*|vitest.config.*|vitest.setup.*|playwright.config.*|cypress.config.*) ;;
-      .mocharc*|karma.conf.*|setupTests.*|setup-tests.*|test-setup.*|test_setup.*|phpunit.xml*) ;;
-      spec_helper.rb|rails_helper.rb) ;;
-      *) case "$f" in
-           */settings/*.py) ;;
-           tests/*|test/*|spec/*) test_dir=1 ;;
-           *) continue ;;
-         esac ;;
-    esac
-    [ -f "$tree/$f" ] || continue
-    if [ "$test_dir" = 1 ]; then
-      grep -qIF -e '.asdlc/test.env' -- "$tree/$f" 2>/dev/null || continue
-    elif ! grep -qF -e '.asdlc/test.env' -e 'ASDLC_TEST_DB_SUFFIX' -e 'ASDLC_TEST_PORT' -- "$tree/$f" 2>/dev/null; then
-      continue
-    fi
-    printf '%s\n' "$f"; found=0
-  done < <(git -C "$tree" ls-files -z -co --exclude-standard 2>/dev/null
-           for f in "$tree"/.env "$tree"/.env.*; do if [ -f "$f" ]; then printf '%s\0' "${f##*/}"; fi; done)
-  return "$found"
-}
+# TEST_ENV (parallel builds, D-P9): its grammar and the helpers asdlc_test_env_check, _lines and
+# _refs live in scripts/test-env-lib.sh (1.16.0), sourced at the top of this file.
 
 # WORKTREE_LINKS (parallel builds, D-P8): untracked paths of the main checkout that each plan worktree
 # (.worktrees/<id>, made by run-state.sh start-branch) gets as a symbolic link to <main>/<path>, for
@@ -304,11 +208,16 @@ asdlc_test_env_refs() {
 # Each path: only [A-Za-z0-9._@+/-]; not absolute, not starting with '-'; no empty, '.', '..' or '.git'
 # segment; its first segment is none of plans, prds, .asdlc, .worktrees (the main checkout's own state,
 # never shared into a worktree); it exists in <main> and is not tracked by git (a tracked path is in
-# every worktree already). One trailing '/' is dropped.
+# every worktree already). One trailing '/' is dropped. Since 1.16.0 it must also resolve, every
+# symbolic link followed (asdlc_physical_path in worktree-lib.sh: the path itself and its parents in
+# <main>), to a path inside <main> whose first segment is none of plans, prds, .asdlc, .git, .worktrees
+# (any case), so a link in a worktree never leads out of the repository, nor into its own state, even
+# when <main>/<path> is itself a symbolic link (security MINOR of the 1.15.0 review).
 # asdlc_worktree_links_check <main>: prints each path once, in order; returns 0 when every path is
 # good, else 1 with one line on stderr naming WORKTREE_LINKS and the first bad path. It never exits.
 asdlc_worktree_links_check() {
-  local main="$1" v p seen=" " shown rest seg first
+  local main="$1" v p seen=" " shown rest seg first mainp real rfirst
+  mainp="$(CDPATH='' cd -P -- "$main" 2>/dev/null && pwd -P)" || mainp="$main"
   v="${WORKTREE_LINKS//$'\t'/ }"
   if ( LC_ALL=C; [[ $v == *[[:cntrl:]]* ]] ); then
     echo "WORKTREE_LINKS is refused: it holds a newline or other control character" >&2
@@ -347,6 +256,18 @@ asdlc_worktree_links_check() {
     if [ -n "$(git -C "$main" ls-files -- ":(literal)$p" 2>/dev/null)" ]; then
       echo "WORKTREE_LINKS path '$p' is refused: it is tracked by git, so every worktree has it already" >&2; return 1
     fi
+    if ! real="$(asdlc_physical_path "$mainp/$p")"; then
+      echo "WORKTREE_LINKS path '$p' is refused: it cannot be resolved (a loop of symbolic links, or a parent that cannot be entered)" >&2; return 1
+    fi
+    case "$real" in
+      "$mainp"/?*) ;;
+      *) echo "WORKTREE_LINKS path '$p' is refused: it resolves to $real, outside the repository ($mainp); a link must never lead out of it" >&2; return 1 ;;
+    esac
+    rfirst="${real#"$mainp"/}"; rfirst="${rfirst%%/*}"
+    case "$(printf '%s' "$rfirst" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+      plans|prds|.asdlc|.git|.worktrees)
+        echo "WORKTREE_LINKS path '$p' is refused: it resolves to $real, inside $rfirst (the main checkout's own state, never linked)" >&2; return 1 ;;
+    esac
     printf '%s\n' "$p"
   done < <(printf '%s\n' "$v" | LC_ALL=C tr ', ' '\n\n')
   return 0

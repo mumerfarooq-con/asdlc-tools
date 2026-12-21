@@ -1,7 +1,7 @@
 ---
-description: After a PR merges, move its ticket to Testing and clean up its worktree, branch and test databases
+description: After a PR merges, move its ticket to Testing, clean up its worktree and branch, and list its test databases to drop
 argument-hint: "[PR ids or ticket keys] [what to do next, e.g. 'then run jira-run']"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc)
 ---
 
 # /asdlc:merged
@@ -12,7 +12,7 @@ Post-merge closeout for the PR(s) I just merged. Typing `/asdlc:merged` means "P
 
 Treat the checkout as **shared**: I and other sessions switch branches and merge PRs between turns. Re-read state in the same command that acts on it. Every step checks before it acts, so running this twice for the same PR is safe and the second run reports "nothing to do".
 
-Never: `git stash`, `git worktree remove --force`, `git push --force`, merge a PR, delete a remote branch, or move a ticket anywhere but Testing, unless I say so in this conversation.
+Never: `git stash`, `git worktree remove` (with or without `--force`: `run-state.sh cleanup-plan` removes a plan worktree, only when it is clean), `git push --force`, `run-state.sh gc --remove`, drop a database, merge a PR, delete a remote branch, or move a ticket anywhere but Testing, unless I say so in this conversation.
 
 ## 1. Confirm the merge
 
@@ -50,21 +50,25 @@ Done when each ticket is reported as moved, already there, not moved (with its s
 
 Run for each merged source branch.
 
-1. **Worktrees** on that branch (`git worktree list --porcelain`):
-   - Tracked changes (`git -C <wt> status --porcelain --untracked-files=no`) → leave the worktree, report the files.
-   - Untracked files other than environment symlinks (a linked virtualenv or env file) and tool caches → list them and ask before removing; they can be plans, inputs or review reports with no other copy.
-   - Never remove the worktree this command is running in (the current directory is inside it). Report it, and tell me to remove it from the main checkout.
-   - Otherwise, first clear its test env file: `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear --tree <wt>`, before the worktree is gone. It removes `<wt>/.asdlc/test.env` only when no live build owns it. Exit 10 (another session's live build owns it) or 2 → leave the worktree and report what it says. Then remove the environment symlinks the worktree was given (only symlinks, never a tracked path), then `git worktree remove <wt>`.
-2. **Main checkout on the merged branch:** with no tracked changes, `git switch <dest>` and `git merge --ff-only origin/<dest>`. With tracked changes, leave it and report.
+1. **The plan's cleanup:** find the plan as step 2 does (`plan-state.sh find-branch <branch>` or `find-pr <id>`; it prints the plan's path). Then run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan <the path printed>` from the main checkout, after the ticket step and before the branch is deleted. It clears the plan's test env file, removes the plan's `WORKTREE_LINKS` links and its worktree (only when clean, never `--force`; the branch stays for step 3), reaps a dead claim on the plan, and prints the test database names the run used. Relay every line it prints:
+   - `cleared …`, `removed link …`, `removed worktree …`, `reaped claim …`: done; one line in the report.
+   - `test database to drop: <name>` and `test database suffix: <suffix>`: asdlc never drops a database. List them in the report as "to drop by hand", with any other test database whose name ends with the suffix.
+   - Exit 12, `kept dirty worktree <wt>: …` → the worktree has changes (or a real file where a link was, or a test env file that was not cleared). Report the line and the files (`git -C <wt> status --porcelain`); never remove it yourself. Keep the branch too (step 3: git refuses to delete a branch checked out in a worktree). Exit 12 with only `kept test env file <path>: …` (no worktree, or legacy mode) → report that line; the rest was done.
+   - Exit 10 → another Claude Code session holds the plan: nothing was done. Report its message, and keep the branch.
+   - Exit 2 → relay the message and keep the branch. A plan that is not `done` or `waiting` (failed, skipped, blocked) keeps its worktree for me: say that `run-state.sh gc` lists it.
+   - Never remove the worktree this command is running in (the current directory is inside it): `cleanup-plan` refuses it (exit 2). Report it, and tell me to run `/asdlc:merged` from the main checkout.
+   - No plan (`find-branch`/`find-pr` exit 1, 2 or 3): skip `cleanup-plan` and say why. A worktree that still has the branch checked out (`git worktree list --porcelain`) is reported and left for me.
+2. **Main checkout on the merged branch** (`# LEGACY(1.13/1.14):` only a plan started under asdlc 1.13 or 1.14, which built in the main checkout; `cleanup-plan` prints `legacy mode: …` for it; since 1.15.0 the main checkout never switches to a plan's branch): with no tracked changes, `git switch <dest>` and `git merge --ff-only origin/<dest>`. With tracked changes, leave it and report.
 3. **Local branch:** delete it with `git branch -D <branch>` (plain `-d` refuses when it compares against a HEAD that lacks the merge) when either holds:
    - `git merge-base --is-ancestor <branch> origin/<dest>` (a merge commit or fast-forward);
    - `git rev-parse <branch>` starts with the PR's merged head sha (a squash or rebase merge, where the branch's commits never reach `<dest>`).
 
    Otherwise keep it: it has commits the PR didn't merge. Show `git log --oneline <merged head sha>..<branch>` (or `origin/<dest>..<branch>` when the host gave no head sha).
 4. **Remote branch:** `git ls-remote --heads origin <branch>`. The host usually closed it on merge. If it's still there, report it and offer to delete.
-5. **Per-branch local resources:** test databases, containers or caches created for this ticket or worktree, named the way the repo's CLAUDE.md, test settings or test runner name them (usually after the ticket number or the worktree directory). List them; for databases, drop only those with no open connections, and report the rest.
+5. **Per-branch local resources:** the test databases `cleanup-plan` printed, and any containers or caches created for this ticket or worktree, named the way the repo's CLAUDE.md, test settings or test runner name them (usually after the ticket number, the worktree directory or the test database suffix). List them for me to remove by hand; never drop a database or remove a container yourself.
 6. **Local `<dest>` ref:** if a clean checkout has it checked out, `git -C <that checkout> merge --ff-only origin/<dest>`. If none has it checked out, `git fetch -q origin <dest>:<dest>`.
 7. **Dependencies:** if the merge changed a lockfile or dependency manifest (`git diff --name-only <merge sha>^1 <merge sha>`), say so, and sync the shared environment only the way the repo's docs or memory describe, dry-run first. A plain sync in a checkout that is behind `<dest>` can uninstall packages.
+8. **Leftovers:** run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc` (exactly that, read-only) and relay its findings (`orphan-worktree …`, `dirty-worktree …`, `dead-claim …`, and the rest), if any. Suggest I look at them; removing one is `run-state.sh gc --remove <kind> <target>`, which only I run.
 
 Done when `git worktree list` and `git branch --list <branch>` no longer show the branch, or the report says why one is kept.
 
@@ -81,4 +85,4 @@ Do whatever else the arguments or my message asked for (for example `/asdlc:jira
 
 ## 6. Report
 
-Keep it short: one line per ticket (`PROJ-123 → Testing (moved)` / `(already there)` / `(skipped: slice 1/2)`), one line for the cleanup (worktree, branch, N databases, `<dest>` at `<sha>`), then only what needs me: anything kept and why, conflicting PRs, a paired PR to merge, post-deploy checks. When everything was clean, the whole report is two lines.
+Keep it short: one line per ticket (`PROJ-123 → Testing (moved)` / `(already there)` / `(skipped: slice 1/2)`), one line for the cleanup (worktree, branch, `<dest>` at `<sha>`), one line "to drop by hand:" with the test database names `cleanup-plan` printed, then only what needs me: anything kept and why, `gc` findings, conflicting PRs, a paired PR to merge, post-deploy checks. When everything was clean, the whole report is three lines.

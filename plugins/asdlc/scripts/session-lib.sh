@@ -11,9 +11,19 @@
 # Scripts read these from their own environment, never from arguments: a command that expands
 # $CLAUDE_PID needs approval, and an argument could name another session.
 #
-# asdlc_session_pid    prints the session PID: CLAUDE_PID when it names a running process, else
-#                      the nearest ancestor of $$ whose command is ${ASDLC_SESSION_COMM:-claude}.
-#                      Returns 1 and prints nothing when there is neither.
+# asdlc_session_pid    prints the session PID: CLAUDE_PID when it names a running process that
+#                      this shell can trust (asdlc_pid_trusted, D6), else the nearest ancestor
+#                      of $$ whose command is ${ASDLC_SESSION_COMM:-claude}. Returns 1 and prints
+#                      nothing when there is neither.
+# asdlc_pid_trusted P  returns 0 when CLAUDE_PID P may name this session (1.16.0, D6): P is $$ or
+#                      an ancestor of it (the Bash call runs under the session's claude process),
+#                      or P's command is claude (a Claude Code process: the comm leg stops a
+#                      forged PID of any other process, such as a long-lived one an agent started;
+#                      it does not tell two claude processes apart, which the same-user threat
+#                      model accepts). Tests forge sessions on purpose: ASDLC_TEST_FIXTURE_CHECK=1
+#                      trusts any running P, as it opens the other test seams. The ancestor walk's
+#                      ASDLC_SESSION_COMM picks only among ancestors of $$, so it never names
+#                      another session's process.
 # asdlc_session_id     prints CLAUDE_CODE_SESSION_ID ([A-Za-z0-9_-] only), or "pid-<pid>" when it
 #                      is unset and a session PID exists. Returns 1 when there is no session.
 # asdlc_pid_lstart P   prints the start time of process P (empty, return 1, when it is gone), in UTC
@@ -24,6 +34,11 @@
 # asdlc_machine_id     prints a stable id of this machine: the IOPlatformUUID from ioreg (macOS),
 #                      else the first line of /etc/machine-id (Linux). Returns 1 and prints nothing
 #                      when there is neither. A host name can change with the network; this does not.
+# asdlc_machine_hash I prints the hashed form of machine id I (1.16.0): the first 32 hex digits
+#                      (lower case) of the SHA-256 of "asdlc-machine:" followed by I, through
+#                      sha256sum, shasum -a 256 or openssl, the first that gives a digest. A claim
+#                      record keeps only this (its machine_h key), never the raw id. Returns 1 and
+#                      prints nothing when I is empty or no tool gives a well-formed digest.
 
 asdlc_pid_lstart() {
   local s
@@ -42,16 +57,38 @@ asdlc_pid_live() {
   [ -n "$2" ] && [ "$now" = "$2" ]
 }
 
+# The command name of process $1, without its directory or arguments (empty when it is gone).
+asdlc_pid_comm() {
+  local c
+  c="$(ps -o comm= -p "$1" 2>/dev/null)" || c=""
+  c="${c##*/}"; c="${c%% *}"
+  printf '%s\n' "$c"
+}
+
+asdlc_pid_trusted() {
+  local p="$$" n=0
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ] || return 0
+  [ "$(asdlc_pid_comm "$1")" != claude ] || return 0
+  while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$n" -lt 64 ]; do
+    [ "$p" != "$1" ] || return 0
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+    n=$((n + 1))
+  done
+  return 1
+}
+
 asdlc_session_pid() {
   local p c n=0 comm="${ASDLC_SESSION_COMM:-claude}"
   case "${CLAUDE_PID:-}" in
     ''|*[!0-9]*) ;;
-    *) if asdlc_pid_lstart "$CLAUDE_PID" >/dev/null; then printf '%s\n' "$CLAUDE_PID"; return 0; fi ;;
+    *) if asdlc_pid_lstart "$CLAUDE_PID" >/dev/null && asdlc_pid_trusted "$CLAUDE_PID"; then
+         printf '%s\n' "$CLAUDE_PID"; return 0
+       fi ;;
   esac
   p="$$"
   while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$n" -lt 64 ]; do
-    c="$(ps -o comm= -p "$p" 2>/dev/null)"
-    c="${c##*/}"; c="${c%% *}"
+    c="$(asdlc_pid_comm "$p")"
     if [ "$c" = "$comm" ]; then printf '%s\n' "$p"; return 0; fi
     p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
     n=$((n + 1))
@@ -84,4 +121,21 @@ asdlc_machine_id() {
   fi
   [ -n "$m" ] || return 1
   printf '%s\n' "$m"
+}
+
+asdlc_machine_hash() {
+  local tool h
+  [ -n "${1:-}" ] || return 1
+  for tool in sha256sum shasum openssl; do
+    command -v "$tool" >/dev/null 2>&1 || continue
+    case "$tool" in
+      sha256sum) h="$(printf 'asdlc-machine:%s' "$1" | sha256sum 2>/dev/null)" || h="" ;;
+      shasum) h="$(printf 'asdlc-machine:%s' "$1" | shasum -a 256 2>/dev/null)" || h="" ;;
+      openssl) h="$(printf 'asdlc-machine:%s' "$1" | openssl dgst -sha256 -r 2>/dev/null)" || h="" ;;
+    esac
+    h="${h%% *}"; h="$(printf '%s' "$h" | tr 'A-F' 'a-f')"
+    # A tool that is there but prints something else: try the next one.
+    if [[ $h =~ ^[0-9a-f]{64}$ ]]; then printf '%s\n' "${h:0:32}"; return 0; fi
+  done
+  return 1
 }

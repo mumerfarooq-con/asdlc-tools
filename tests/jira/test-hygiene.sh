@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -43,7 +43,9 @@ for ref in $(jq -r '.. | .command? // empty' "$HJ" | awk '{print $1}' | tr -d '"
 done
 assert_not_contains "$(jq -r '.. | .command? // empty' "$HJ")" "/Users/" "no personal path in hooks.json"
 # a public plugin must not be handed other tools' outputs: no catch-all matcher, every matcher names Jira tools or a bitbucket server
+# (the edit guard's matcher, an exact list of the edit tools, is pinned on its own below)
 while IFS= read -r m; do
+  [ "$m" != "Edit|Write|MultiEdit|NotebookEdit" ] || continue
   case "$m" in
     ""|".*"|"^.*"|"^mcp__"|"^mcp__.*"|"^mcp__.+"|"^mcp__.*__.*"|"^mcp__.+__.+"|"^mcp__.*__.+"|"^mcp__.+__.*") nok "hooks.json has a catch-all matcher: $m" ;;
     *Jira*|*[Bb]itbucket*|*"[Bb][Ii][Tt][Bb][Uu][Cc][Kk][Ee][Tt]"*) ok ;;
@@ -60,6 +62,27 @@ done
 assert_contains "$(sed -n '/^compgen/p' "$P/hooks/mcp-capture.sh")" "plans/*/.mcp/*/request.json" "the one-glob fast path (a ticket slot per session)"
 assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$P/hooks/mcp-capture.sh")" "0" "the hook makes no network calls"
 assert_eq "$(grep -c 'lib.sh' "$P/hooks/mcp-capture.sh")" "0" "the hook parses no config"
+
+t "the edit guard: registered on the edit tools only, fails open, parses the config, fast when off"
+EG="$P/hooks/edit-guard.sh"
+assert_eq "$(jq -r '[.hooks.PreToolUse[] | select(.hooks[].command | contains("edit-guard.sh"))] | length' "$HJ")" "1" "one PreToolUse entry"
+assert_eq "$(jq -r '[.hooks | to_entries[] | select(.key != "PreToolUse") | .value[] | select(.hooks[].command | contains("edit-guard.sh"))] | length' "$HJ")" "0" "on no other event"
+EGM="$(jq -r '.hooks.PreToolUse[] | select(.hooks[].command | contains("edit-guard.sh")) | .matcher' "$HJ")"
+# Claude Code reads a matcher of letters and | as a list of exact tool names.
+assert_eq "$(printf '%s' "$EGM" | tr '|' '\n' | sort | tr '\n' ' ')" "Edit MultiEdit NotebookEdit Write " "the matcher names exactly the edit tools"
+assert_eq "$(jq -r '.hooks.PreToolUse[] | select(.hooks[].command | contains("edit-guard.sh")) | .hooks[0].onFailure // "none"' "$HJ")" "none" "no onFailure: a failed or timed-out guard never blocks"
+assert_contains "$(grep -n '^trap guard_exit EXIT$' "$EG")" "trap guard_exit EXIT" "every exit goes through the trap"
+assert_contains "$(cat "$EG")" 'if [ -n "$DENY" ]; then printf '"'"'%s\n'"'"' "$DENY" >&2; exit 2; fi' "exit 2 only for a deliberate DENY"
+assert_contains "$(cat "$EG")" 'exit 0   # fail open: anything but a deliberate DENY lets the edit through' "the fail-open line"
+assert_contains "$(cat "$EG")" '[ "$DONE" = 1 ] || echo "asdlc edit guard: internal error' "an exit not made through allow warns"
+assert_eq "$(sed -n '/^allow_warn()/,$p' "$EG" | grep -v '^[[:space:]]*#' | grep -c 'exit 0')" "1" "every later allow goes through allow or allow_warn (both set DONE)"
+assert_eq "$(grep -v '^[[:space:]]*#' "$EG" | grep -c 'exit 2')" "2" "exit 2 in code: the trap's line and the one after DENY="
+assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$EG")" "0" "the guard makes no network calls"
+assert_contains "$(cat "$EG")" 'asdlc_conf_parse "$CONF"' "the config goes through the parser"
+assert_eq "$(grep -cE '^[[:space:]]*(\.|source)[[:space:]]+"?\$CONF' "$EG")" "0" "the config is never sourced"
+fast="$(grep -n '^\[ -f "\$CONF" \] || allow$' "$EG" | cut -d: -f1)"; firstjq="$(grep -n 'jq' "$EG" | grep -v '^[0-9]*:#' | head -n1 | cut -d: -f1)"
+[ -n "$fast" ] && [ -n "$firstjq" ] && [ "$fast" -lt "$firstjq" ] && ok || nok "the no-config exit comes before jq ($fast, $firstjq)"
+assert_contains "$(cat "$P/jira/scripts/lib.sh")" 'EDIT_GUARD="off"' "EDIT_GUARD defaults to off"
 
 t "the file reader and the secret pattern live once, in review-lib.sh (W-2)"
 for f in "$P/jira/scripts/bb-pr-comment.sh" "$P/jira/scripts/bb-open-pr.sh"; do
@@ -126,6 +149,32 @@ for cmdfile in "$P"/commands/*.md; do
     done
   done
 done
+
+# run-state.sh gc --remove (1.16.0) is human only. Plain gc is read-only and may be pre-approved, but only as the
+# exact rule Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc), with no wildcard: a rule whose text before
+# its first '*' (a trailing ':' dropped) is a prefix of "run-state.sh gc --remove" would also approve --remove.
+t "no command or agent pre-approves run-state.sh gc --remove, even by prefix"
+gc_human='${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc --remove'
+for f in "$P"/commands/*.md "$P"/agents/*.md; do
+  fm="$(sed -n '/^---$/,/^---$/p' "$f" | grep -E '^(allowed-tools|tools):' || true)"
+  assert_not_contains "$fm" "gc --remove" "$(basename "$f"): gc --remove"
+  assert_not_contains "$fm" "run-state.sh gc:" "$(basename "$f"): a gc:* prefix"
+  for rule in $(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(//; s/\)$//' | tr ' ' '\001'); do
+    rule="$(printf '%s' "$rule" | tr '\001' ' ')"
+    case "$rule" in *'*'*) ;; *) ok; continue ;; esac
+    pre="${rule%%\**}"; pre="${pre%:}"
+    case "$gc_human" in "$pre"*) nok "$(basename "$f"): rule '$rule' covers run-state.sh gc --remove" ;; *) ok ;; esac
+  done
+done
+# the check itself: these rules must be caught, the exact read-only one must not
+for rule in 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc:*)' 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh g*)' \
+            'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc *)' 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh:*)'; do
+  r="${rule#Bash(}"; r="${r%)}"; pre="${r%%\**}"; pre="${pre%:}"
+  case "$gc_human" in "$pre"*) ok ;; *) nok "the gc pin misses '$rule'" ;; esac
+done
+r='${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc'
+case "$r" in *'*'*) nok "the exact gc rule has a wildcard" ;; *) ok ;; esac
+assert_contains "$(sed -n '1,/^set -euo/p' "$P/jira/scripts/run-state.sh")" "run-state.sh gc --remove <kind> <target>   # HUMAN ONLY, never pre-approved" "run-state.sh's header says gc --remove is human only"
 
 t "plan.md calls plan-approve.sh for approve, in an unapproved line, and nothing else approves"
 pl="$(cat "$P/commands/plan.md")"
@@ -599,7 +648,7 @@ assert_not_contains "$jr" 'exit 10 means another run holds the lock' "step 0: th
 assert_contains "$jr" 'It prints this session'"'"'s run id, a label like' "step 0: lock prints the run label"
 assert_contains "$(cat "$P/commands/jira-setup.md")" "Exit 2 naming a git worktree → relay it and STOP" "jira-setup relays the worktree refusal"
 assert_eq "$(grep -E '^allowed-tools:' "$P/commands/ship.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "ship.md allowed-tools unchanged from 1.8.1"
-assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)' "merged.md allowed-tools: 1.8.1's, plus test-env.sh clear (1.15.0)"
+assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc)' "merged.md allowed-tools: 1.8.1's, plus run-state.sh cleanup-plan and the exact gc (1.16.0; test-env.sh clear went with the env-file step)"
 ms="$(sed -n '/^## 2\./,/^## 3\./p' "$P/commands/merged.md")"
 assert_contains "$ms" "find-branch" "merged step 2 finds the plan with find-branch"
 assert_contains "$ms" "find-pr" "and find-pr"
@@ -1251,7 +1300,7 @@ for cmdfile in "$P"/commands/*.md; do
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*)' "$name pre-approves exactly test-env.sh write, clear and show" ;;
     merged)
-      assert_eq "$rules" 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*)' "merged pre-approves exactly test-env.sh clear (1.15.0)" ;;
+      assert_eq "$rules" "" "merged pre-approves no test-env.sh rule (1.16.0: run-state.sh cleanup-plan clears the env file)" ;;
     *) assert_eq "$rules" "" "$name pre-approves no test-env.sh rule" ;;
   esac
   while IFS= read -r rule; do
@@ -1433,12 +1482,7 @@ assert_not_contains "$rptl" '`^/[A-Za-z0-9._/-]+$`' "the narrow --tree regex is 
 assert_contains "$rptl" 'Spaces, `+`, `@` and `~` in the path are fine' "review-pr says such paths work"
 assert_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/review-pr.md")" 'Bash(git worktree list --porcelain)' "review-pr pre-approves exactly git worktree list --porcelain"
 assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/review-pr.md")" 'git worktree list --porcelain:*' "with no wildcard"
-# merged: clear the env file before the worktree goes.
-m31="$(grep -F 'test-env.sh clear --tree <wt>' "$P/commands/merged.md" || true)"
-assert_contains "$m31" 'before the worktree is gone' "merged clears the env file"
-cl_pos="$(printf '%s' "$m31" | awk '{print index($0, "test-env.sh clear --tree <wt>")}')"
-rm_pos="$(printf '%s' "$m31" | awk '{print index($0, "git worktree remove <wt>")}')"
-if [ "${cl_pos:-0}" -gt 0 ] && [ "${rm_pos:-0}" -gt "${cl_pos:-0}" ]; then ok; else nok "merged clears the env file (at $cl_pos) before git worktree remove (at $rm_pos)"; fi
+# merged: since 1.16.0 run-state.sh cleanup-plan clears the env file before the worktree goes (pinned with S4 Task 2 below).
 # F1 (1.15.0 council): every entry point that reads plans/ or the config moves to the main checkout when called from
 # a plan worktree; jira-setup.sh stays refused in any linked worktree; the libraries are sourced, never run.
 for f in "$P"/jira/scripts/*.sh "$SHARED"/plan-state.sh "$SHARED"/plan-approve.sh "$SHARED"/test-env.sh \
@@ -1459,6 +1503,52 @@ assert_eq "$(printf '%s\n' "$ipb" | grep -c 'scripts/plan-state.sh release')" "1
 assert_contains "$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")" 'This is the only definition; every other place says *Release*.' "Release says it is the one definition"
 assert_eq "$(grep -o '\*Release\* (see \*Build claim\*' "$P/commands/implement-prd.md" | wc -l | tr -d ' ')" "6" "six places point to the Release definition"
 
+t "parallel builds S4 Task 2 (1.16.0): /asdlc:merged runs run-state.sh cleanup-plan, relays the DB names, shows gc"
+mg="$(cat "$P/commands/merged.md")"; mgb="$(awk 'f>=2; /^---$/{f++}' "$P/commands/merged.md")"
+mgfm="$(sed -n '/^---$/,/^---$/p' "$P/commands/merged.md" | grep -E '^allowed-tools:' || true)"
+assert_contains "$mgfm" 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*)' "merged pre-approves cleanup-plan"
+assert_contains "$mgfm" 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc)' "merged pre-approves the exact gc"
+assert_not_contains "$mgfm" 'test-env.sh' "merged pre-approves no test-env.sh rule"
+assert_eq "$(printf '%s\n' "$mgfm" | grep -o 'run-state.sh [a-z-]*' | sort | tr '\n' ' ')" "run-state.sh cleanup-plan run-state.sh gc " "merged pre-approves no other run-state.sh rule"
+s3="$(sed -n '/^## 3\./,/^## 4\./p' "$P/commands/merged.md")"
+cp_ln="$(printf '%s\n' "$mgb" | grep -n 'run-state.sh cleanup-plan <the path printed>' | head -n1 | cut -d: -f1)"
+tk_ln="$(printf '%s\n' "$mgb" | grep -n '^## 2\. Ticket' | cut -d: -f1)"
+br_ln="$(printf '%s\n' "$mgb" | grep -n 'git branch -D <branch>' | head -n1 | cut -d: -f1)"
+gc_ln="$(printf '%s\n' "$mgb" | grep -n 'jira/scripts/run-state.sh gc` (exactly that, read-only)' | head -n1 | cut -d: -f1)"
+if [ -n "$cp_ln" ] && [ -n "$tk_ln" ] && [ -n "$br_ln" ] && [ "$tk_ln" -lt "$cp_ln" ] && [ "$cp_ln" -lt "$br_ln" ]; then ok
+else nok "merged runs cleanup-plan (line $cp_ln) after the ticket step (line $tk_ln) and before the branch deletion (line $br_ln)"; fi
+if [ -n "$gc_ln" ] && [ "$gc_ln" -gt "${br_ln:-0}" ]; then ok; else nok "merged shows gc at the end of the cleanup (line $gc_ln)"; fi
+assert_contains "$s3" 'after the ticket step and before the branch is deleted' "merged says where cleanup-plan runs"
+assert_contains "$s3" '`test database to drop: <name>` and `test database suffix: <suffix>`: asdlc never drops a database. List them in the report as "to drop by hand"' "merged relays the DB names to drop by hand"
+assert_contains "$s3" 'never drop a database or remove a container yourself' "merged drops no database itself"
+assert_contains "$(sed -n '/^## 6\./,$p' "$P/commands/merged.md")" '"to drop by hand:"' "the report carries the names to drop by hand"
+assert_contains "$s3" 'Exit 12, `kept dirty worktree <wt>: …`' "merged handles the kept dirty worktree"
+assert_contains "$s3" 'Exit 10 → another Claude Code session holds the plan: nothing was done.' "merged handles another session's claim"
+assert_contains "$s3" '`run-state.sh gc --remove <kind> <target>`, which only I run' "merged leaves gc --remove to the user"
+assert_contains "$(printf '%s\n' "$s3" | grep -F '**Main checkout on the merged branch**' || true)" '(`# LEGACY(1.13/1.14):` only a plan started under asdlc 1.13 or 1.14' "the main-checkout switch is tagged legacy only"
+# the old steps are gone: merged removes no worktree and clears no env file itself
+assert_eq "$(printf '%s\n' "$mgb" | grep -nE '`git worktree remove <|test-env\.sh clear' || true)" "" "merged runs no git worktree remove and no test-env.sh clear of its own"
+assert_contains "$mg" 'Never: `git stash`, `git worktree remove` (with or without `--force`' "merged never removes a worktree itself"
+# run-state.sh's header documents the verb and every exit code
+rsh="$(sed -n '1,/^set -euo/p' "$P/jira/scripts/run-state.sh")"
+assert_contains "$rsh" 'run-state.sh cleanup-plan <plan>' "run-state.sh's usage names cleanup-plan"
+assert_contains "$rsh" '# cleanup-plan: 0 done; 1 git worktree remove failed; 2 bad input or refused (nothing done); 10 another session' "run-state.sh's exit codes name cleanup-plan's"
+assert_contains "$rsh" 'LEGACY(1.13/1.14): a legacy-mode plan (its branch checked out in the main checkout) skips 2 and 3' "the header tags cleanup-plan's legacy mode"
+assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan's legacy branch is tagged"
+assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh or tree-lib.sh (outside comments)"
+assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
+
+t "parallel builds S5 (1.16.0): standalone implement-prd passes on claim's not-git-ignored warning once"
+assert_contains "$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")" 'If it warns "plans/<ID>/ is not git-ignored", pass the warning on once, in this run'"'"'s first report, and go on.' "implement-prd relays the warning"
+assert_contains "$(sed -n '1,/^set -euo/p' "$SHARED/plan-state.sh")" '# claim: a new build claim prints "warn: plans/<ID>/ is not git-ignored; …" on stderr (1.16.0)' "plan-state.sh's header documents the warning"
+
+t "1.16.0: no \${N:?} argument check in a script that sources plan-lib.sh (bash 3.2's EXIT trap makes it exit 0)"
+for f in $(grep -lE 'plan-lib\.sh"|claim-lib\.sh"' "$P"/jira/scripts/*.sh "$SHARED"/*.sh); do
+  case "$f" in */plan-lib.sh|*/claim-lib.sh) continue ;; esac
+  hits="$(grep -nE '^[^#]*\$\{[0-9]+:\?' "$f" || true)"
+  assert_eq "$hits" "" "$(basename "$f") uses an explicit die 2, not \${N:?}"
+done
+
 t "1.14.1: the EXIT trap's temp variables are never declared local without a value; the guide says the file is data"
 # plan-lib.sh's EXIT trap reads $otmp and $btmp under set -u. A bare `local otmp` in a function leaves
 # the variable unset while a die inside it runs the trap, which then aborts ("unbound variable") and
@@ -1468,4 +1558,41 @@ assert_eq "$hits" "" "a bare local otmp or btmp (write otmp=\"\")"
 assert_eq "$(grep -cE '^[[:space:]]*local[^;#]*[[:space:]]otmp=""' "$SHARED/claim-lib.sh")" "3" "the three claim-lib writers that set otmp late start it empty"
 assert_contains "$(cat "$P/jira/README.md")" 'The file is data. Never `source` it (or `.` it) in a shell, and never `include` it from a Makefile:' "the Jira guide says the test env file is never sourced"
 assert_contains "$(cat "$P/jira/README.md")" 'Never put credentials in `TEST_ENV`.' "the Jira guide says no credentials in TEST_ENV"
+
+t "1.16.0 (S4 Task 3): claim and test-env hardening"
+sl="$(cat "$SHARED/session-lib.sh")"; cl="$(cat "$SHARED/claim-lib.sh")"
+# D6: CLAUDE_PID is used only through the trust check; the test opt-in is the only bypass.
+assert_contains "$sl" 'if asdlc_pid_lstart "$CLAUDE_PID" >/dev/null && asdlc_pid_trusted "$CLAUDE_PID"; then' "D6: asdlc_session_pid trusts CLAUDE_PID only through asdlc_pid_trusted"
+assert_contains "$sl" '[ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ] || return 0' "D6: the test opt-in bypasses the check"
+assert_contains "$sl" '[ "$(asdlc_pid_comm "$1")" != claude ] || return 0' "D6: a claude process is trusted (the literal name, not ASDLC_SESSION_COMM)"
+assert_eq "$(grep -c 'ASDLC_SESSION_COMM' "$SHARED/session-lib.sh")" "3" "ASDLC_SESSION_COMM is read in the ancestor walk only (plus two header lines)"
+# The machine id: hashed with the fixed prefix and truncated to 32; a record never holds the raw id.
+assert_contains "$sl" "printf 'asdlc-machine:%s' \"\$1\" | sha256sum" "machine_h: sha256 of asdlc-machine:<id>"
+assert_contains "$sl" 'printf '"'"'%s\n'"'"' "${h:0:32}"' "machine_h: 32 hex digits"
+assert_contains "$cl" "printf 'machine_h: %s\\n' \"\$ME_MACHINE_H\"" "claim_record writes machine_h"
+assert_eq "$(grep -cE "printf '[^']*machine: " "$SHARED/claim-lib.sh")" "0" "claim-lib never writes the raw machine key"
+assert_contains "$(cat "$P/README.md")" 'the record keeps only `machine_h`' "the README data bullet documents machine_h"
+# D10 and the arch MINORs.
+assert_eq "$(grep -c 'claim_seize_owner' "$SHARED/claim-lib.sh")" "0" "D10: the move-aside seize is gone"
+assert_contains "$cl" 'if ! claim_put_owner "$otmp"; then rm -f "$otmp"; otmp=""; return 1; fi' "D10: takeover and reap rename over the owner"
+assert_eq "$(grep -c 'claim_put_owner "$otmp"' "$SHARED/claim-lib.sh")" "2" "D10: both claim_takeover and claim_reap use claim_put_owner"
+assert_contains "$cl" '  mv -f "$nxt" "$CL_DIR/owner" 2>/dev/null' "D10: one rename replaces the owner"
+assert_eq "$(grep -rn 'claim_set_port' "$P/scripts" "$P/jira/scripts" "$P/commands" "$P/agents" || true)" "" "claim_set_port is gone, and nothing calls it"
+assert_eq "$(grep -c 'claim_keep "\$#"' "$SHARED/claim-lib.sh")" "0" "claim_keep no longer takes an argument count"
+assert_eq "$(grep -c 'claim_keep "keep=\$keep"' "$SHARED/claim-lib.sh")" "2" "claim_keep keep=0|1 in claim_write and claim_takeover"
+# test-env: the probe gate, clear's tracked-file refusal, the library move.
+te="$(cat "$SHARED/test-env.sh")"
+assert_contains "$te" 'if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ]; then
+    echo "warn: ASDLC_PORT_PROBE is a test seam' "ASDLC_PORT_PROBE is gated by ASDLC_TEST_FIXTURE_CHECK=1"
+assert_eq "$(sed -n '/^  clear)$/,/^    ;;$/p' "$SHARED/test-env.sh" | grep -c 'ls-files --error-unmatch -- .asdlc/test.env')" "1" "clear refuses a tracked file"
+for fn in asdlc_test_env_check asdlc_test_env_lines asdlc_test_env_refs; do
+  assert_eq "$(grep -c "^$fn() {" "$SHARED/test-env-lib.sh")" "1" "$fn is defined in test-env-lib.sh"
+  assert_eq "$(grep -rl "^$fn() {" "$P" | wc -l | tr -d ' ')" "1" "$fn is defined nowhere else"
+done
+assert_eq "$(grep -c '^\. "$ASDLC_SHARED_SCRIPTS/test-env-lib.sh"' "$P/jira/scripts/lib.sh")" "1" "lib.sh sources test-env-lib.sh"
+assert_contains "$(cat "$P/jira/scripts/lib.sh")" 'REVIEW_SECURITY_CONTENT REVIEW_QUEUE_MAX JIRA_TRANSPORT BB_TRANSPORT TEST_ENV' "lib.sh keeps TEST_ENV in the allowlist"
+assert_contains "$(cat "$P/jira/scripts/lib.sh")" '  TEST_ENV=""' "lib.sh keeps TEST_ENV's empty default"
+assert_not_contains "$(head -n1 "$SHARED/test-env-lib.sh")" "#!" "test-env-lib.sh is sourced, not run"
+assert_contains "$(cat "$SHARED/test-env-lib.sh")" 'case "/$f/" in */node_modules/*) continue ;; esac' "asdlc_test_env_refs skips node_modules"
+assert_contains "$(cat "$SHARED/test-env-lib.sh")" '[ -f "$tree/$f" ] && [ ! -L "$tree/$f" ] || continue' "asdlc_test_env_refs skips symbolic links"
 finish

@@ -56,6 +56,8 @@
 # (none, mine, live, resumable, dead, other-host, unknown) are defined once, in claim-lib.sh's header.
 # Identity comes from session-lib.sh and only from this script's own environment, never from
 # arguments. claimed prints unknown as "live unknown unknown", and resumable as "dead <label>".
+# claim: a new build claim prints "warn: plans/<ID>/ is not git-ignored; …" on stderr (1.16.0) when
+# git check-ignore says so, and still exits 0.
 # claim: free -> take it; mine -> no-op (a different purpose is rewritten in place); live, other-host
 # or unknown -> exit 10, naming the holder; dead -> take it over and print "took over a dead claim
 # from <label>", except when the dead record carries this session's id (a resumed session: same
@@ -125,7 +127,10 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/claim-lib.sh"     # sources session-lib.sh
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
-cmd="${1:?usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ...}"
+# Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
+# (1.16.0 fix: `check` with no plan exited 0, RUNNABLE). The same holds for every argument below.
+[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
+cmd="$1"
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
 # not known dead (mine, live, or on another host). Read-only. Used by the review cap
@@ -206,7 +211,8 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
   printf '%s\n' "$fb_hit"
   exit 0
 fi
-plan="${2:?plan file or ticket id required}"
+[ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "plan file or ticket id required"
+plan="$2"
 # A bare ID (no '/', not ending .md) means ./plans/<ID>.plan.md; it must look like a ticket id.
 case "$plan" in
   */*|*.md) ;;
@@ -247,6 +253,10 @@ case "$cmd" in
       if mkdir "$CL_DIR" 2>/dev/null; then
         claim_write "$cl_purpose"
         echo "claimed $CL_ID for $cl_purpose as $ME_LABEL"
+        # 1.16.0: a new build claim warns once when plans/<ID>/ is not git-ignored (check-ignore exit 1;
+        # 128, no repo, says nothing): the claim record and the test env file's keys are kept there.
+        cl_rc=0; [ "$cl_purpose" != build ] || git -C "$CL_PARENT" check-ignore -q .run.lock 2>/dev/null || cl_rc=$?
+        [ "$cl_rc" != 1 ] || echo "warn: plans/$CL_ID/ is not git-ignored; it holds this session's claim record (session id, host name) and per-run keys: add plans/*/ to .gitignore" >&2
         exit 0
       fi
       claim_state
@@ -389,7 +399,8 @@ case "$cmd" in
     exit "$STATE_CODE"
     ;;
   set)
-    field="${3:?field required (status|branch|pr)}"; val="${4-}"
+    [ "$#" -ge 3 ] && [ -n "$3" ] || die 2 "field required (status|branch|pr)"
+    field="$3"; val="${4-}"
     case "$field" in
       status|branch|pr) ;;
       slice) die 2 "refusing: slice is changed only by run-state.sh next-slice, once the slice's PR is merged" ;;
@@ -450,7 +461,7 @@ case "$cmd" in
         else echo "warn: the claim on $CL_ID changed while releasing it; left in place" >&2; fi ;;
     esac
     ;;
-  get) hdr_get "$plan" "${3:?field required}" ;;
+  get) [ "$#" -ge 3 ] && [ -n "$3" ] || die 2 "field required"; hdr_get "$plan" "$3" ;;
   slice)
     [ -f "$plan" ] || die 2 "no such plan: $plan"
     has_block "$plan" || die 16 "no header block in $plan — run 'plan-state.sh stamp' first"

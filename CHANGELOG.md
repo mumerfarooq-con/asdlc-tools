@@ -4,6 +4,55 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.16.0] - 2026-12-17
+
+Cleanup and hardening for parallel builds, the last release of the parallel-builds work (issue #21, 1.13.0 to 1.16.0). After a merge, a plan's worktree, links, test env file and dead claim are cleaned up in one step; `gc` lists what crashed builds left behind; an optional edit guard catches an agent that writes to the main checkout; claims keep only a hashed machine id.
+
+### Cleanup and leftovers
+
+- **`run-state.sh cleanup-plan <plan>`**, which `/asdlc:merged` runs after the ticket step and before it deletes the branch. In order, it clears the plan's test env file, removes the plan's `WORKTREE_LINKS` links and then its worktree only when clean (`git worktree remove`, never `--force`; the branch is kept for `/asdlc:merged`), reaps a dead claim on the plan, and prints the test database names the run used (`test database to drop: <name>`, `test database suffix: <suffix>`). asdlc never drops a database: `/asdlc:merged` lists them "to drop by hand". Exit 12 when something was kept (a worktree with changes, a real file at a link path, a test env file it could not clear); 10, with nothing done, when another session holds the plan; 2 for a plan that is not `done` or `waiting`, or a call from inside the plan's worktree.
+- **`run-state.sh gc`**, read-only and pre-approvable as the exact rule `run-state.sh gc`. One line per finding: `orphan-worktree`, `dirty-worktree`, `dead-claim`, `other-host-claim` (a plan claim, or a run registration as `run:<session>`), `stale-run`, `tmp-file` (plan and test env temp files older than 10 minutes) and `env-file-orphan`. It exits 0 and removes nothing. `/asdlc:merged` shows its findings.
+- **`run-state.sh gc --remove <kind> <target>`**, for a human only: no command runs it and no rule pre-approves it (a hygiene test pins that). It judges the finding again and removes exactly that one; a worktree only when it is clean and an orphan (12 when it has changes).
+- **`run-state.sh force-unlock --other-host`** (D5) also removes other machines' run registrations. Another machine's plan claim goes with `plan-state.sh force-release` or `gc --remove other-host-claim <ID>`. Only once you are sure that machine's session has finished.
+- `/asdlc:merged` no longer removes a worktree or clears a test env file itself, and never drops a database; switching the main checkout to the merged branch is for legacy (1.13 and 1.14) plans only.
+
+### Edit guard (optional)
+
+- **`EDIT_GUARD=on`** in `.asdlc/jira.conf` (default `off`) turns on a PreToolUse hook on Edit, Write, MultiEdit and NotebookEdit. While this session holds a live build claim in a plan worktree, a write to a file of the main checkout outside `plans/`, `prds/` and that worktree is refused, and the message names the worktree. Paths are resolved physically, so a write through a `WORKTREE_LINKS` link is refused too. Other sessions, legacy builds and paths outside the repository are never affected, and on any error of its own the hook lets the edit through with a warning. The drift check stays the required check.
+
+### Claims and sessions
+
+- **Hashed machine id.** A claim or run registration now records `machine_h`, the first 32 hex digits of the SHA-256 of `asdlc-machine:` and the machine id, never the raw id. Records written by 1.14 and 1.15 (`machine`) are still read and compared by the raw id, and a rewrite replaces it.
+- **`CLAUDE_PID` is trusted only when it can name this session** (D6): it must be an ancestor of the script's process, or a `claude` process. Otherwise the session is found by walking up to the nearest `claude` ancestor.
+- **No owner-absent window in a takeover** (D10): a takeover writes the new record and renames it over the old one after the compare, so a reader never sees a claim without an owner.
+- **`stage` needs the build claim.** `run-state.sh stage` exits 10, with nothing staged, when this session does not hold the plan's build claim.
+- **A new build claim warns when `plans/<ID>/` is not git-ignored.** `plan-state.sh claim <plan> build` prints `warn: plans/<ID>/ is not git-ignored; …` on stderr (exit 0): the claim record and per-run keys live there. Standalone `/asdlc:implement-prd` passes it on once.
+- The claim API: `claim_keep` takes a named argument (`keep=0|1`), and the deprecated `claim_set_port` is gone (use `claim_set_fields <plan> port=<n>`).
+
+### Test env file
+
+- `ASDLC_PORT_PROBE` is a test seam again: it is honoured only with `ASDLC_TEST_FIXTURE_CHECK=1`.
+- `test-env.sh clear` refuses a tracked `.asdlc/test.env`, as `write` did.
+- The check for test settings that read the env file skips symbolic links and `node_modules`.
+- The test-env checks moved from the Jira `lib.sh` into `scripts/test-env-lib.sh`; the `TEST_ENV` key and its default stay in `lib.sh`.
+
+### Worktrees
+
+- **`WORKTREE_LINKS` containment.** A link target that is itself a symbolic link resolving outside the repository is refused.
+- **The legacy move-out** (a 1.13 or 1.14 plan moving from the main checkout into its worktree) refuses when it would overwrite an ignored file.
+- The plan worktree code moved out of `run-state.sh` into `scripts/tree-lib.sh`; every verb and its output are unchanged, and `tree_of_plan` is the one source of a plan's tree.
+- Every legacy and migration site is tagged `# LEGACY(1.13/1.14):`. They go in 2.0, or once no 1.13 or 1.14 plan can still be in flight.
+
+### Fixed
+
+- **A missing argument exited 0 under macOS's bash 3.2** in `plan-state.sh` and `run-state.sh`: `plan-lib.sh`'s EXIT trap turned the `${1:?}` failure into success, so `plan-state.sh check` with no plan exited 0, which means RUNNABLE. Both now exit 2 with a usage line, under every bash. A hygiene test keeps `${N:?}` out of scripts that source `plan-lib.sh`.
+- `run-state.sh main-status`'s header now says it exits 2 outside a git checkout, as it does.
+
+### Docs
+
+- README: the *Parallel builds* section covers cleanup, `gc`, the edit guard, legacy builds (a legacy build changes the main checkout, so other sessions' drift checks stop: finish legacy plans first) and containers that share one `/etc/machine-id`.
+- The Jira guide has an **exit-code table for every script** (D14), and documents `cleanup-plan`, `gc`, `gc --remove`, `force-unlock --other-host` and the edit guard.
+
 ## [1.15.0] - 2026-12-14
 
 Parallel builds. Two or more Claude Code sessions, each started in the repo's main checkout, can build different approved plans at the same time. Each build has its own git worktree, branch, test env file and port; the plans, claims and config stay in the main checkout, which is never switched.

@@ -4,6 +4,9 @@
 # CLAUDE_PID and CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); session B is a "holder"
 # process (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`. The port
 # probe is a stub (ASDLC_PORT_PROBE) that reads the busy ports from a file: no listener, no network.
+# Both seams need the test opt-in ASDLC_TEST_FIXTURE_CHECK=1 since 1.16.0 (the probe gate, and D6:
+# CLAUDE_PID is trusted only as an ancestor or a claude process, and B's holder is neither), so it is
+# exported for the whole file; the cases that test the gates unset it.
 . "$(dirname "$0")/helpers.sh"
 TE="$SHARED/test-env.sh"; PS="$SHARED/plan-state.sh"; SETUP="$S/jira-setup.sh"
 # Run the scripts under the bash running this test, so a /bin/bash (3.2) run covers them too.
@@ -43,7 +46,7 @@ fi
 grep -qx "$1" "$d/busy" 2>/dev/null
 EOF
 chmod +x "$TOOLS/probe"; : > "$TOOLS/busy"
-export ASDLC_PORT_PROBE="$TOOLS/probe"
+export ASDLC_PORT_PROBE="$TOOLS/probe" ASDLC_TEST_FIXTURE_CHECK=1
 
 as_a() { CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
 as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
@@ -65,12 +68,12 @@ nextp() { echo $((8100 + ($1 - 8100 + 1) % 800)); }
 rec_save() { cp "plans/$1/.run.lock/owner" "$TOOLS/$1.owner.saved"; }      # <ID>
 rec_restore() { cp "$TOOLS/$1.owner.saved" "plans/$1/.run.lock/owner"; }  # <ID>
 # Another machine: both the machine id and the host name differ (D5 judges by machine id when both
-# sides have one, else by host name), so the claim is other-host on any reader. A record with no
-# machine line gains one.
+# sides have one of the same kind, else by host name), so the claim is other-host on any reader. A
+# record with no machine_h line gains one (1.16.0: the hashed id; the raw machine is no longer written).
 rec_other_host() {  # <ID>
   rec_set "$1" host other-host.example
-  if grep -q '^machine: ' "plans/$1/.run.lock/owner"; then rec_set "$1" machine OTHER-MACHINE-0001
-  else rec_add "$1" "machine: OTHER-MACHINE-0001"; fi
+  if grep -q '^machine_h: ' "plans/$1/.run.lock/owner"; then rec_set "$1" machine_h 0123456789abcdef0123456789abcdef
+  else rec_add "$1" "machine_h: 0123456789abcdef0123456789abcdef"; fi
 }
 ENVF=".asdlc/test.env"
 excl_count() { grep -cx '.asdlc/test.env' "$1" 2>/dev/null || true; }
@@ -359,6 +362,23 @@ assert_eq "$CODE" "0" "exit"; assert_contains "$ERR" "ASDLC_PORT_PROBE is not an
 assert_eq "$(cat "$TOOLS/probe.log")" "" "the stub was not run"
 chmod +x "$TOOLS/probe"
 
+t "the probe seam is honoured only with ASDLC_TEST_FIXTURE_CHECK=1 (1.16.0)"
+: > "$TOOLS/probe.log"
+run as_a env -u ASDLC_TEST_FIXTURE_CHECK "$BASH" "$TE" write E3
+assert_eq "$CODE" "0" "exit"
+assert_contains "$ERR" "ASDLC_PORT_PROBE is a test seam, honoured only with ASDLC_TEST_FIXTURE_CHECK=1" "a warning says so"
+assert_eq "$(cat "$TOOLS/probe.log")" "" "the stub was not run: the built-in probe was"
+: > "$TOOLS/probe.log"
+run as_a te_ write E3; assert_eq "$CODE" "0" "with the opt-in"
+assert_not_contains "$ERR" "test seam" "no warning"
+[ -s "$TOOLS/probe.log" ] && ok || nok "the stub was run with the opt-in"
+run as_a env -u ASDLC_TEST_FIXTURE_CHECK "$BASH" "$TE" show
+assert_eq "$CODE/$ERR" "0/" "show: no probe warning (run-state.sh reads clear's combined output)"
+run as_a env -u ASDLC_TEST_FIXTURE_CHECK "$BASH" "$TE" clear
+assert_eq "$CODE/$ERR" "0/" "clear: no probe warning either"
+assert_contains "$OUT" "cleared " "clear's output starts with cleared"
+run as_a te_ write E3; assert_eq "$CODE" "0" "written again"
+
 t "symbolic links are refused: the file, .asdlc, the exclude file"
 rm -f "$ENVF"; echo keep > "$TOOLS/target"; ln -s "$TOOLS/target" "$ENVF"
 for c in "write E3" "clear" "show"; do
@@ -394,10 +414,17 @@ ASDLC_TEST_DB_SUFFIX=_e3
 ASDLC_TEST_PORT=$P3" "three lines"
 mv "$TOOLS/conf.away" .asdlc/jira.conf
 
-t "a tracked .asdlc/test.env is refused"
+t "a tracked .asdlc/test.env is refused: write never replaces it, clear never removes it (1.16.0)"
 git add -f .asdlc/test.env
-run as_a te_ write E3; assert_eq "$CODE" "2" "exit"; assert_contains "$ERR" "tracked"
+cp "$ENVF" "$TOOLS/tracked.before"
+run as_a te_ write E3; assert_eq "$CODE" "2" "write: exit"; assert_contains "$ERR" "tracked"
+run as_a te_ clear; assert_eq "$CODE" "2" "clear: exit"; assert_contains "$ERR" "is tracked in git"
+cmp -s "$ENVF" "$TOOLS/tracked.before" && ok || nok "clear changed or removed the tracked file"
+run as_a te_ clear E3; assert_eq "$CODE" "2" "clear <plan>: exit"
+[ -f "$ENVF" ] && ok || nok "clear <plan> removed the tracked file"
 git rm -q --cached .asdlc/test.env
+run as_a te_ clear; assert_eq "$CODE" "0" "untracked again: clear removes it"
+run as_a te_ write E3; assert_eq "$CODE" "0" "and write writes it again"
 
 t "--tree: a linked worktree of this repository; any other tree is refused"
 git commit -q --allow-empty -m init
@@ -609,6 +636,31 @@ rm -f notes.py README.md
 mkdir -p node_modules/x; echo 'ASDLC_TEST_PORT' > node_modules/x/package.json; printf 'node_modules/\n' > .gitignore
 run as_a te_ write W1; assert_contains "$OUT" "warn:" "an ignored directory is not read"
 rm -rf node_modules .gitignore
+# 1.16.0: a node_modules directory is never read, even when nothing ignores it, at any depth.
+for f in node_modules/x/package.json web/node_modules/y/jest.setup.js node_modules/conftest.py; do
+  mkdir -p "$(dirname "$f")"; echo 'ASDLC_TEST_PORT .asdlc/test.env' > "$f"
+  run as_a te_ write W1; assert_contains "$OUT" "warn:" "an unignored node_modules is not read ($f)"
+  run bash -c ". '$S/lib.sh'; asdlc_test_env_refs '$SB'"; assert_eq "$CODE/$OUT" "1/" "asdlc_test_env_refs skips $f"
+  rm -rf node_modules web
+done
+# 1.16.0: a symbolic link is never followed, as a settings file or as a directory on the way to one.
+echo 'p = ".asdlc/test.env"' > "$TOOLS/outside.py"
+mkdir -p "$TOOLS/outside-tests"; echo 'p = ".asdlc/test.env"' > "$TOOLS/outside-tests/env.py"
+ln -s "$TOOLS/outside.py" conftest.py
+mkdir -p config/settings; ln -s "$TOOLS/outside.py" config/settings/test.py
+ln -s "$TOOLS/outside.py" .env.test
+ln -s "$TOOLS/outside-tests" tests
+run as_a te_ write W1; assert_contains "$OUT" "warn:" "linked settings files are not read"
+run bash -c ". '$S/lib.sh'; asdlc_test_env_refs '$SB'"; assert_eq "$CODE/$OUT" "1/" "asdlc_test_env_refs skips every link"
+git add conftest.py config/settings/test.py tests
+run bash -c ". '$S/lib.sh'; asdlc_test_env_refs '$SB'"; assert_eq "$CODE/$OUT" "1/" "tracked links too"
+git rm -rq --cached conftest.py config/settings/test.py tests
+rm -rf conftest.py config .env.test tests
+mkdir -p tests/real; echo 'p = ".asdlc/test.env"' > tests/real/env.py; git add tests/real/env.py
+run bash -c ". '$S/lib.sh'; asdlc_test_env_refs '$SB'"; assert_eq "$CODE/$OUT" "0/tests/real/env.py" "a tracked file, not linked: named"
+mv tests/real "$TOOLS/real-moved"; ln -s "$TOOLS/real-moved" tests/real   # git still lists tests/real/env.py
+run bash -c ". '$S/lib.sh'; asdlc_test_env_refs '$SB'"; assert_eq "$CODE/$OUT" "1/" "the tracked file under a directory swapped for a link: skipped"
+git rm -rq --cached tests; rm -rf tests
 echo 'TEST_ENV=DB=t{suffix}' >> .asdlc/jira.conf
 run as_a te_ write W1; assert_not_contains "$OUT" "warn:" "no warning with TEST_ENV set"
 
