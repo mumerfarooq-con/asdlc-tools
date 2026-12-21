@@ -189,14 +189,28 @@ awk '$1 == "host:" {print "host: elsewhere.example"; next} $1 == "machine:" {nex
   plans/L1/.run.lock/owner > "$SB/o.t" && mv "$SB/o.t" plans/L1/.run.lock/owner
 before="$(snap)"
 run as_a rs_ cleanup-plan L1; assert_eq "$CODE" "10" "other-host"; assert_eq "$(snap)" "$before" "nothing done"
-t "this session's own claim is kept; the rest goes"
+t "this session's own claim: kept while its worktree is, released once the worktree is gone; the edit guard then lets the main checkout be written"
+# The guard as Claude Code runs it, with EDIT_GUARD=on: exit 2 refuses the write.
+guard_() {  # <path>
+  printf '{"session_id":"%s","cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s","content":"x"}}' "$SID_A" "$SB" "$1" \
+    | CLAUDE_PROJECT_DIR="$SB" "$BASH" "$ROOT/plugins/asdlc/hooks/edit-guard.sh"
+}
 built as_a M1 env; WT="$W/M1"
+echo "EDIT_GUARD=on" >> .asdlc/jira.conf
+echo wip >> "$WT/README"
 run as_a rs_ cleanup-plan M1
-assert_eq "$CODE" "0" "exit"
-has_line "$OUT" "kept claim M1: this session holds it"; has_line "$OUT" "removed worktree $WT (branch $(ps_ get plans/M1.plan.md branch) kept)"
+assert_eq "$CODE" "12" "dirty: exit"
+has_line "$OUT" "kept claim M1: this session holds it (plan-state.sh release M1 ends it)" "a kept worktree keeps the claim"
 has_line "$OUT" "cleared $WT/.asdlc/test.env (M1)"
-[ -d plans/M1/.run.lock ] && ok || nok "this session's claim went"
-as_a ps_ release M1 >/dev/null
+[ -d plans/M1/.run.lock ] && ok || nok "the claim went while its worktree is kept"
+run as_a guard_ "$SB/README"; assert_eq "$CODE" "2" "the guard still sends this build to its worktree"
+git -C "$WT" checkout -q -- README
+run as_a rs_ cleanup-plan M1
+assert_eq "$CODE" "0" "clean: exit"
+has_line "$OUT" "removed worktree $WT (branch $(ps_ get plans/M1.plan.md branch) kept)"
+has_line "$OUT" "released claim M1: this session held it, and its worktree $WT is gone"
+[ ! -e plans/M1/.run.lock ] && ok || nok "the claim is still there after its worktree went"
+run as_a guard_ "$SB/README"; assert_eq "$CODE/$ERR" "0/" "the guard allows the main checkout again"
 
 t "LEGACY(1.13/1.14): legacy mode skips the worktree steps; the env file is cleared; the main checkout stays on its branch"
 cu_sandbox

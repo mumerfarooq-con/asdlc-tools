@@ -432,7 +432,8 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
 - **Cleanup.** After a merge, `/asdlc:merged` runs `run-state.sh cleanup-plan <plan>` from the main
   checkout (1.16.0). In order, it clears the plan's test env file, removes the plan's `WORKTREE_LINKS`
   links and then its worktree, only when the worktree is clean (`git worktree remove`, never `--force`;
-  the branch stays for `/asdlc:merged` to delete), reaps a dead claim on the plan, and prints the test
+  the branch stays for `/asdlc:merged` to delete), reaps a dead claim on the plan, releases this
+  session's own claim once its worktree is gone (so the edit guard stops naming it), and prints the test
   database names the run used (`test database to drop: <name>`, then `test database suffix: <suffix>`).
   asdlc never drops a database: `/asdlc:merged` lists them for you to drop by hand. A worktree with
   changes, a real file where a link should be, or a test env file it could not clear is kept (exit 12),
@@ -448,7 +449,8 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   removes nothing and exits 0. `/asdlc:merged` shows its findings.
 - **Removing a leftover: `run-state.sh gc --remove <kind> <target>`.** You run it yourself; no command
   runs or pre-approves it. It judges the finding again and removes exactly that one: a worktree only
-  when it is clean and an orphan (exit 12 when it has changes), a claim or registration through the same
+  when it is clean and an orphan (exit 12 when it has changes; exit 10 while another session holds its
+  plan; exit 2 when you run it from inside that worktree), a claim or registration through the same
   compare-and-remove as a takeover, a temp file, an orphan env file. Anything else is refused (exit 2)
   and nothing is removed. Remove an `other-host-claim` only once you are sure that machine's session
   has finished: asdlc cannot see a process on another machine.
@@ -458,8 +460,10 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   and that worktree is refused, and the message names the worktree. The path is resolved physically,
   so a write through a `WORKTREE_LINKS` link (which points into the main checkout) is refused too:
   change a linked `.env` from the main checkout, not through a build. With the guard off (the
-  default), no build claim, or a legacy build, it allows everything; another session's claim never
-  affects this session. On any error of its own it allows the edit with a warning on stderr. The drift
+  default), no build claim in a plan worktree, or a legacy build, it allows everything; a build claim
+  with no worktree recorded yet does not lift the guard of another one that has one, and another
+  session's claim never affects this session. A claim whose worktree was removed still guards; the
+  message then says to run `plan-state.sh release <ID>` if that build is over. On any error of its own it allows the edit with a warning on stderr. The drift
   check stays the required check; the guard catches a slip before the drift check has to stop the build.
 - **Legacy builds and the drift check.** A legacy build changes the main checkout, so every other
   session's drift check sees its changes and stops that session's build. Finish or commit plans
@@ -881,7 +885,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `run-state.sh main-status` | `0` printed; `1` git failed; `2` usage, or not in a git checkout |
 | `run-state.sh stage <plan> -- <path>…` | `0` staged; `1` the plan has no worktree now, or git add failed; `2` nothing staged: no path, a bad path, no such plan, bad recorded branch; `10` this session does not hold the plan's build claim, nothing staged |
 | `run-state.sh gc` | `0` listed (with or without findings); `1` git could not list the worktrees; `2` usage, symlinked `plans`/`plans/.runs`, a linked worktree that is not a plan worktree, not in a git checkout |
-| `run-state.sh gc --remove <kind> <target>` | `0` removed; `1` git worktree remove failed; `2` refused, nothing removed: unknown kind, bad target, or no longer that finding; `12` the worktree has changes, nothing removed |
+| `run-state.sh gc --remove <kind> <target>` | `0` removed; `1` git worktree remove failed; `2` refused, nothing removed: unknown kind, bad target, no longer that finding, or called from inside the worktree; `10` another session holds the worktree's plan, nothing removed; `12` the worktree has changes, nothing removed |
 | `run-state.sh cleanup-plan <plan>` | `0` done; `1` git worktree remove failed; `2` refused, nothing done: usage, no such plan, not done or waiting, bad recorded branch, called from inside the plan's worktree; `10` another session holds the claim (nothing done, or the worktree kept if it was taken meanwhile); `12` something was kept: the worktree (changes, or a real file at a `WORKTREE_LINKS` path) or a test env file not cleared |
 | `run-state.sh next-slice <plan>` | `0` moved to the next slice (approved); `2` refused, plan untouched: not WAITING, no later slice, `BB_WORKSPACE`/`BB_REPO` unset or bad, `--fixtures`/`--conf` without the test opt-in; `10` another session claims the plan live; `11` the approved part changed (re-stamp, re-approve); `16` no header block; `19` the merge is not confirmed (no PR recorded, no token, call failed, not MERGED, another branch's PR) |
 | `run-state.sh` (no or unknown subcommand) | `2` usage |

@@ -21,10 +21,13 @@
 #              carries its parent's session, so the guard covers the build's agents too.
 #
 # It allows everything when: the guard is off (no config, no EDIT_GUARD line, or a value other than
-# on), this session holds no live build claim, any build claim this session holds is not in a plan
-# worktree (a legacy build in the main checkout, tree = <MAIN>; a tree elsewhere; or no tree
-# recorded yet), or the path is outside <MAIN>. Several plan-worktree builds in one session: a write
-# into any of their trees is allowed, and the message names the first.
+# on), this session holds no live build claim, none of its build claims is in a plan worktree, one
+# of them is a legacy build in the main checkout (tree = <MAIN>), or the path is outside <MAIN>. A
+# build claim with no tree recorded yet, or with a tree elsewhere, guards nothing by itself and does
+# not lift the guard of another claim that is in a plan worktree (1.16.0). Several plan-worktree
+# builds in one session: a write into any of their trees is allowed, and the message names the
+# first. A claim whose worktree was removed (cleanup-plan) still guards with its recorded path, and
+# the message then says to run plan-state.sh release <ID> if that build is over.
 #
 # Fast: no config, or no EDIT_GUARD=on, exits before jq, git or any claim is read; no claim
 # directory exits before git. No network, no writes.
@@ -120,8 +123,8 @@ phys_path() {
 }
 under() { [ "$1" = "$2" ] || case "$1" in "$2"/*) return 0 ;; *) return 1 ;; esac; }   # <path> <dir>
 
-# This session's live build claims, one tree per line ("-" for none recorded). A subshell: plan-lib's
-# die and EXIT trap stay in it, and any failure there is a fail-open warning here.
+# This session's live build claims, one "<ID> <tree>" per line (tree "-" when none is recorded). A
+# subshell: plan-lib's die and EXIT trap stay in it, and any failure there is a fail-open warning here.
 if [ -n "$SID" ]; then export CLAUDE_CODE_SESSION_ID="$SID"; fi
 TREES="$(
   cd "$MAIN" || exit 3
@@ -129,22 +132,24 @@ TREES="$(
   . "$HERE/../scripts/claim-lib.sh"
   guard_one() {
     [ "$CL_STATE" = mine ] && [ "$CL_PURPOSE" = build ] || return 0
-    printf '%s\n' "${CL_TREE:--}"
+    printf '%s %s\n' "$CL_ID" "${CL_TREE:--}"
   }
   claim_each guard_one plans
 )" || allow_warn "could not read the build claims"
 [ -n "$TREES" ] || allow
 
-SHOWN=""; ALLOWED=(); rest="$TREES"$'\n'
+SHOWN=""; SHOWN_ID=""; ALLOWED=(); rest="$TREES"$'\n'
 while [ -n "$rest" ]; do   # split with parameter expansion: a here-document needs a writable TMPDIR
   tr="${rest%%$'\n'*}"; rest="${rest#*$'\n'}"
   [ -n "$tr" ] || continue
-  [ "$tr" != - ] || allow                               # no tree recorded yet: not a plan worktree
+  id="${tr%% *}"; tr="${tr#* }"
+  [ "$tr" != - ] || continue                            # no tree recorded yet: guards nothing by itself
   tp="$(phys_path "$tr")" || tp="$(norm_path "$tr")"     # a removed worktree: its recorded path
-  [ "$tp" != "$MAIN" ] || allow                         # a legacy build in the main checkout
-  case "$tp" in "$MAIN"/.worktrees/?*) ;; *) allow ;; esac   # a tree that is not a plan worktree
-  ALLOWED+=("$tp"); [ -n "$SHOWN" ] || SHOWN="$tr"
+  [ "$tp" != "$MAIN" ] || allow                         # a legacy build works in the main checkout
+  case "$tp" in "$MAIN"/.worktrees/?*) ;; *) continue ;; esac   # not a plan worktree: guards nothing
+  ALLOWED+=("$tp"); [ -n "$SHOWN" ] || { SHOWN="$tr"; SHOWN_ID="$id"; }
 done
+[ "${#ALLOWED[@]}" -gt 0 ] || allow                     # no build of this session is in a plan worktree
 
 case "$FP" in
   /*) ;;
@@ -157,4 +162,6 @@ under "$TARGET" "$MAIN/plans" && allow                               # plan stat
 under "$TARGET" "$MAIN/prds" && allow
 for t in ${ALLOWED[@]+"${ALLOWED[@]}"}; do under "$TARGET" "$t" && allow; done     # this build's worktree
 DENY="asdlc edit guard: this build works in $SHOWN; write there, not in the main checkout"
+# The worktree is gone (cleaned up after its PR merged) but the claim still names it: say how to end it.
+[ -d "$SHOWN" ] || DENY="asdlc edit guard: this session's build claim on $SHOWN_ID names the worktree $SHOWN, which no longer exists; if that build is over, run plan-state.sh release $SHOWN_ID, then write again"
 exit 2

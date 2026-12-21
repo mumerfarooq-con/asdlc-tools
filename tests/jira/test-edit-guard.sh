@@ -164,12 +164,20 @@ hook "$MAIN/src/a.txt"; expect_allow "a tree outside .worktrees"
 rec_set K1 tree "$WT"
 mk K4; as_a ps_ claim K4 build >/dev/null; rec_set K4 tree "$MAIN"
 hook "$MAIN/src/a.txt"; expect_allow "one of this session's builds is legacy"
+rec_del K4 tree
+hook "$MAIN/src/a.txt"; expect_deny "a second build with no tree recorded yet does not lift the first one's guard"
+rec_set K4 tree "$OUTSIDE"
+hook "$MAIN/src/a.txt"; expect_deny "nor does a second build whose tree is outside .worktrees"
 rec_set K4 tree "$WT2"
 hook "$WT2/a.txt"; expect_allow "two plan-worktree builds: either tree"
 hook "$MAIN/src/a.txt"; expect_deny "two plan-worktree builds: main is refused, naming the first"
 as_a ps_ release K4 >/dev/null
 rec_set K1 tree "$MAIN/.worktrees/REMOVED"
-hook "$MAIN/src/a.txt"; expect_deny "a removed worktree's recorded path still guards" "$MAIN/.worktrees/REMOVED"
+hook "$MAIN/src/a.txt"
+assert_eq "$CODE" "2" "a removed worktree's recorded path still guards: exit"
+assert_eq "$ERR" "asdlc edit guard: this session's build claim on K1 names the worktree $MAIN/.worktrees/REMOVED, which no longer exists; if that build is over, run plan-state.sh release K1, then write again" \
+  "a removed worktree: the message says how to end the claim"
+hook "$MAIN/.worktrees/REMOVED/x.txt"; expect_allow "a write into the removed worktree's path"
 rec_set K1 tree "$WT"
 
 t "fail open: a malformed input, or a claim that cannot be read, allows with one warning"

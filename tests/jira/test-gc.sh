@@ -148,6 +148,17 @@ git worktree remove "$ELSE"
 run as_a rs_ gc extra; assert_eq "$CODE" "2" "usage"
 
 # ---- gc --remove <kind> <target> (human only) ---------------------------------------------------------
+t "--remove orphan-worktree refuses a clean orphan while another session holds its plan (10), and from inside it (2)"
+as_b ps_ claim D1 build >/dev/null 2>&1 || nok "setup: B claims D1"
+before="$(snap)"
+run as_a rs_ gc --remove orphan-worktree "$W/D1"
+assert_eq "$CODE" "10" "held by B: exit"; assert_contains "$ERR" "claimed by $LABEL_B" "names the holder"
+assert_eq "$(snap)" "$before" "held by B: nothing was removed"
+as_b ps_ release D1 >/dev/null
+before="$(snap)"
+run sh -c 'cd "$1" && shift && exec "$@"' x "$W/D1" "$BASH" "$RS" gc --remove orphan-worktree "$W/D1"
+assert_eq "$CODE" "2" "from inside: exit"; assert_contains "$ERR" "called from inside $W/D1" "says why"
+assert_eq "$(snap)" "$before" "from inside: nothing was removed"
 t "--remove orphan-worktree: a clean orphan goes (git worktree remove); its branch and a linked directory stay"
 mkdir -p "$SB/.venv"; echo keep > "$SB/.venv/lib.txt"; echo '/.venv' >> .git/info/exclude
 ln -s "$SB/.venv" "$W/ORPH/.venv"                          # a WORKTREE_LINKS link into the main checkout
@@ -157,7 +168,10 @@ assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "removed the worktree $W/OR
 assert_not_contains "$(git worktree list --porcelain)" "$W/ORPH"$'\n' "git forgot it"
 assert_eq "$(git branch --list orphan-x | tr -d ' *')" "orphan-x" "its branch is kept"
 assert_eq "$(cat "$SB/.venv/lib.txt")" "keep" "the linked directory in the main checkout is untouched"
-run as_a rs_ gc --remove orphan-worktree "$W/D1"; assert_eq "$CODE" "0" "done and merged: removed"
+as_a ps_ claim D1 build >/dev/null 2>&1 || nok "setup: A claims D1"
+run as_a rs_ gc --remove orphan-worktree "$W/D1"; assert_eq "$CODE" "0" "done and merged, this session's own claim: removed"
+has_line "$OUT" "this session still holds the claim on D1; plan-state.sh release D1 ends it" "says how to end the claim"
+as_a ps_ release D1 >/dev/null
 run as_a rs_ gc --remove orphan-worktree "$W/DET"; assert_eq "$CODE" "0" "detached: removed"
 t "--remove of a dirty worktree is refused (12) under either kind, and nothing changes"
 for k in dirty-worktree orphan-worktree; do

@@ -180,15 +180,19 @@
 # it again; anything else is refused and nothing is removed:
 #   orphan-worktree|dirty-worktree <path>  git worktree remove <path>, never --force, only when the worktree
 #                                      is clean and an orphan; its branch is kept. Dirty: 12. Clean but not an
-#                                      orphan, or not a plan worktree: 2.
+#                                      orphan, or not a plan worktree: 2. Called from inside it: 2. Its plan
+#                                      claimed by another session (live, other host, unknown): 10 (1.16.0,
+#                                      as cleanup-plan). Held by this session: removed, and a line says
+#                                      plan-state.sh release <ID> ends the claim.
 #   dead-claim <ID>                    the dead claim, through claim_reap (a claim taken meanwhile is kept)
 #   other-host-claim <ID>|run:<session>    another machine's plan claim or run registration (D5), through
 #                                      claim_reap: only when that machine's session is finished for certain
 #   stale-run <session>                a dead run registration, through claim_reap
 #   tmp-file <path>                    one temp file of the two forms above, older than 10 minutes
 #   env-file-orphan <tree>             that tree's test env file, still named by no claim
-# Exit 0 removed; 1 git worktree remove failed; 2 usage, an unknown kind, a bad target, or the target is not
-# (or no longer) that finding; 12 the worktree has changes.
+# Exit 0 removed; 1 git worktree remove failed; 2 usage, an unknown kind, a bad target, the target is not
+# (or no longer) that finding, or the worktree holds the caller's directory; 10 another session holds the
+# worktree's plan; 12 the worktree has changes.
 #
 # cleanup-plan <plan> (1.16.0, D-P10) cleans up after a plan's PR merged: /asdlc:merged runs it from the
 # main checkout, after the ticket transition and before it deletes the branch. It may be pre-approved
@@ -217,8 +221,11 @@
 #      LEGACY(1.13/1.14): a legacy-mode plan (its branch checked out in the main checkout) skips 2 and 3:
 #      "legacy mode: ..."; /asdlc:merged switches the main checkout itself.
 #   4. A dead claim on the plan (dead, or this session's own from before a resume) is removed through
-#      claim_reap: "reaped claim <ID> (<label>)". This session's own live claim is kept ("kept claim <ID>:
-#      this session holds it"); another session's live claim stopped the command before step 1.
+#      claim_reap: "reaped claim <ID> (<label>)". This session's own live claim is released when the tree
+#      it records is a removed worktree ("released claim <ID>: this session held it, and its worktree <WT>
+#      is gone"; 1.16.0, so the edit guard stops naming it), else kept ("kept claim <ID>: this session
+#      holds it (plan-state.sh release <ID> ends it)"); another session's live claim stopped the command
+#      before step 1.
 #   5. The derived test database names, for the user to drop (asdlc never drops a database, and no config
 #      key names a command, D-P9): "test database to drop: <name>", one line per TEST_ENV pair whose name
 #      matches *DB*, *DATABASE* or *SCHEMA*, as the env file read in step 1 has it, else the config's
@@ -268,7 +275,8 @@
 # stage: 0 staged; 1 the plan has no worktree now, or git add failed; 2 no path, a bad one, no such plan, or a bad
 # recorded branch (nothing staged); 10 this session does not hold the plan's build claim (nothing staged).
 # gc: 0 listed; 1 git failed; 2 usage or refused. gc --remove: 0 removed; 1 git worktree remove failed; 2 refused
-# (nothing removed); 12 the worktree has changes (nothing removed). force-unlock: 0; 2 usage or refused.
+# (nothing removed); 10 another session holds the worktree's plan (nothing removed); 12 the worktree has changes
+# (nothing removed). force-unlock: 0; 2 usage or refused.
 # cleanup-plan: 0 done; 1 git worktree remove failed; 2 bad input or refused (nothing done); 10 another session
 # holds the plan's claim (nothing done, or the worktree kept when it was taken meanwhile); 12 the worktree or the
 # test env file was kept.
@@ -622,10 +630,13 @@ gc_list() {
 
 # ---- gc --remove <kind> <target> (HUMAN ONLY; see "gc" above) -----------------------------------------
 gc_rm_worktree() {  # <path>
-  local q
+  local q plan
   [ -d "$1" ] && [ ! -L "$1" ] || die 2 "refusing: $1 is not a directory; give the path gc printed"
   case "$1" in /*) ;; *) die 2 "refusing: give the absolute path gc printed, not $1" ;; esac
   q="$(cd "$1" && pwd -P)" || die 2 "refusing: cannot resolve $1"
+  case "${ASDLC_CALLER_PWD:-}/" in
+    "$q"/*) die 2 "refusing: called from inside $q, which this command removes; run it from the main checkout $MAIN — nothing was removed" ;;
+  esac
   GC_WANT="$q"; GC_REF=""; GC_HIT=0
   tree_wt_each gc_wt_find || true      # gc_wt_find stops the walk (status 1) at the match
   [ "$GC_HIT" = 1 ] || die 2 "refusing: $q is not a plan worktree (a worktree of this repository at $MAIN/.worktrees/<id>); gc removes no other directory"
@@ -634,8 +645,16 @@ gc_rm_worktree() {  # <path>
     || die 12 "refusing: $q has uncommitted or untracked changes (git -C $q status); commit, stash or delete them first. Nothing was removed: gc never removes a dirty worktree and never uses --force"
   [ "$TJ_ORPHAN" = 1 ] \
     || die 2 "refusing: $q is not an orphan worktree: $TJ_PLAN records its branch $TJ_BRANCH (and is not done with that branch merged into origin/$TARGET_BRANCH); nothing was removed"
+  if [ -n "$TJ_PLAN" ]; then     # as cleanup-plan: a session that holds the plan may still be in the worktree
+    plan="$TJ_PLAN"; cp_claim
+    [ "$CP_HELD" = 0 ] \
+      || die 10 "refusing: $(basename "$TJ_PLAN" .plan.md) is claimed by $(claim_holder) ($CL_STATE); only that session cleans up its worktree — nothing was removed"
+  fi
   git -C "$MAIN" worktree remove "$q" || die 1 "git worktree remove failed for $q (see above); nothing else was changed"
   echo "removed the worktree $q ($TJ_WHY); its branch ${TJ_BRANCH:-(none: detached)} is kept"
+  if [ -n "$TJ_PLAN" ] && [ "$CL_STATE" = mine ]; then
+    echo "this session still holds the claim on $(basename "$TJ_PLAN" .plan.md); plan-state.sh release $(basename "$TJ_PLAN" .plan.md) ends it"
+  fi
 }
 gc_wt_find() { if [ "$1" = "$GC_WANT" ]; then GC_HIT=1; GC_REF="$2"; return 1; fi; return 0; }
 gc_rm_claim() {  # <dead|other-host> <ID, or run:<session> for other-host>
@@ -903,7 +922,15 @@ cleanup_plan() {
     dead|resumable)
       if claim_reap; then echo "reaped claim $CP_ID (${CL_LABEL:-unknown})"
       else echo "warn: the claim on $CP_ID changed while it was being reaped; it is kept" >&2; fi ;;
-    mine) echo "kept claim $CP_ID: this session holds it" ;;
+    mine)
+      # This session's own build is over once its worktree is gone: a claim left naming a removed tree
+      # would keep the edit guard refusing the main checkout (1.16.0). A legacy build (tree = the main
+      # checkout) or a worktree that was kept keeps it.
+      if [ -n "$CL_TREE" ] && [ "$CL_TREE" != "$MAIN" ] && [ ! -e "$CL_TREE" ]; then
+        claim_remove; echo "released claim $CP_ID: this session held it, and its worktree $CL_TREE is gone"
+      else
+        echo "kept claim $CP_ID: this session holds it (plan-state.sh release $CP_ID ends it)"
+      fi ;;
   esac
 
   # 5. The test database names, for the user to drop by hand.

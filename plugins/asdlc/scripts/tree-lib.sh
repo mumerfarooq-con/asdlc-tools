@@ -2,15 +2,15 @@
 # Plan worktrees (parallel builds, D-P1, D-P2, D-P12): the tree of a plan, the worktree steps of
 # run-state.sh start-branch, tree-path and tree-status, stage's path rules and git add, the drift
 # check's fingerprint (main-status), the worktree half of run-state.sh gc, and the links cleanup-plan
-# removes. Sourced by jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.16.0
-# (architecture SF1): the verbs, their output and their exit codes are unchanged, and run-state.sh's
+# removes. Sourced by jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.16.0, to
+# keep that script readable: the verbs, their output and their exit codes are unchanged, and run-state.sh's
 # header stays their specification ("Plan worktrees", tree-path, main-status, stage, gc, cleanup-plan).
 # The sourcing script owns the shell options and has already sourced jira/scripts/lib.sh (the config:
 # TARGET_BRANCH, ACCESS_RULES_PATH, WORKTREE_LINKS; worktree-lib.sh's asdlc_linked_worktree and
 # asdlc_worktree_list) and plan-lib.sh (die, re_ok, has_eol, sha), and set PS to plan-state.sh. This
 # file refuses to load without them. Written for bash 3.2. Plans are read from ${PLANS:-./plans}.
 #
-# The tree of a plan (architecture SF2). tree_of_plan is the single source of "the tree a plan builds
+# The tree of a plan. tree_of_plan is the single source of "the tree a plan builds
 # in": git's own view, the worktree where the plan's recorded branch is checked out, which must be
 # the plan's worktree <WT> = <MAIN>/.worktrees/<report id> (wt_paths: where start-branch puts it), or
 # <MAIN> itself for a legacy-mode plan. tree-path, tree-status and stage use it, and start-branch's
