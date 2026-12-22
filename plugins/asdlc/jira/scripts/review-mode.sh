@@ -26,8 +26,13 @@
 # "security" instead, with "(capped from council: <reason>)". No other --cap value.
 # Fails closed: if the diff can't be measured (a ref doesn't resolve, git or
 # grep errors, a bad threshold or regex) the answer is "council" with the
-# reason, never "solo" (or "security" under --cap). Exit 2 only when a ref has
-# invalid syntax or --cap is misused.
+# reason, never "solo" (or "security" under --cap).
+# Exit codes: 0 a mode was printed (fail-closed council included); 1 nothing
+# printed on stdout: no base was given and TARGET_BRANCH is empty or unset (no
+# config counts as unset), or --fixtures names no directory; 2 a ref has invalid
+# syntax, --cap is misused, or it was called from a plan worktree whose main
+# checkout it cannot enter. The callers fail closed on any non-zero exit:
+# review-pr's automatic depth reads it as "security", jira-run as "council".
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

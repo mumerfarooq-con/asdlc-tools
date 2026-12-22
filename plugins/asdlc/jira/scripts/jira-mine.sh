@@ -15,6 +15,13 @@
 #   The request is the calling session's own (plans/.mcp/search/<session>/), so two sessions can search
 #   at once; outside a Claude Code session (no CLAUDE_CODE_SESSION_ID, no claude process) both refuse.
 # Shared options: --conf <file> | --fixtures <dir>
+# Exit codes: 0 the list was printed (--mcp-args: the call). 1 a setup or read problem: no config,
+#   JIRA_BASE_URL unset or refused (not https://<host>, a host not allowed), no project key, the
+#   search failed (REST); --mcp-args: the request could not be written (a symbolic link in its path
+#   included); --from-mcp: no open request, a different selection, or no valid capture.
+#   2 refused: an unknown option, no Claude Code session (--mcp-args, --from-mcp), JIRA_TRANSPORT
+#   rest or not valid, a bad ASDLC_JIRA_MCP_SERVER (--mcp-args), or called from a plan worktree
+#   whose main checkout it cannot enter.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

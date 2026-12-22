@@ -20,7 +20,11 @@
 #                                                    (exit 3) when the status is not <target> (compared
 #                                                    case-insensitively; <target> is a status name or an
 #                                                    alias, not a transition name). Closes the request.
-# Exit codes: 0 done, 1 error or no such transition, 3 the status did not change (NOT MOVED).
+# Exit codes: 0 done; 1 error (config, bad key or alias, Jira refused the call, no open request or
+# no valid capture, no session for --from-mcp or --verify-from-mcp) or no such transition;
+# 2 refused: --verify-args with no Claude Code session, --mcp-args passing on jira-context.sh
+# mcp-request's 2 (no session, bad setup, a symbolic link; its 1 passes on too), or called from a
+# plan worktree whose main checkout it cannot enter; 3 the status did not change (NOT MOVED).
 # The REST form is the fallback and gives the same result: after its POST it reads the status
 # back and exits 3 with the same NOT MOVED line when the ticket is not in <target>.
 set -euo pipefail

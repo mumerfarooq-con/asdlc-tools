@@ -85,8 +85,10 @@ mcp_request_open() {  # <dir> <kind> <server> <extra-json>
 }
 
 # Open a ticket request (plans/<KEY>/.mcp/<session>) for <kind> (fetch|check|transition|comment) and
-# print the one call the model may make: {"tool":...,"args":{...}}. Needs JIRA_BASE_URL, the pipeline
-# marker and a session (2 without one). Returns what mcp_request_open does; MCP_WHY says why.
+# print the one call the model may make: {"tool":...,"args":{...}}. Returns 2 (MCP_WHY set) with no
+# session, no usable JIRA_BASE_URL host or a bad server name, else as mcp_request_open (2 a symbolic
+# link, 1 a failed write). It copies PIPELINE_COMMENT_MARKER into the request but does not check it:
+# the caller checks it first (asdlc_need_marker, which exits 1; jira-context.sh mcp-request).
 asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
   local key="$1" kind="$2" ifields="$3" server host extra
   mcp_ticket_slot "$key" || return 2

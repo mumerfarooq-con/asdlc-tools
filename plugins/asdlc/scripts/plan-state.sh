@@ -110,7 +110,8 @@
 # is re-planned); NEEDS_INFO and BLOCKED are likewise set from outside.
 # Exit codes: check = 0 RUNNABLE, 10 PENDING, 11 EDITED, 12 EXECUTING, 13 DONE, 14 FAILED,
 # 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input;
-# 3 = stamp wrote nothing (header not closed, or empty body), or find-branch/find-pr found no plan and ran from a linked
+# 3 = stamp wrote nothing (header not closed, empty body, more than one progress line, a progress line in a plan
+# with no header block, or a progress line not followed by "## Progress"), or find-branch/find-pr found no plan and ran from a linked
 # worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
 # body changed; 16 = no header block; 20 = validate found the plan INVALID (approve exits 20 too,
 # and writes nothing).

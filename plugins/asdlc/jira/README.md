@@ -343,8 +343,13 @@ tool, it is not older than the request, and its content fits (the issue is the r
 valid capture wins; the captures are deleted once read. A request that is missing, unreadable, of
 another kind or expired is refused with the reason on stderr.
 
-**Exit codes.** `jira-context.sh mcp-request` exits 2 for a bad setup, no session or a symbolic link
-and 1 for a failed write; the other openers exit 1 (2 for a bad setup or no session). The `--from-mcp` readers and
+**Exit codes.** `jira-context.sh mcp-request` exits 2 for bad usage, a `JIRA_BASE_URL` that is unset or has no
+usable host, a bad server name, no session or a symbolic link, and 1 for a failed write, a missing config or a bad
+`PIPELINE_COMMENT_MARKER` (empty, blank or more than one line: 1 wherever the marker is read).
+`jira-transition.sh --mcp-args` and `jira-notify.sh --adf` pass its code on. `jira-mine.sh --mcp-args`
+exits 2 for no session, a bad server name or `JIRA_TRANSPORT=rest`, and 1 for the other setup problems
+(`JIRA_BASE_URL` unset or refused, no project key) and a request it could not write, a symbolic link
+included. The `bb` openers: see their rows under [Exit codes](#exit-codes). The `--from-mcp` readers and
 `fetch --source mcp` exit 1 when there is no valid capture; `check` says `UNCHECKED` (21) and never
 changes the plan. The hook always exits 0, except `guard`, which exits 2 to block a call.
 
@@ -844,7 +849,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `bb-pr-comment.sh --mcp-args <pr-id> …` | `0` request opened, prints the call; `2` refused: pr-id not a number, the marker rules above, no session, MCP server or profile not usable |
 | `bb-pr-comment.sh --from-mcp <pr-id>` | `0` posted; `1` no valid capture; `2` pr-id not a number, or no session |
 | `jira-conf.sh [KEY]` | `0` printed; `1` unknown key, or no config |
-| `jira-context.sh fetch <KEY>` | `0` context built, prints its path and counts; `1` the Jira read failed, nothing written; `2` refused, nothing written: bad key or arguments, `JIRA_TRANSPORT` conflicts with `--source`, a plan exists that is not STALE, bad `MAX_IMAGES`/`MAX_IMAGE_MB`, bad saved data; `3` (`--source mcp`) the capture holds only part of the comments: fetch over REST |
+| `jira-context.sh fetch <KEY>` | `0` context built, prints its path and counts; `1` nothing written: the Jira read failed (`--source mcp`: no valid capture), bad `PIPELINE_COMMENT_MARKER`, `JIRA_BASE_URL` unset or refused; `2` refused, nothing written: bad key or arguments, `JIRA_TRANSPORT` conflicts with `--source`, a plan exists that is not STALE, bad `MAX_IMAGES`/`MAX_IMAGE_MB`, bad saved data; `3` (`--source mcp`) the capture holds only part of the comments: fetch over REST |
 | `jira-context.sh build <KEY> --source <s>` | `0` built; `1` `PIPELINE_COMMENT_MARKER` empty or bad; `2` refused: bad arguments, `raw/` missing, from another source or not this ticket, a plan exists that is not STALE, malformed data |
 | `jira-context.sh fingerprint <rawdir>` | `0` prints `sha256:<hex>`; `1` bad `PIPELINE_COMMENT_MARKER`; `2` usage, or malformed data |
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
@@ -852,8 +857,8 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `jira-context.sh transport` | `0` printed; `2` usage, `JIRA_TRANSPORT` not auto/mcp/rest, or a bad `ASDLC_JIRA_MCP_SERVER` |
 | `jira-context.sh mcp-request <KEY> --for …` | `0` request opened, prints the call; `1` request write failed, config missing, or bad `PIPELINE_COMMENT_MARKER`; `2` usage, `JIRA_BASE_URL` unset or no usable host, bad server name, no session, a symbolic link in the path |
 | `jira-mine.sh [selection]` (REST) | `0` prints the ticket list (JSON); `1` config or the search failed; `2` unknown option |
-| `jira-mine.sh --mcp-args <selection>` | `0` request opened, prints the call; `1` config, `JIRA_BASE_URL` host not usable, request write failed; `2` `JIRA_TRANSPORT=rest` or not valid, bad server name, no session, unknown option |
-| `jira-mine.sh --from-mcp <selection>` | `0` prints the ticket list; `1` no open request, a different selection, or no valid capture; `2` no session |
+| `jira-mine.sh --mcp-args <selection>` | `0` request opened, prints the call; `1` a setup problem: no config, `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed), no project key and none given; or the request could not be written (a symbolic link in its path included); `2` `JIRA_TRANSPORT=rest` or not valid, bad server name, no session, unknown option |
+| `jira-mine.sh --from-mcp <selection>` | `0` prints the ticket list; `1` no open request, a different selection, or no valid capture (or a setup problem, as `--mcp-args`); `2` no session, `JIRA_TRANSPORT=rest` or not valid, unknown option |
 | `jira-notify.sh <KEY> [note]` (REST) | `0` watchers added (failures only warn) and comment posted; `1` config, marker, bad key, `NOTIFY_ACCOUNT_IDS` unset, or the comment call failed |
 | `jira-notify.sh --adf <KEY> [note]` | `0` prints the ADF body; otherwise `jira-context.sh mcp-request`'s code (`1` write failed or config; `2` no session or bad setup) |
 | `jira-notify.sh --from-mcp <KEY>` | `0` prints `COMMENT <id>`; `1` no valid capture (check the ticket before posting again) |
@@ -862,13 +867,13 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
 | `jira-setup.sh check` | `0` all checks passed (warnings allowed); `1` at least one `FAIL` line, or no config; `2` in a linked git worktree |
 | `jira-sprints.sh [PROJECT]` | `0` listed; `1` config, no board found, or not a Scrum board |
-| `jira-transition.sh <KEY> <status>` (REST) | `0` moved, or already in that status; `1` error, or no transition to that status (lists the ones available); `3` NOT MOVED: the status read back is not the target |
+| `jira-transition.sh <KEY> <status>` (REST) | `0` moved, or already in that status; `1` error (config, bad key or status alias, Jira refused the call), or no transition to that status (lists the ones available); `3` NOT MOVED: the status read back is not the target |
 | `jira-transition.sh --mcp-args <KEY>` | `0` prints the two read calls; otherwise `jira-context.sh mcp-request`'s code (`1` or `2`) |
-| `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no valid capture, or no transition to the target |
-| `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request; `2` no session |
-| `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no valid capture; `3` NOT MOVED |
+| `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no open request or valid capture (no session included), or no transition to the target |
+| `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
+| `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, no Goal, bad slices, a secret-like string, a symlink, too long |
-| `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` unset, nothing printed; `2` a ref with bad syntax, or `--cap` misused |
+| `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
 | `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` bad key, PR id, sha, hunk, or a symlink |
 | `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id |
@@ -900,7 +905,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `impact-scan.sh <ID> [--reset]` | `0` `impact.md` written; `2` nothing written: usage, bad ID, no `terms.txt`, plugin template missing, bad term, no terms, third pass (use `--reset`), failed search |
 | `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input: no such plan, STALE (re-plan), not pending/needs-info/blocked or a cleanly edited approved plan; `16` no header block; `20` plan INVALID, nothing written |
 | `plan-state.sh check <plan>` | `0` RUNNABLE; `10` PENDING; `11` EDITED; `12` EXECUTING; `13` DONE; `14` FAILED; `15` SKIP (also rejected); `16` MISSING; `17` STALE; `18` NEEDS_INFO; `19` BLOCKED; `21` WAITING; `2` no plan given, or a bad one |
-| `plan-state.sh stamp <plan> [ticket]` | `0` stamped (pending); `2` bad ticket, or malformed fingerprint file; `3` nothing written: header not closed, empty body, or a progress-line problem; `10` another session holds the plan |
+| `plan-state.sh stamp <plan> [ticket]` | `0` stamped (pending); `2` no such plan, bad ticket, or malformed fingerprint file; `3` nothing written: header not closed, empty body, or a progress-line problem (more than one, one in a plan with no header block, or one not followed by `## Progress`); `10` another session holds the plan |
 | `plan-state.sh set <plan> <field> <val>` | `0` set; `2` refused: field not status/branch/pr, bad value, a move not allowed (approved never), `slice` or a fingerprint field; `10` another session holds the plan; `16` no header block |
 | `plan-state.sh reset-executing <plan>` | `0` executing to approved (a dead claim is released); `2` not EXECUTING; `10` another session holds the plan; `11` the approved part changed (re-stamp, re-approve); `16` no header block |
 | `plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]` | `0` logged; `2` bad input: role/verdict pair, task number, note, no such task, no single progress line, no such plan; `10` another session holds the plan; `16` no header block |
@@ -921,7 +926,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `test-env.sh write <plan> [--tree <dir>]` | `0` written, prints `path:`, `key:`, `port:`; `2` refused, file not written: usage, bad plan or tree, bad `TEST_ENV`, symlink, tracked file, a file test-env.sh did not write, a suffix another build uses, no free port, port race lost three times, plan-state.sh failed; `10` this session does not hold the plan's build claim, or the file belongs to another session's live build |
 | `test-env.sh clear [<plan>] [--tree <dir>]` | `0` cleared, nothing to clear, the tree is gone, or the file is another plan's run (left); `2` refused: usage, bad plan or tree, tracked file, a file test-env.sh did not write, symlink, several recorded trees and no plan named; `10` the file belongs to another session's live build (left) |
 | `test-env.sh show [<plan>] [--tree <dir>]` | `0` printed; `1` no file, or the tree is gone; `2` refused (as clear) |
-| `tour-git.sh fetch\|head\|show\|diff\|changed …` | `0` done; `1` `head`: no `origin/<branch>` (fetch first), or `show`: path not in the branch; `2` refused: bad ref, path or sha, or unknown form; other git failures return git's own code (`128` for a missing ref) |
+| `tour-git.sh fetch\|head\|show\|diff\|changed …` | `0` done; `1` `head`: no `origin/<branch>` (fetch first), or `show`: git grep printed nothing (path not in the branch, or an empty file); `2` refused: bad ref, path or sha, or unknown form; other git failures return git's own code (`128` for a missing ref) |
 
 ### `hooks/`
 
@@ -929,7 +934,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 |---|---|
 | `edit-guard.sh` (PreToolUse on Edit, Write, MultiEdit, NotebookEdit) | `0` the edit is allowed: guard off, no live build claim in a plan worktree, path outside the main checkout or inside `plans/`, `prds/` or the build's worktree, or any error of the guard itself (fails open, one warning line); `2` refused: with `EDIT_GUARD=on`, a write into the main checkout during a plan-worktree build (the stderr line is the reason the model sees) |
 | `mcp-capture.sh` (PostToolUse capture) and `mcp-capture.sh bb` | `0` always; when a request is open the model gets a receipt instead of the response, also when the capture fails |
-| `mcp-capture.sh guard` (PreToolUse on addCommentToJiraIssue, editJiraIssue) | `0` the call goes through (no request open for the ticket, or jq missing: fails open); `2` the call is blocked while a request is open: an issue edit, a comment edit, a comment whose first text is not the pipeline marker, or an issue key that is not canonical |
+| `mcp-capture.sh guard` (PreToolUse on addCommentToJiraIssue, editJiraIssue) | `0` the call goes through (no request open for the ticket, or jq missing: fails open); `2` the call is blocked: while a request is open for the ticket, an issue edit, a comment edit, or a comment whose first text is not the pipeline marker; while any session has any ticket or search request open, an `issueIdOrKey` that is missing or not a canonical key |
 
 ## Tune
 - Status names (`STATUS_*`) must match your board exactly; `jira-setup.sh check` verifies them.

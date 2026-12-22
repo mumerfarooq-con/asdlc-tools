@@ -18,6 +18,19 @@
 # assets/, context.md, fingerprint, and changes.md (written by the stale check;
 # build keeps it only while the .plan.prev.md next to it carries the fingerprint it names).
 # stdout carries only the context path and counts, never ticket text.
+# Exit codes (per verb; jira/README.md "Exit codes" has the full list). A bad PIPELINE_COMMENT_MARKER
+# (empty, blank or more than one line) is 1 wherever it is read: fetch, build, fingerprint, mcp-request.
+#   fetch        0 built; 1 the read failed, no valid capture, config, JIRA_BASE_URL unset or refused;
+#                2 refused, nothing written; 3 (--source mcp) only part of the comments: fetch over REST
+#   build        0 built; 1 the marker; 2 refused (bad arguments or raw/, a plan not STALE, bad data)
+#   fingerprint  0 printed; 1 the marker; 2 usage, or malformed data
+#   check        0 FRESH, 17 STALE, 21 UNCHECKED, 2 not applicable
+#   meta         0 always (an empty line when nothing is saved); 2 usage
+#   transport    0 printed; 2 usage, bad JIRA_TRANSPORT or ASDLC_JIRA_MCP_SERVER
+#   mcp-request  0 opened; 1 the marker, no config, the request could not be written; 2 usage,
+#                JIRA_BASE_URL unset or no usable host, bad server name, no session, a symbolic link
+# Called from a plan worktree whose main checkout it cannot enter: 2 (check: UNCHECKED, 21, like
+# every other way it ends without a verdict).
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
@@ -650,7 +663,7 @@ sub="${1:-}"; [ $# -gt 0 ] && shift
 case "$sub" in
   fetch)       cmd_fetch "$@" ;;
   build)       cmd_build "$@" ;;
-  fingerprint) [ $# -eq 1 ] || usage; asdlc_need_marker || exit 2; asdlc_fingerprint "$1" || exit 2 ;;
+  fingerprint) [ $# -eq 1 ] || usage; asdlc_need_marker; asdlc_fingerprint "$1" || exit 2 ;;   # a bad marker exits 1 (asdlc_die)
   check)       cmd_check "$@" ;;
   mcp-request) cmd_mcp_request "$@" ;;
   meta)        cmd_meta "$@" ;;

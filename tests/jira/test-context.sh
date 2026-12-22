@@ -171,6 +171,17 @@ assert_contains "$(cat plans/PROJ-1/context.md)" "### 104" "the default marker n
 ctx_sandbox 'PIPELINE_COMMENT_MARKER='; run "$JC" fetch PROJ-1
 assert_eq "$CODE" "1" "empty marker exit"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER"; assert_eq "$(requests)" "[]" "no request"
 
+t "1.16.1: a bad marker exits 1 from fingerprint and mcp-request too (the documented code), with nothing opened"
+ctx_sandbox; run "$JC" fetch PROJ-1; assert_eq "$CODE" "0" "fetch"
+for m in '' '  '; do
+  conf_set PIPELINE_COMMENT_MARKER "$m"
+  run "$JC" fingerprint plans/PROJ-1/raw
+  assert_eq "$CODE" "1" "fingerprint exit [$m]"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER" "fingerprint reason [$m]"; assert_eq "$OUT" "" "no value printed [$m]"
+  run "$JC" mcp-request PROJ-1 --for fetch
+  assert_eq "$CODE" "1" "mcp-request exit [$m]"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER" "mcp-request reason [$m]"; assert_eq "$OUT" "" "no call printed [$m]"
+  assert_eq "$(ls plans/PROJ-1/.mcp 2>/dev/null)" "" "no request opened [$m]"
+done
+
 t "bad inputs: not a key, non-integer caps"
 ctx_sandbox
 for bad in proj-1 PROJ-1x '../x' 'PROJ-1/../x' ''; do
