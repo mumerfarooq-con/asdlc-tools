@@ -143,6 +143,13 @@ assert_eq "$CODE" "0" "exit"; assert_eq "$(printf '%s' "$OUT" | jq -r '.tool')" 
 assert_eq "$(printf '%s' "$OUT" | jq -c '.args')" '{"workspace":"acme","repo_slug":"widgets","pull_request_id":"7","content":"[asdlc] looks good"}' "args"
 run "$CMT" --mcp-args 7 <<<"[asdlc] from stdin"; assert_contains "$OUT" '"content":"[asdlc] from stdin' "text from stdin"
 run "$CMT" --mcp-args 7x "[asdlc] hi"; assert_eq "$CODE" "2" "pr id must be a number"
+nreq() { find plans/.mcp/bb -name request.json 2>/dev/null | grep -c . || true; }
+before="$(nreq)"
+for bad in '12/../x' '1;rm' '' '-1' 'abc' ' 1' '0' '007' "$(printf '7\n8')" '1234567890123456789'; do
+  run "$CMT" --mcp-args "$bad" "[asdlc] hi"; assert_eq "$CODE/$OUT" "2/" "--mcp-args refuses [$bad]"
+  run "$CMT" --from-mcp "$bad"; assert_eq "$CODE/$OUT" "2/" "--from-mcp refuses [$bad]"
+done
+assert_eq "$(nreq)" "$before" "no request opened for a bad id"
 "$CMT" --mcp-args 7 "[asdlc] looks good" >/dev/null
 run "$CMT" --from-mcp 7; assert_eq "$CODE" "1" "no capture"
 bbhook "$(hook_in "$CT" "$(reqargs "pr-7@$BS")" '{"id": 501, "links": {"html": {"href": "https://bitbucket.example.test/c/501"}}}')"

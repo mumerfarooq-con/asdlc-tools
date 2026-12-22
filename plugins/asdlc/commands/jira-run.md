@@ -85,7 +85,7 @@ no such file, report "<K>: no plan to build". For each plan, run
 - `WAITING` → the plan is split into PR slices and an earlier slice's PR is open. Read `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> pr`:
   empty → skip; report "<KEY>: slice <k> is done but has no PR recorded — open it, or re-stamp" (never open one yourself here).
   Otherwise go to *Claim the plan*: it moves the plan to its next slice once the claim is this session's.
-- `EDITED` → skip; report "<KEY>: plan edited since approval — re-approve".
+- `EDITED` → skip; report "<KEY>: plan edited since approval — read the change, then re-approve".
 - `STALE` → skip; report "<KEY>: ticket changed since approval — re-plan". Phase B re-plans it (in this run, or in the next planning run under `--execute-only`).
 - `NEEDS_INFO` `BLOCKED` → skip; report "<KEY>: <word>".
 - `EXECUTING` → skip. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`: `live <label> <host>` or
@@ -110,7 +110,7 @@ This session claims each plan before `next-slice`, the stale check or anything e
    - `next-slice` exit 0 → the plan is on its next slice and `check` now prints `RUNNABLE`. Treat it as RUNNABLE from here: step 4,
      the *Stale check* below (it runs before EVERY slice), then *Run a plan* (`<k>` = its new slice).
    - `next-slice` exit 19 → report "<KEY>: slice <k> PR not merged yet" (with the reason it printed); *Release the plan*.
-   - `next-slice` exit 11 → report "<KEY>: plan edited since approval — re-approve"; *Release the plan*.
+   - `next-slice` exit 11 → report "<KEY>: plan edited since approval — read the change, then re-approve"; *Release the plan*.
    - `next-slice` exit 10 → another session holds the plan's claim: report "<KEY>: claimed by <label>"; *Release the plan*.
    - Any other exit → report what it says; *Release the plan*.
 4. `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <plan>`. `VALID` → the *Stale check*. `INVALID` → report
