@@ -96,7 +96,7 @@ checkout `<MAIN>` (the current directory), which keeps `plans/`, the config and 
 section: the build runs in this checkout, as before.
 - **Check:** before the *Build claim*, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path <plan>`. Its first line
   must be exactly `<WT>`. A different path or a non-zero exit → report what it printed and STOP. A second line `LEGACY` means
-  `<WT>` is the main checkout itself (a build started before 1.15.0 that resumed in place): say so, and skip the *Drift check*.
+  `<WT>` is the main checkout itself (a build started before 1.15.0 that resumed in place; `# LEGACY(1.13/1.14):` removed in 2.0): say so, and skip the *Drift check*.
 - **The tree rule.** Put this paragraph, with `<WT>` and `<MAIN>` filled in, into every prompt to `prd-executor`,
   `prd-reviewer` and `prd-tester` (baseline mode included):
   > Tree rule: the code is in the git worktree `<WT>`, not in the current directory. Every code path (the plan's files, the tests, root `CLAUDE.md`) is under `<WT>`, and `<tree>` in the test env rule is `<WT>`. Plans stay in `<MAIN>/plans`. Use absolute paths for Read, Edit and Write. Run git as `git -C <WT> <args>`, never `cd <WT> && git`. Run every other command as `cd <WT> && <cmd>`. In a command, put `<WT>` in single quotes (`git -C '<WT>'`, `cd '<WT>' &&`): the path may hold a space.
@@ -120,7 +120,7 @@ A build holds this session's claim on the plan (`plans/<ID>/.run.lock`), so no o
 writes the plan meanwhile. Take it after the gate and before the *Test baseline*:
 - With `--claimed`: the caller (`/asdlc:jira-run`) already holds the build claim in this session. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`: it must print `mine`; anything else → report it and STOP. Never run `claim` or `release` in this run: the caller holds the claim through its commit, PR and review, and releases it.
 - Without `--claimed`: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim <plan> build`.
-  - Exit 0 → the claim is this session's. If it prints "took over a dead claim from <label>" or "resumed claim", say so.
+  - Exit 0 → the claim is this session's. If it prints "took over a dead claim from <label>" or "resumed claim", say so. If it warns "plans/<ID>/ is not git-ignored", pass the warning on once, in this run's first report, and go on.
   - Exit 10 → another session holds the plan: report the holder it names and STOP. Nothing is logged.
   - Exit 2 → report what it says and STOP.
 - **Release** = clear the test env file, `${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear <plan>`, then release the build claim,

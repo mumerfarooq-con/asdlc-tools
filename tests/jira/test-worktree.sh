@@ -311,6 +311,8 @@ rm "$M/.worktrees/PROJ-12"; echo t > "$M/.worktrees/tracked"; git -C "$M" add -f
 run "$RS" start-branch plans/PROJ-12.plan.md "x"; assert_eq "$CODE" "2" "tracked .worktrees"
 assert_eq "$(git -C "$M" branch --list 'feature/*')" "" "no branch created"
 
+# LEGACY(1.13/1.14): case 12 and F7 test the migration of plans started under 1.13 or 1.14; remove them with it
+# (in 2.0, or once no 1.13 or 1.14 plan can still be in flight).
 t "case 12: migration: a 1.14 plan whose branch is checked out in a dirty main checkout resumes in place (legacy)"
 wt_box PROJ-13
 git checkout -q -b feature/PROJ-13-old; echo old > old.txt; git add old.txt; git commit -qm old; old_sha="$(sha_of "$M")"
@@ -451,6 +453,13 @@ staged_in() { git -C "$1" diff --cached --name-only; }
 
 t "case 16: stage adds the named paths in the plan's worktree only; the main checkout's index is untouched"
 wt_box PROJ-30; run "$RS" start-branch plans/PROJ-30.plan.md "stage"; WT="$M/.worktrees/PROJ-30"
+mkdir -p "$WT/src"; echo a > "$WT/src/a.txt"
+run "$RS" stage PROJ-30 -- src/a.txt; assert_eq "$CODE" "10" "no build claim: refused (1.16.0)"
+assert_contains "$ERR" "does not hold the build claim on PROJ-30"; assert_contains "$ERR" "nothing staged"
+assert_eq "$(staged_in "$WT")" "" "nothing staged without the claim"
+"$PS" claim plans/PROJ-30.plan.md plan >/dev/null
+run "$RS" stage PROJ-30 -- src/a.txt; assert_eq "$CODE" "10" "a planning claim is not a build claim"
+"$PS" release plans/PROJ-30.plan.md >/dev/null; "$PS" claim plans/PROJ-30.plan.md build >/dev/null   # stage needs this session's build claim
 mkdir -p "$WT/src"; echo a > "$WT/src/a.txt"; echo b > "$WT/b.txt"; echo wip >> "$WT/README"; echo other > "$WT/other.txt"
 echo a > "$M/src-a-in-main.txt"; mkdir -p "$M/src"; echo a > "$M/src/a.txt"; echo main >> "$M/README"
 run "$RS" stage PROJ-30 -- src/a.txt b.txt README
@@ -483,9 +492,10 @@ run "$RS" stage '../x' -- src/a.txt; assert_eq "$CODE" "2" "a bad plan id"
 assert_eq "$(staged_in "$WT")" "" "still nothing staged"
 
 t "case 16: stage: a plan with no worktree is exit 1; legacy mode stages in the main checkout"
-plan_in "$M" PROJ-31
+plan_in "$M" PROJ-31; "$PS" claim plans/PROJ-31.plan.md build >/dev/null
 run "$RS" stage PROJ-31 -- README; assert_eq "$CODE" "1" "no branch, no worktree"; assert_contains "$ERR" "records no branch"
 git -C "$M" checkout -q -- README; rm -rf "$M/src" "$M/src-a-in-main.txt"
+# LEGACY(1.13/1.14): a plan started in the main checkout stages there; remove with the migration.
 git -C "$M" checkout -q -b feature/PROJ-31-old; "$PS" set plans/PROJ-31.plan.md branch feature/PROJ-31-old >/dev/null
 echo legacy >> "$M/README"
 run "$RS" start-branch plans/PROJ-31.plan.md "old"; assert_eq "$(line "$OUT" 3)" "LEGACY" "legacy mode"
@@ -502,6 +512,7 @@ RQ="$S/review-queue.sh"; TE="$SHARED/test-env.sh"
 TOOLS="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$TOOLS")
 printf '#!/bin/sh\nexit 1\n' > "$TOOLS/probe"; chmod +x "$TOOLS/probe"     # every port free: no lsof, no network
 export ASDLC_PORT_PROBE="$TOOLS/probe"
+export ASDLC_TEST_FIXTURE_CHECK=1   # 1.16.0: test-env.sh honours the probe seam only with the test opt-in
 
 t "F1: from inside .worktrees/<id>, the whole build sequence acts on the main checkout's plans/"
 wt_box PROJ-40; plan_in "$M" PROJ-41
@@ -622,7 +633,7 @@ cd "$M"
 
 # ---- 1.15.0 council F3 and F4: tree_of_plan checks the recorded branch; stage refuses .env* and case variants -----
 t "F3: tree-path, tree-status and stage refuse (2) a recorded branch that fails start-branch's rules; nothing staged"
-plan_in "$M" PROJ-51; echo s > "$M/staged-in-main.txt"
+plan_in "$M" PROJ-51; echo s > "$M/staged-in-main.txt"; "$PS" claim plans/PROJ-51.plan.md build >/dev/null
 for b in main feature/PROJ-99-x other; do
   "$PS" set "$M/plans/PROJ-51.plan.md" branch "$b" >/dev/null
   run "$RS" stage PROJ-51 -- staged-in-main.txt; assert_eq "$CODE" "2" "stage, branch $b"
@@ -635,7 +646,7 @@ assert_contains "$ERR" "recorded branch 'other' is not a feature/PROJ-51-* branc
 run "$RS" stage PROJ-51 -- staged-in-main.txt; assert_contains "$ERR" "recorded branch 'main' is not a feature/PROJ-51-* branch" "branch: main is refused by the rules, not taken as legacy"
 rm -f "$M/staged-in-main.txt"
 t "F4: stage refuses a .env* file at any depth and in any case, and PLANS/x; nothing is staged"
-mkdir -p "$WT50/config" "$WT50/PLANS" "$WT50/sub"; echo ok > "$WT50/ok.txt"
+mkdir -p "$WT50/config" "$WT50/PLANS" "$WT50/sub"; echo ok > "$WT50/ok.txt"; "$PS" claim plans/PROJ-50.plan.md build >/dev/null
 for f in .env .env.test config/.ENV.local sub/.Env PLANS/x; do echo secret > "$WT50/$f"; done
 for bad in .env .env.test config/.ENV.local sub/.Env PLANS/x Prds/y .GIT/config .Worktrees/x; do
   run "$RS" stage PROJ-50 -- ok.txt "$bad"
@@ -650,6 +661,7 @@ run "$RS" stage PROJ-50 -- ok.txt config/envoy.txt my.env; assert_eq "$CODE/$OUT
 git -C "$WT50" reset -q
 
 # ---- 1.15.0 council F7: the migration dirty check ignores plans/, prds/ and .worktrees/ -----------------------
+# LEGACY(1.13/1.14): the migration; remove these tests with it.
 t "F7: migration: a modified tracked prds/ file in the main checkout does not force legacy mode"
 wt_box PROJ-60; mkdir -p "$M/prds"; echo p > "$M/prds/PROJ-60.md"; git add prds/PROJ-60.md; git commit -qm prd
 git checkout -q -b feature/PROJ-60-old; echo old > old.txt; git add old.txt; git commit -qm old; old_sha="$(sha_of "$M")"
@@ -667,5 +679,46 @@ wt_box PROJ-61; git checkout -q -b feature/PROJ-61-old; echo old > old.txt; git 
 "$PS" set plans/PROJ-61.plan.md branch feature/PROJ-61-old >/dev/null
 echo wip >> "$M/README"
 run "$RS" start-branch plans/PROJ-61.plan.md "old"; assert_eq "$CODE/$(line "$OUT" 3)" "0/LEGACY" "legacy"
+
+# LEGACY(1.13/1.14): the move-out's checkout of the target branch in the main checkout.
+t "1.16.0: the migration's move-out refuses (2) when the target branch would overwrite an ignored file; nothing changes"
+wt_box PROJ-62
+git checkout -q -b feature/PROJ-62-old; echo old > old.txt; git add old.txt; git commit -qm old; old_sha="$(sha_of "$M")"
+git checkout -q main; mkdir -p gen; echo tracked > gen/out.txt; git add gen/out.txt; git commit -qm gen   # main gains gen/out.txt
+git checkout -q feature/PROJ-62-old
+"$PS" set plans/PROJ-62.plan.md branch feature/PROJ-62-old >/dev/null
+echo 'gen/' >> .git/info/exclude; mkdir -p gen; echo precious > gen/out.txt   # ignored here: git would replace it silently
+run "$RS" start-branch plans/PROJ-62.plan.md "old"
+assert_eq "$CODE" "2" "exit"; assert_contains "$ERR" "gen/out.txt" "names the file"; assert_contains "$ERR" "Nothing was changed"
+assert_eq "$(head_of "$M")/$(sha_of "$M")" "feature/PROJ-62-old/$old_sha" "the main checkout is still on its branch"
+assert_eq "$(cat "$M/gen/out.txt")" "precious" "the ignored file is untouched"
+[ ! -e "$M/.worktrees/PROJ-62" ] && ok || nok "a worktree was added"
+rm -rf "$M/gen"; echo gen > "$M/gen"                         # a file where the target branch needs a directory
+run "$RS" start-branch plans/PROJ-62.plan.md "old"; assert_eq "$CODE" "2" "a file in the way of a parent directory"
+assert_eq "$(cat "$M/gen")" "gen" "kept"
+rm -f "$M/gen"
+run "$RS" start-branch plans/PROJ-62.plan.md "old"; assert_eq "$CODE/$(line "$OUT" 2)" "0/WORKTREE $M/.worktrees/PROJ-62" "nothing in the way: moved out"
+assert_eq "$(cat "$M/gen/out.txt")" "tracked" "the target branch's file"
+
+t "1.16.0: WORKTREE_LINKS: a path that resolves outside the repository (or into its own state) is refused (2)"
+wt_box PROJ-63; mkdir -p "$P/outside/node_modules" "$M/venvs/py3" "$M/real-deps"
+ln -s "$P/outside" "$M/.venv"                              # a link out of the repository
+ln -s "$P/outside" "$M/deps"                               # a parent that leads out of it
+ln -s "$M/plans" "$M/plan-link"                            # a link into the main checkout's own plans/
+ln -s venvs/py3 "$M/.venv-in"                              # a link that stays inside: allowed
+ln -s "$P/nowhere" "$M/dangling"                           # a dangling link out of the repository
+for pair in ".venv|outside the repository" "deps/node_modules|outside the repository" "plan-link|inside plans" "dangling|outside the repository"; do
+  bad="${pair%%|*}"; why="${pair#*|}"
+  { grep -v '^WORKTREE_LINKS=' "$M/.asdlc/jira.conf"; printf 'WORKTREE_LINKS=%s\n' "$bad"; } > "$P/c" && cp "$P/c" "$M/.asdlc/jira.conf"
+  run "$RS" start-branch plans/PROJ-63.plan.md "x"
+  assert_eq "$CODE" "2" "'$bad' exit"; assert_contains "$ERR" "WORKTREE_LINKS path '$bad' is refused: " "'$bad' named"
+  assert_contains "$ERR" "$why" "'$bad' reason"
+done
+assert_eq "$("$PS" get plans/PROJ-63.plan.md branch)" "" "nothing recorded"
+[ ! -e "$P/outside/node_modules/.x" ] && ok || nok "something was written outside"
+run "$JS" check; assert_contains "$OUT" "FAIL  WORKTREE_LINKS path 'dangling' is refused:" "jira-setup check fails it too"
+{ grep -v '^WORKTREE_LINKS=' "$M/.asdlc/jira.conf"; printf 'WORKTREE_LINKS=.venv-in\n'; } > "$P/c" && cp "$P/c" "$M/.asdlc/jira.conf"
+run "$RS" start-branch plans/PROJ-63.plan.md "x"; assert_eq "$CODE" "0" "a link that stays inside the repository is allowed"
+assert_eq "$(readlink "$M/.worktrees/PROJ-63/.venv-in")" "$M/.venv-in" "linked"
 
 finish

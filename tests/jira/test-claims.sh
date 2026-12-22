@@ -4,6 +4,9 @@
 # CLAUDE_CODE_SESSION_ID (the real session's values leak into a developer's shell and must never
 # count). Session A is this test shell ($$, alive for the whole test); other live sessions are
 # "holder" processes (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`.
+# D6 (1.16.0): CLAUDE_PID is trusted only when it is an ancestor of the script ($$, this test shell,
+# is one for A) or a claude process, so the holders' forged PIDs need the test opt-in
+# ASDLC_TEST_FIXTURE_CHECK=1, which as_b and every other forged-PID call below set. A never sets it.
 . "$(dirname "$0")/helpers.sh"
 PS="$SHARED/plan-state.sh"
 # Run the script under the bash running this test, so a /bin/bash (3.2) run covers the script too.
@@ -29,7 +32,7 @@ new_holder; PID_B="$HOLDER"
 true & DEAD=$!; wait "$DEAD"
 
 as_a() { CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
-as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
+as_b() { ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
 LABEL_A="aaaa1111@"; LABEL_B="bbbb2222@"
 
 body() { printf '# %s: plan\n\n## Changes\n### Task 1\n1. do it\n' "$1"; }
@@ -39,9 +42,10 @@ rec_set() {  # <ID> <key> <value>: what a crash, a resume or another host leaves
   K="$2:" V="$3" awk '$1 == ENVIRON["K"] {print ENVIRON["K"] " " ENVIRON["V"]; next} {print}' \
     "plans/$1/.run.lock/owner" > "$SB/rec.tmp" && mv "$SB/rec.tmp" "plans/$1/.run.lock/owner"
 }
-rec_del() {  # <ID> <key>: drop a key, e.g. machine, to get a 1.13.0 record (host decides "this machine")
+rec_del() {  # <ID> <key>: drop a key, e.g. machine_h, to get a 1.13.0 record (host decides "this machine")
   K="$2:" awk '$1 != ENVIRON["K"]' "plans/$1/.run.lock/owner" > "$SB/rec.tmp" && mv "$SB/rec.tmp" "plans/$1/.run.lock/owner"
 }
+rec_add() { printf '%s\n' "$2" >> "plans/$1/.run.lock/owner"; }   # <ID> <line>
 lstart_of() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }   # as session-lib.sh
 HOST="$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"
 
@@ -140,7 +144,7 @@ run as_a ps_ release K1; assert_eq "$OUT/$CODE" "released K1/0"
 
 t "a claim from another host is never judged dead or taken over; force-release clears it"
 as_a ps_ claim K1 build >/dev/null
-rec_set K1 host elsewhere.example; rec_set K1 pid "$DEAD"; rec_del K1 machine   # a 1.13.0 record
+rec_set K1 host elsewhere.example; rec_set K1 pid "$DEAD"; rec_del K1 machine_h   # a 1.13.0 record
 run as_b ps_ claimed K1; assert_eq "$OUT" "other-host $(rec K1 run) elsewhere.example"
 run as_b ps_ claim K1 build; assert_eq "$CODE" "10" "not taken over"; assert_contains "$ERR" "another host"
 run as_a ps_ claim K1 build; assert_eq "$CODE" "10" "not even by its own session id"
@@ -205,7 +209,7 @@ as_a ps_ claim K1 build >/dev/null
 as_b ps_ claim K2 build >/dev/null
 mk K3; as_b ps_ claim K3 plan >/dev/null
 mk K4; as_b ps_ claim K4 build >/dev/null; rec_set K4 pid "$DEAD"
-mk K5; as_b ps_ claim K5 build >/dev/null; rec_set K5 host elsewhere.example; rec_del K5 machine
+mk K5; as_b ps_ claim K5 build >/dev/null; rec_set K5 host elsewhere.example; rec_del K5 machine_h
 run as_a ps_ holds-build
 assert_eq "$CODE" "0"
 assert_eq "$OUT" "K1 mine $(rec K1 run) $HOST
@@ -243,7 +247,7 @@ t "a host-name change: the caller's own live claim stays mine; another session's
 mk H1
 as_a ps_ claim H1 build >/dev/null
 rec_set H1 host renamed-host.example        # what uname -n changing mid-run leaves behind
-rec_del H1 machine                          # in a 1.13.0 record, which has no machine id
+rec_del H1 machine_h                        # in a 1.13.0 record, which has no machine id
 run as_a ps_ claimed H1; assert_eq "$OUT/$CODE" "mine/0" "own claim under the old host name: mine"
 run as_a ps_ claim H1 build; assert_contains "$OUT" "already claimed by this session" "claim: a no-op, not a refusal"
 run as_a ps_ log H1 1 EXECUTOR DONE "after rename"; assert_eq "$CODE" "0" "log"
@@ -254,7 +258,7 @@ run as_b ps_ log H1 1 EXECUTOR DONE "x"; assert_eq "$CODE" "10" "another session
 run as_a ps_ release H1; assert_eq "$OUT/$CODE" "released H1/0" "release"
 [ ! -e plans/H1/.run.lock ] && ok || nok "the claim was not released"
 t "another host: a different session's live claim, or this id under another PID, still refuses"
-as_b ps_ claim H1 build >/dev/null; rec_set H1 host renamed-host.example; rec_del H1 machine
+as_b ps_ claim H1 build >/dev/null; rec_set H1 host renamed-host.example; rec_del H1 machine_h
 run as_a ps_ claimed H1; assert_eq "$OUT" "other-host $(rec H1 run) renamed-host.example" "B's live claim: other-host to A"
 run as_a ps_ claim H1 build; assert_eq "$CODE" "10" "A cannot take it"
 run as_a ps_ log H1 1 EXECUTOR DONE "x"; assert_eq "$CODE" "10" "A cannot write"
@@ -275,7 +279,7 @@ while [ "$i" -lt 20 ]; do new_holder; RACERS+=("$HOLDER"); i=$((i + 1)); done
 RACE="$SB/race"; mkdir "$RACE"; RPIDS=()
 i=0
 for p in "${RACERS[@]}"; do
-  ( CLAUDE_PID="$p" CLAUDE_CODE_SESSION_ID="race-$i-session" "$BASH" "$PS" claim R1 build >"$RACE/$i.out" 2>&1
+  ( ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$p" CLAUDE_CODE_SESSION_ID="race-$i-session" "$BASH" "$PS" claim R1 build >"$RACE/$i.out" 2>&1
     echo $? > "$RACE/$i.rc" ) &
   RPIDS+=($!); i=$((i + 1))
 done
@@ -293,7 +297,7 @@ t "20 sessions race to take over one dead claim: exactly one takes it"
 mk R2; as_a ps_ claim R2 build >/dev/null; rec_set R2 pid "$DEAD"; rec_set R2 session "dddd4444-dead"
 rm -rf "$RACE"; mkdir "$RACE"; RPIDS=(); i=0
 for p in "${RACERS[@]}"; do
-  ( CLAUDE_PID="$p" CLAUDE_CODE_SESSION_ID="take-$i-session" "$BASH" "$PS" claim R2 build >"$RACE/$i.out" 2>&1
+  ( ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$p" CLAUDE_CODE_SESSION_ID="take-$i-session" "$BASH" "$PS" claim R2 build >"$RACE/$i.out" 2>&1
     echo $? > "$RACE/$i.rc" ) &
   RPIDS+=($!); i=$((i + 1))
 done
@@ -305,13 +309,19 @@ done
 assert_eq "$wins/$refused" "1/19" "one taker, 19 refused"
 assert_contains "$(cat "$winner.out")" "took over a dead claim from" "the winner took it over"
 assert_eq "$(rec R2 session)" "take-$(basename "$winner")-session" "the record is the taker's"
-assert_eq "$(ls -A plans/R2/.run.lock)" "owner" "one record, no reap or temp files"
+assert_eq "$(ls -A plans/R2/.run.lock)" "owner" "one record, no owner.next, reap or temp files"
 
-# ---- 1.14.0: the record format (D4, D5, the port key), claim_each and claim_set_port ----------------
+# ---- 1.14.0: the record format (D4, D5, the port key), claim_each and claim_set_fields port= -------
 
-# This machine's id, found the way session-lib.sh finds it; empty when there is none.
+# This machine's id, found the way session-lib.sh finds it; empty when there is none. MACHINE_H is the
+# form a record keeps since 1.16.0: 32 hex digits of the SHA-256 of "asdlc-machine:" + the id.
 MACHINE="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '$2 == "IOPlatformUUID" {print $4; exit}')"
 [ -n "$MACHINE" ] || MACHINE="$(head -n 1 /etc/machine-id 2>/dev/null)"
+mhash() {
+  if command -v sha256sum >/dev/null 2>&1; then printf 'asdlc-machine:%s' "$1" | sha256sum
+  else printf 'asdlc-machine:%s' "$1" | shasum -a 256; fi | cut -c1-32
+}
+MACHINE_H=""; [ -z "$MACHINE" ] || MACHINE_H="$(mhash "$MACHINE")"
 # A driver that sources the libraries as the scripts do, to call claim-lib functions directly.
 cat > "$SB/drv.sh" <<'DRV'
 set -euo pipefail
@@ -320,7 +330,34 @@ plan="caller-plan"   # the caller's own $plan: no helper may change it
 show() { echo "$1 $CL_STATE ${CL_PORT:--} $plan"; }
 stop7() { echo "$1"; return 7; }
 case "$1" in
-  setport) shift; rc=0; claim_set_port "$@" || rc=$?; echo "rc=$rc plan=$plan" ;;
+  # claim_set_fields <plan> port=<n> (claim_set_port, its 1.14 wrapper, is gone in 1.16.0).
+  setport) rc=0; claim_set_fields "${2-}" "port=${3-}" || rc=$?; echo "rc=$rc plan=$plan" ;;
+  has) if declare -F "$2" >/dev/null; then echo "defined"; else echo "not defined"; fi ;;
+  keep) R_KEY="K-1"; R_TREE="/t/w"; rc=0; claim_keep "${@:2}" || rc=$?
+        echo "rc=$rc ${CL_KEEP[*]+${CL_KEEP[*]}}" ;;
+  mhash) asdlc_machine_hash "$2" || echo "rc=$?" ;;
+  # D10 (1.16.0): every mv, ln and rm a takeover (or a reap) makes is wrapped. After each one, the
+  # hook records whether the lock still has a non-empty owner record and what another process
+  # (plan-state.sh claimed, with no session) sees at that moment, so a missing owner at any step
+  # shows in the log. Deterministic: the hooks run in line, between the steps, with no wait.
+  take|reaphook)
+        verb="$1"; plan="$2"; claim_paths; HAVE_ME=0; if claim_me; then HAVE_ME=1; fi; claim_state
+        hook() {
+          local o r
+          if [ ! -d "$CL_DIR" ]; then o="lock gone"
+          elif [ -f "$CL_DIR/owner" ] && [ ! -L "$CL_DIR/owner" ]; then
+            if [ -s "$CL_DIR/owner" ]; then o="owner present"; else o="owner empty"; fi
+          else o="owner absent"; fi
+          r="$(env -u CLAUDE_PID -u ASDLC_TEST_FIXTURE_CHECK ASDLC_SESSION_COMM=asdlc-no-such-process \
+               "$BASH" "$ASDLC_LIBDIR/plan-state.sh" claimed "$plan" 2>&1 | cut -d' ' -f1-2)"
+          echo "$1: $o; reader: $r" >> "$ASDLC_HOOK_LOG"
+        }
+        mv() { local rc=0; command mv "$@" || rc=$?; hook mv; return "$rc"; }
+        ln() { local rc=0; command ln "$@" || rc=$?; hook ln; return "$rc"; }
+        rm() { local rc=0; command rm "$@" || rc=$?; hook rm; return "$rc"; }
+        rc=0
+        if [ "$verb" = take ]; then claim_takeover "$3" || rc=$?; else claim_reap || rc=$?; fi
+        unset -f mv ln rm; echo "rc=$rc" ;;
   setfields) shift; rc=0; claim_set_fields "$@" || rc=$?; echo "rc=$rc plan=$plan" ;;
   record) shift; claim_me; rc=0; claim_record "$@" || rc=$?; echo "rc=$rc" ;;
   # D10: claim_remove is wrapped to report, at the moment a reap removes the lock, whether the owner
@@ -398,10 +435,14 @@ printf 'port: 8123\n' >> plans/U1/.run.lock/owner
 run as_b drv state plans/U1.plan.md; assert_contains "$OUT" "mine port=8123" "port is read (CL_PORT)"
 as_b ps_ release U1 >/dev/null
 
-t "D5: the record carries this machine's id"
+t "1.16.0: the record carries this machine's id hashed (machine_h), never the raw id"
+assert_eq "$(drv mhash x)" "d5afc52026381c2e49db8574469cd120" "machine_h: 32 hex digits of sha256(asdlc-machine:<id>)"
+assert_eq "$(drv mhash '')" "rc=1" "no id, no hash"
 mk D1; as_a ps_ claim D1 build >/dev/null
 if [ -n "$MACHINE" ]; then
-  assert_eq "$(rec D1 machine)" "$MACHINE" "machine is this machine's id"
+  assert_eq "$(rec D1 machine_h)" "$MACHINE_H" "machine_h is this machine's hashed id"
+  assert_eq "$(grep -c '^machine:' plans/D1/.run.lock/owner)" "0" "no raw machine key"
+  assert_eq "$(grep -cF -- "$MACHINE" plans/D1/.run.lock/owner)" "0" "the raw id is nowhere in the record"
 else
   echo "  note: no machine id on this host; the machine cases below test the host fallback only"
 fi
@@ -409,15 +450,30 @@ mkdir -p "$SB/bin-fake"; printf '#!/bin/sh\necho "  \\"IOPlatformUUID\\" = \\"FA
 mkdir -p "$SB/bin-odd"; printf '#!/bin/sh\necho "  \\"IOPlatformUUID\\" = \\"has space\\""\n' > "$SB/bin-odd/ioreg"
 mkdir -p "$SB/bin-none"; printf '#!/bin/sh\nexit 0\n' > "$SB/bin-none/ioreg"
 chmod +x "$SB"/bin-*/ioreg
+# No SHA-256 tool that works: every one prints garbage, so no machine_h is written.
+mkdir -p "$SB/bin-nohash"; cp "$SB/bin-fake/ioreg" "$SB/bin-nohash/ioreg"
+for c in sha256sum shasum openssl; do printf '#!/bin/sh\necho garbage\n' > "$SB/bin-nohash/$c"; done
+chmod +x "$SB"/bin-nohash/*
 as_a ps_ release D1 >/dev/null
 run as_a env PATH="$SB/bin-fake:$PATH" "$BASH" "$PS" claim D1 build; assert_eq "$CODE" "0"
-assert_eq "$(rec D1 machine)" "FAKE-0000-UUID" "the IOPlatformUUID from ioreg"
+if [ ! -f /etc/machine-id ]; then
+  assert_eq "$(rec D1 machine_h)" "$(mhash FAKE-0000-UUID)" "the hashed IOPlatformUUID from ioreg"
+  assert_eq "$(grep -c -e '^machine:' -e 'FAKE-0000-UUID' plans/D1/.run.lock/owner)" "0" "the raw id is not written"
+fi
 as_a ps_ force-release D1 >/dev/null
 run as_a env PATH="$SB/bin-odd:$PATH" "$BASH" "$PS" claim D1 build; assert_eq "$CODE" "0"
 if [ ! -f /etc/machine-id ]; then
-  assert_eq "$(grep -c '^machine:' plans/D1/.run.lock/owner)" "0" "an odd id is left out, not mangled"
+  assert_eq "$(grep -c '^machine' plans/D1/.run.lock/owner)" "0" "an odd id is left out, not mangled"
 fi
 as_a ps_ force-release D1 >/dev/null
+run as_a env PATH="$SB/bin-nohash:$PATH" "$BASH" "$PS" claim D1 build; assert_eq "$CODE" "0"
+if [ ! -f /etc/machine-id ]; then
+  assert_eq "$(grep -c '^machine' plans/D1/.run.lock/owner)" "0" "no working SHA-256 tool: no machine key at all"
+fi
+as_a ps_ force-release D1 >/dev/null
+mkdir -p "$SB/bin-badsha"; printf '#!/bin/sh\necho garbage\n' > "$SB/bin-badsha/sha256sum"; chmod +x "$SB/bin-badsha/sha256sum"
+run env PATH="$SB/bin-badsha:$PATH" ASDLC_LIBDIR="$SHARED" "$BASH" "$SB/drv.sh" mhash x
+assert_eq "$OUT" "d5afc52026381c2e49db8574469cd120" "a tool that prints garbage is passed over for the next one"
 
 if [ -n "$MACHINE" ]; then
 t "D5: with both machine ids, the machine decides: a renamed host is still this machine"
@@ -429,22 +485,37 @@ run as_b ps_ claimed D1; assert_eq "$OUT" "mine" "the holder: mine"
 rec_set D1 pid "$DEAD"
 run as_a ps_ claimed D1; assert_eq "$OUT" "dead $(rec D1 run)" "its process gone: dead (a 1.13.0 record would be other-host)"
 run as_a ps_ claim D1 build; assert_contains "$OUT" "took over a dead claim from" "taken over"
+assert_eq "$(rec D1 machine_h)|$(grep -c '^machine:' plans/D1/.run.lock/owner)" "$MACHINE_H|0" "the takeover writes machine_h"
 as_a ps_ release D1 >/dev/null
 
 t "D5: with both machine ids, another machine is other-host even under the same host name"
-as_b ps_ claim D1 build >/dev/null; rec_set D1 machine OTHER-MACHINE-0001; rec_set D1 pid "$DEAD"
+as_b ps_ claim D1 build >/dev/null; rec_set D1 machine_h 0123456789abcdef0123456789abcdef; rec_set D1 pid "$DEAD"
 run as_a ps_ claimed D1; assert_eq "$OUT" "other-host $(rec D1 run) $HOST" "same host name, other machine: other-host"
 run as_a ps_ claim D1 build; assert_eq "$CODE" "10" "never taken over"; assert_contains "$ERR" "another host"
 run as_a ps_ log D1 1 EXECUTOR DONE "x"; assert_eq "$CODE" "10" "writes refused"
 run as_a ps_ holds-build; assert_eq "$OUT" "D1 other-host $(rec D1 run) $HOST" "holds-build lists it as other-host"
 as_a ps_ force-release D1 >/dev/null
-as_a ps_ claim D1 build >/dev/null; rec_set D1 machine OTHER-MACHINE-0001
+as_a ps_ claim D1 build >/dev/null; rec_set D1 machine_h 0123456789abcdef0123456789abcdef
 run as_a ps_ claimed D1; assert_eq "$OUT" "mine" "this session's own live record under another machine id: mine"
 run as_b ps_ claimed D1; assert_contains "$OUT" "other-host " "to another session: other-host"
 as_a ps_ release D1 >/dev/null
 
+t "1.16.0: a 1.14 or 1.15 record (raw machine) is compared raw, like with like; a rewrite hashes it"
+as_b ps_ claim D1 build >/dev/null; rec_del D1 machine_h; rec_add D1 "machine: $MACHINE"
+rec_set D1 host renamed-host.example
+run as_a ps_ claimed D1; assert_eq "$OUT" "live $(rec D1 run) renamed-host.example" "this machine's raw id: this machine, live"
+rec_set D1 machine OTHER-MACHINE-0001
+run as_a ps_ claimed D1; assert_eq "$OUT" "other-host $(rec D1 run) renamed-host.example" "another raw id: other-host"
+rec_set D1 machine "$MACHINE"; rec_add D1 "machine_h: 0123456789abcdef0123456789abcdef"
+run as_a ps_ claimed D1; assert_contains "$OUT" "other-host " "both keys: machine_h decides (it says another machine)"
+as_a ps_ force-release D1 >/dev/null
+as_a ps_ claim D1 build >/dev/null; rec_del D1 machine_h; rec_add D1 "machine: $MACHINE"
+run as_a drv setport plans/D1.plan.md 8130; assert_eq "$OUT" "rc=0 plan=caller-plan" "a rewrite of the 1.15 record"
+assert_eq "$(rec D1 machine_h)|$(grep -c '^machine:' plans/D1/.run.lock/owner)" "$MACHINE_H|0" "it now holds machine_h, not the raw id"
+as_a ps_ release D1 >/dev/null
+
 t "D5: a 1.13.0 record (no machine) is judged by host"
-as_b ps_ claim D1 build >/dev/null; rec_del D1 machine; rec_set D1 pid "$DEAD"
+as_b ps_ claim D1 build >/dev/null; rec_del D1 machine_h; rec_set D1 pid "$DEAD"
 run as_a ps_ claimed D1; assert_eq "$OUT" "dead $(rec D1 run)" "same host, process gone: dead"
 rec_set D1 host elsewhere.example
 run as_a ps_ claimed D1; assert_eq "$OUT" "other-host $(rec D1 run) elsewhere.example" "another host: other-host"
@@ -457,7 +528,7 @@ if [ ! -f /etc/machine-id ]; then
 fi
 fi
 
-t "claim_set_port: only this session's own claim; the rest of the record stays; written whole"
+t "claim_set_fields port=: only this session's own claim; the rest of the record stays; written whole"
 mk P1
 run as_a drv setport plans/P1.plan.md 8123; assert_eq "$OUT" "rc=10 plan=caller-plan" "not claimed: 10"
 [ ! -e plans/P1 ] && ok || nok "set-port created a claim"
@@ -476,7 +547,7 @@ assert_eq "$OUT" "rc=2 plan=caller-plan" "no session: 2"
 cmp -s plans/P1/.run.lock/owner "$SB/p1.before" && ok || nok "a refused set-port changed the record"
 run as_a drv setport plans/P1.plan.md 8123; assert_eq "$OUT" "rc=0 plan=caller-plan" "mine: 0, the caller's plan untouched"
 assert_eq "$(rec P1 port)" "8123" "port recorded"
-for k in session pid lstart host machine purpose run since; do
+for k in session pid lstart host machine_h purpose run since; do
   assert_eq "$(rec P1 "$k")" "$(K="$k:" awk '$1 == ENVIRON["K"] {sub(/^[^:]*: /, ""); print; exit}' "$SB/p1.before")" "$k kept"
 done
 run as_a drv setport plans/P1.plan.md 65535; assert_eq "$OUT" "rc=0 plan=caller-plan" "again"
@@ -500,7 +571,7 @@ run as_a drv setport plans/P1.plan.md 8200; assert_eq "$OUT/$(cat plans/P1/.run.
 rm -rf plans/P1
 
 t "a die inside a claim-lib writer keeps its exit code: the EXIT trap reads an initialised otmp (1.14.1)"
-# claim_set_port dies 2 (claim_state) when the lock is swapped for a symbolic link after it was
+# claim_set_fields dies 2 (claim_state) when the lock is swapped for a symbolic link after it was
 # claimed. A bare `local otmp` left the variable unset, so plan-lib.sh's trap aborted under set -u
 # ("otmp: unbound variable") and the exit code became 1. Run under every bash found: this one,
 # /bin/bash, and a bash 4 or later (Linux CI; Homebrew on macOS), where an unset local is the rule.
@@ -529,7 +600,7 @@ as_a ps_ release Q1 >/dev/null; rm -rf plans/Q1 plans/Q1.plan.md
 
 t "a malformed optional key is ignored: the record still reads, as if the key were absent (1.15.0)"
 mk O1; as_b ps_ claim O1 build >/dev/null
-for k in machine port key tree; do rec_del O1 "$k"; done
+for k in machine machine_h port key tree; do rec_del O1 "$k"; done
 cp plans/O1/.run.lock/owner "$SB/o1.base"
 for l in "port: 99999" "port: 0" "port: 8123x" "key: bad key" "key: -lead" "key: $(printf 'k%.0s' $(seq 1 129))" \
          "tree: relative/path" "tree: " "tree: /a$(printf '\t')b" "machine: has space" "machine: "; do
@@ -553,7 +624,7 @@ as_a ps_ force-release O1 >/dev/null
 t "claim_record: named arguments (1.15.0)"
 run as_a drv record "$SB/r.out" purpose=build port=8100 key=K-1 tree=/t/w since=2026-01-02T03:04:05Z
 assert_eq "$OUT" "rc=0" "exit"
-assert_eq "$(grep -v -e '^machine: ' "$SB/r.out" | cut -d: -f1 | tr '\n' ' ')" "session pid lstart host purpose run since port key tree " "the keys, in order"
+assert_eq "$(grep -v -e '^machine_h: ' "$SB/r.out" | cut -d: -f1 | tr '\n' ' ')" "session pid lstart host purpose run since port key tree " "the keys, in order"
 assert_eq "$(sed -n 's/^since: //p; s/^port: //p; s/^key: //p; s/^tree: //p' "$SB/r.out" | tr '\n' ' ')" "2026-01-02T03:04:05Z 8100 K-1 /t/w " "the values"
 run as_a drv record "$SB/r.out" purpose=plan port= key=
 assert_eq "$OUT|$(grep -c -e '^port:' -e '^key:' -e '^tree:' "$SB/r.out")" "rc=0|0" "an empty value leaves its key out"
@@ -567,8 +638,8 @@ t "claim_set_fields: port, key and tree; every known key kept; bad input refused
 mk F1; as_a ps_ claim F1 build >/dev/null; rec_set F1 since 2026-01-02T03:04:05Z
 run as_a drv setfields plans/F1.plan.md key=F1 tree=/abs/wt; assert_eq "$OUT" "rc=0 plan=caller-plan" "key and tree"
 assert_eq "$(rec F1 key)|$(rec F1 tree)|$(grep -c '^port:' plans/F1/.run.lock/owner)" "F1|/abs/wt|0" "recorded, no port yet"
-run as_a drv setport plans/F1.plan.md 8124; assert_eq "$OUT" "rc=0 plan=caller-plan" "claim_set_port"
-assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8124|F1|/abs/wt" "claim_set_port keeps key and tree"
+run as_a drv setport plans/F1.plan.md 8124; assert_eq "$OUT" "rc=0 plan=caller-plan" "port alone"
+assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8124|F1|/abs/wt" "port alone keeps key and tree"
 run as_a drv setfields plans/F1.plan.md "tree=/abs/other wt"; assert_eq "$OUT" "rc=0 plan=caller-plan" "a tree with a space"
 assert_eq "$(rec F1 port)|$(rec F1 key)|$(rec F1 tree)" "8124|F1|/abs/other wt" "only the named key changes"
 run as_a drv setfields plans/F1.plan.md port=8125 key=F1-s2 tree=/abs/wt
@@ -614,7 +685,7 @@ after: lock gone" "the placeholder is there while the lock is removed, so a read
 
 t "D8: claim_guard_final refuses a write when another session took the claim meanwhile"
 mk G1; cp plans/G1.plan.md "$SB/g1.before"
-GRAB=(env CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim plans/G1.plan.md build)
+GRAB=(env ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim plans/G1.plan.md build)
 run as_a drv guardfinal plans/G1.plan.md "${GRAB[@]}"
 assert_eq "$CODE" "10" "exit 10"
 assert_contains "$ERR" "refusing: G1 was claimed by $LABEL_B" "names the new holder"
@@ -668,7 +739,7 @@ for c in mktemp head; do
     "$pat" "$SB" "$SB" "$SB" "$SB" "$real" > "$SB/shim/$c"
   chmod +x "$SB/shim/$c"
 done
-arm() { printf 'CLAUDE_PID=%s CLAUDE_CODE_SESSION_ID=%s "%s" "%s" claim plans/%s.plan.md build\n' "$PID_B" "$SID_B" "$BASH" "$PS" "$1" > "$SB/grab.cmd"; }
+arm() { printf 'ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID=%s CLAUDE_CODE_SESSION_ID=%s "%s" "%s" claim plans/%s.plan.md build\n' "$PID_B" "$SID_B" "$BASH" "$PS" "$1" > "$SB/grab.cmd"; }
 shimmed() { as_a env PATH="$SB/shim:$PATH" "$BASH" "$PS" "$@"; }
 d8_case() {  # <ID> <what> <writer args...>
   local id="$1" what="$2"; shift 2
@@ -694,6 +765,140 @@ as_a ps_ set D1 status executing >/dev/null
 d8_case D1 reset-executing reset-executing D1
 run shimmed log D1 1 EXECUTOR DONE "no grab armed"; assert_eq "$CODE" "0" "with nothing armed the shimmed writer writes"
 rm -f "$SB/grab.run"; rm -rf "$SB/shim" plans/D1 plans/D1.plan.md
+
+# ---- 1.16.0: D6 (CLAUDE_PID trusted only as an ancestor or a claude process), D10 in a takeover,
+# ---- claim_keep's named argument, claim_set_port gone ---------------------------------------------
+
+t "D6: a CLAUDE_PID that is neither an ancestor nor a claude process is not this session"
+# The fallback ancestor walk is pointed at a name no process has, so the forged PID alone decides:
+# without the test opt-in there is no session at all.
+mk S6; as_b ps_ claim S6 build >/dev/null
+forged() { env -u ASDLC_TEST_FIXTURE_CHECK ASDLC_SESSION_COMM=asdlc-no-such-process "$@"; }
+run forged CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claimed S6
+assert_eq "$OUT" "live $(rec S6 run) $HOST" "B's PID forged by another process: B's claim is live, not mine"
+cp plans/S6/.run.lock/owner "$SB/s6.before"
+run forged CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" release S6
+assert_eq "$CODE" "10" "release refused"
+run forged CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" log S6 1 EXECUTOR DONE "x"
+assert_eq "$CODE" "10" "writes refused"
+run forged CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim S6 plan
+assert_eq "$CODE" "2" "claim: no session"; assert_contains "$ERR" "no Claude Code session"
+cmp -s plans/S6/.run.lock/owner "$SB/s6.before" && ok || nok "a forged CLAUDE_PID changed B's record"
+run forged CLAUDE_PID=1 CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim S6x build
+assert_eq "$CODE" "2" "PID 1 (live, the root of every tree) is not trusted either"
+[ ! -e plans/S6x ] && ok || nok "a claim was made under PID 1"
+run forged CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" ASDLC_TEST_FIXTURE_CHECK=1 "$BASH" "$PS" claimed S6
+assert_eq "$OUT" "mine" "the same PID with the test opt-in: trusted (how the holders act as B)"
+
+t "D6: an ancestor CLAUDE_PID, and a claude process that is not an ancestor, are trusted without the opt-in"
+as_b ps_ release S6 >/dev/null
+run forged CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" bash -c '"$0" "$1" claim S6 build' "$BASH" "$PS"
+assert_eq "$CODE" "0" "this test shell, two processes up: claimed"
+assert_eq "$(rec S6 pid)" "$$" "the ancestor is the recorded pid"
+as_a ps_ release S6 >/dev/null
+# A process whose command is claude (a link named claude to cat, blocked on the FIFO): not an ancestor.
+mkdir -p "$SB/cbin"; ln -s "$(command -v cat)" "$SB/cbin/claude"
+"$SB/cbin/claude" "$SB/hold" >/dev/null 2>&1 & HOLDERS+=($!); PID_CL=$!
+if [ "$(ps -o comm= -p "$PID_CL" 2>/dev/null | sed 's#.*/##')" = claude ]; then
+  run forged CLAUDE_PID="$PID_CL" CLAUDE_CODE_SESSION_ID=cccc3333-claude-proc "$BASH" "$PS" claim S6 build
+  assert_eq "$CODE" "0" "a claude process: trusted"
+  assert_eq "$(rec S6 pid)" "$PID_CL" "its pid is recorded"
+  run forged CLAUDE_PID="$PID_CL" CLAUDE_CODE_SESSION_ID=cccc3333-claude-proc "$BASH" "$PS" claimed S6
+  assert_eq "$OUT" "mine" "and the claim is its own"
+  as_a ps_ force-release S6 >/dev/null
+else
+  echo "  note: SKIPPED the claude-comm case: ps does not show the link's name as the command here"
+fi
+rm -rf plans/S6 plans/S6.plan.md
+
+t "D10: a takeover never leaves the lock without its owner record, at any step"
+mk T1; as_b ps_ claim T1 build >/dev/null; rec_set T1 pid "$DEAD"
+assert_eq "$(as_a ps_ claimed T1)" "dead $(rec T1 run)" "a dead claim"
+: > "$SB/hook.log"
+run as_a env ASDLC_HOOK_LOG="$SB/hook.log" ASDLC_LIBDIR="$SHARED" "$BASH" "$SB/drv.sh" take plans/T1.plan.md build
+assert_eq "$OUT" "rc=0" "taken over"
+assert_eq "$(rec T1 session)|$(rec T1 pid)" "$SID_A|$$" "the record is the taker's"
+assert_eq "$(ls -A plans/T1/.run.lock)" "owner" "no owner.next or temp file left"
+assert_contains "$(cat "$SB/hook.log")" "ln: owner present" "the hooks ran at the ln"
+assert_contains "$(cat "$SB/hook.log")" "mv: owner present; reader: live $LABEL_A" "and at the mv, after which a reader sees the taker"
+assert_not_contains "$(cat "$SB/hook.log")" "absent" "owner never absent"
+assert_not_contains "$(cat "$SB/hook.log")" "unknown" "a reader never sees a claim without a record"
+assert_eq "$(grep -cv -e '; reader: dead ' -e '; reader: live ' "$SB/hook.log")" "0" "every step: the old record (dead) or the new one (live)"
+# A resume (resumable) takes the same path, with its port, key and tree kept.
+rec_set T1 pid "$DEAD"; rec_add T1 "port: 8140"; rec_add T1 "key: T1"
+: > "$SB/hook.log"
+run as_a ps_ claim T1 build; assert_contains "$OUT" "resumed claim" "a resume"
+assert_eq "$(rec T1 port)|$(rec T1 key)" "8140|T1" "keeps port and key"
+as_a ps_ release T1 >/dev/null
+
+t "D10: owner.next keeps a second taker out; a stale one (a taker killed half way) is cleared after the grace"
+as_b ps_ claim T1 build >/dev/null; rec_set T1 pid "$DEAD"
+cp plans/T1/.run.lock/owner "$SB/t1.before"
+printf 'session: x\n' > plans/T1/.run.lock/owner.next     # another taker, in the middle of its takeover
+run as_a ps_ claim T1 build; assert_eq "$CODE" "10" "a fresh owner.next: not taken over"
+assert_contains "$ERR" "kept changing" "the claim is reported as changing"
+cmp -s plans/T1/.run.lock/owner "$SB/t1.before" && ok || nok "the record changed"
+assert_eq "$(cat plans/T1/.run.lock/owner.next)" "session: x" "the other taker's owner.next is left"
+run as_a drv reap plans/T1.plan.md
+assert_contains "$OUT" "rc=1" "a reap is kept out too"; [ -d plans/T1/.run.lock ] && ok || nok "the reap removed the lock"
+touch -t 202001010000 plans/T1/.run.lock/owner.next
+run as_a ps_ claim T1 build; assert_contains "$OUT" "took over a dead claim" "a stale owner.next: cleared, then taken over"
+assert_eq "$(ls -A plans/T1/.run.lock)" "owner" "only the new record is left"
+assert_eq "$(rec T1 session)" "$SID_A" "the record is the taker's"
+as_a ps_ release T1 >/dev/null
+
+t "D10: a takeover of a claim that changed meanwhile keeps the new record"
+as_b ps_ claim T1 build >/dev/null; rec_set T1 pid "$DEAD"
+cat > "$SB/drv-changed.sh" <<'DRV2'
+set -euo pipefail
+. "$ASDLC_LIBDIR/plan-lib.sh"; . "$ASDLC_LIBDIR/claim-lib.sh"
+plan="$1"; claim_paths; HAVE_ME=0; if claim_me; then HAVE_ME=1; fi; claim_state
+# Another session took the dead claim over after this one judged it.
+printf '%s\n' "$2" > "$CL_DIR/other.tmp"; command mv -f "$CL_DIR/other.tmp" "$CL_DIR/owner"
+rc=0; claim_takeover build || rc=$?; echo "rc=$rc"
+DRV2
+run as_a env ASDLC_LIBDIR="$SHARED" "$BASH" "$SB/drv-changed.sh" plans/T1.plan.md "$(cat plans/T1/.run.lock/owner | sed 's/^since: .*/since: 2026-02-02T02:02:02Z/')"
+assert_eq "$OUT" "rc=1" "refused: the claim changed"
+assert_eq "$(rec T1 since)|$(rec T1 session)" "2026-02-02T02:02:02Z|$SID_B" "the other taker's record stays"
+assert_eq "$(ls -A plans/T1/.run.lock)" "owner" "owner.next removed"
+as_a ps_ force-release T1 >/dev/null
+
+t "D10: a reap renames its placeholder over the record, so the owner is never absent before the lock goes"
+as_b ps_ claim T1 build >/dev/null; rec_set T1 pid "$DEAD"
+: > "$SB/hook.log"
+run as_a env ASDLC_HOOK_LOG="$SB/hook.log" ASDLC_LIBDIR="$SHARED" "$BASH" "$SB/drv.sh" reaphook plans/T1.plan.md
+assert_eq "$OUT" "rc=0" "reaped"
+assert_not_contains "$(cat "$SB/hook.log")" "absent" "owner never absent"
+assert_contains "$(cat "$SB/hook.log")" "mv: owner empty" "the placeholder is in"
+assert_eq "$(tail -n 1 "$SB/hook.log" | cut -d';' -f1)" "rm: lock gone" "then the lock goes"
+[ ! -e plans/T1/.run.lock ] && ok || nok "the reap left the lock"
+rm -rf plans/T1 plans/T1.plan.md
+
+t "claim_keep takes a named argument (keep=0 or keep=1); claim_set_port is gone (1.16.0)"
+run as_a drv keep keep=1; assert_eq "$OUT" "rc=0 key=K-1 tree=/t/w" "keep=1: key and tree"
+run as_a drv keep keep=0; assert_eq "$OUT" "rc=0 " "keep=0: nothing"
+for bad in 2 1 keep=2 "" "keep=1 keep=1"; do
+  # shellcheck disable=SC2086
+  run as_a drv keep $bad; assert_eq "$OUT" "rc=2 " "refused, nothing kept [$bad]"
+done
+run as_a drv has claim_set_port; assert_eq "$OUT" "not defined" "claim_set_port"
+run as_a drv has claim_set_fields; assert_eq "$OUT" "defined" "claim_set_fields stays"
+
+t "a new build claim warns once when plans/<ID>/ is not git-ignored (1.16.0); exit 0 all the same"
+IGW="warn: plans/G1/ is not git-ignored; it holds this session's claim record (session id, host name) and per-run keys: add plans/*/ to .gitignore"
+mk G1; run as_a ps_ claim G1 build
+assert_eq "$CODE" "0" "exit"; assert_eq "$ERR" "$IGW" "the warning, on stderr"; assert_contains "$OUT" "claimed G1 for build"
+run as_a ps_ claim G1 build; assert_eq "$ERR" "" "already mine: no second warning"
+as_a ps_ release G1 >/dev/null
+run as_a ps_ claim G1 plan; assert_eq "$CODE" "0" "plan claim: exit"; assert_eq "$ERR" "" "a plan claim: no warning"
+as_a ps_ release G1 >/dev/null
+printf 'plans/*/\n' > .gitignore
+run as_a ps_ claim G1 build; assert_eq "$CODE" "0" "ignored: exit"; assert_eq "$ERR" "" "ignored: no warning"
+as_a ps_ release G1 >/dev/null; rm -f .gitignore
+NR="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$NR"); mkdir "$NR/plans"; body G2 > "$NR/plans/G2.plan.md"
+( cd "$NR" && ps_ stamp plans/G2.plan.md >/dev/null )
+run as_a bash -c 'cd "$1" && "$BASH" "$2" claim plans/G2.plan.md build' _ "$NR" "$PS"
+assert_eq "$CODE" "0" "no git repository: exit"; assert_eq "$ERR" "" "no git repository: no warning"
 
 t "claim-lib.sh refuses to load without plan-lib.sh"
 run "$BASH" -c 'set -euo pipefail; . "$1/claim-lib.sh"; echo loaded' _ "$SHARED"

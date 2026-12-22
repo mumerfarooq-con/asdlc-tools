@@ -36,8 +36,9 @@
 #                                    hex digits of its cksum (1.15.0), so the suffix is 41 at most
 #   ASDLC_TEST_PORT=<port>
 #   then one NAME=value line per TEST_ENV pair of .asdlc/jira.conf, with {key}, {suffix} and {port}
-#   replaced by the three values above. The grammar and the deny list are in jira/scripts/lib.sh
-#   (asdlc_test_env_check). No jira.conf (a standalone implement-prd) means the three lines only.
+#   replaced by the three values above. The grammar and the deny list are in scripts/test-env-lib.sh
+#   (asdlc_test_env_check; sourced through jira/scripts/lib.sh). No jira.conf (a standalone
+#   implement-prd) means the three lines only.
 #
 # write: `plan-state.sh claimed <plan>` must print mine and the claim's purpose must be build, else
 #   exit 10. Refuses (exit 2) when the tree already has a file without one well-formed
@@ -59,7 +60,7 @@
 #     port: <port>
 #   and a fourth, "warn: ...", when another build claim is held in this checkout (one the port skip
 #   below counts), TEST_ENV is empty, and no test settings of the tree read the file or its names
-#   (asdlc_test_env_refs in jira/scripts/lib.sh: a read-only grep of the settings, conftest, .env*
+#   (asdlc_test_env_refs in scripts/test-env-lib.sh: a read-only grep of the settings, conftest, .env*
 #   and test-config files for .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT, and of the
 #   files under tests/, test/ and spec/ for .asdlc/test.env). Both builds
 #   would then share one test database and port. The warning changes nothing.
@@ -72,7 +73,8 @@
 #   that plan (its id or its ticket, alone or followed by -s<k>), else it is left: "nothing to clear:
 #   <path> is run <key>'s, not <ID>'s", exit 0 (a claim that records no tree falls back to the
 #   current checkout, whose file may be another build's). Prints "cleared <path> (<key>)", "nothing
-#   to clear: no <path>", or "nothing to clear: <tree> is gone".
+#   to clear: no <path>", or "nothing to clear: <tree> is gone". A tracked .asdlc/test.env is never
+#   removed (exit 2, 1.16.0), as write never replaces one.
 # show: prints the file; exit 1 and one line when there is none (or the tree is gone).
 # A symbolic link at <tree>/.asdlc, at the file, at <git-common-dir>/info or at its exclude file is
 # refused, as is a tracked .asdlc/test.env.
@@ -82,8 +84,10 @@
 # claim in this checkout (this session's on another plan, another live session's, or one on
 # another host; dead claims do not count, and an unreadable record has no port to read) and every
 # port something listens on: lsof -nP -iTCP:<port> -sTCP:LISTEN when lsof exists, else a bash
-# /dev/tcp connect to 127.0.0.1 (no network, no nc). After 800 ports it gives up (exit 2). A test seam: ASDLC_PORT_PROBE, when it names an
-# executable file, replaces the probe (called with the port; exit 0 = in use).
+# /dev/tcp connect to 127.0.0.1 (no network, no nc). After 800 ports it gives up (exit 2). A test
+# seam: ASDLC_PORT_PROBE, when it names an executable file, replaces the probe (called with the port;
+# exit 0 = in use). Since 1.16.0 it is honoured only with ASDLC_TEST_FIXTURE_CHECK=1, like the other
+# test seams; without it write prints a warning and uses the built-in probe (clear and show ignore it).
 #
 # Exit codes: 0 done (clear: also nothing to clear, or the tree is gone); 1 show found no file;
 # 10 write without this session's build claim, or a file owned by another session's live build
@@ -95,7 +99,7 @@ set -euo pipefail
 TE_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$TE_HERE/plan-lib.sh"             # die, re_ok, has_eol, and the EXIT trap (cleanup)
 . "$TE_HERE/claim-lib.sh"            # sources session-lib.sh; claim_each, claim_set_fields
-. "$TE_HERE/../jira/scripts/lib.sh"  # the config allowlist and parser, and the TEST_ENV grammar
+. "$TE_HERE/../jira/scripts/lib.sh"  # the config allowlist and parser; it sources test-env-lib.sh
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 TE_PS="$TE_HERE/plan-state.sh"
 ps_() { "$BASH" "$TE_PS" "$@"; }     # the same bash as this script (a /bin/bash run covers both)
@@ -274,11 +278,18 @@ te_recorded_tree() {
 }
 
 # --- the port -------------------------------------------------------------------------------------
-TE_PROBE=""
-if [ -n "${ASDLC_PORT_PROBE:-}" ]; then
-  if [ -f "$ASDLC_PORT_PROBE" ] && [ -x "$ASDLC_PORT_PROBE" ]; then TE_PROBE="$ASDLC_PORT_PROBE"
+# The probe seam, looked at once, when write first picks a port (clear and show never print about it:
+# callers such as run-state.sh read their combined output).
+TE_PROBE=""; TE_PROBE_SET=0
+te_probe_init() {
+  [ "$TE_PROBE_SET" = 0 ] || return 0
+  TE_PROBE_SET=1
+  [ -n "${ASDLC_PORT_PROBE:-}" ] || return 0
+  if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ]; then
+    echo "warn: ASDLC_PORT_PROBE is a test seam, honoured only with ASDLC_TEST_FIXTURE_CHECK=1; using the built-in probe" >&2
+  elif [ -f "$ASDLC_PORT_PROBE" ] && [ -x "$ASDLC_PORT_PROBE" ]; then TE_PROBE="$ASDLC_PORT_PROBE"
   else echo "warn: ASDLC_PORT_PROBE is not an executable file; using the built-in probe" >&2; fi
-fi
+}
 te_port_busy() {  # <port>: 0 when something listens on it
   if [ -n "$TE_PROBE" ]; then "$TE_PROBE" "$1" >/dev/null 2>&1; return; fi
   if command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; return; fi
@@ -286,6 +297,7 @@ te_port_busy() {  # <port>: 0 when something listens on it
 }
 te_pick_port() {  # <id> -> TE_PORT, skipping the ports in TE_TAKEN (te_collect_claim_ports first)
   local h start i p
+  te_probe_init
   h="$(printf '%s' "$1" | cksum | awk '{print $1}')"
   start=$((h % TE_PORT_N)); i=0
   while [ "$i" -lt "$TE_PORT_N" ]; do
@@ -381,6 +393,9 @@ case "$cmd" in
     te_gone "nothing to clear" 0
     te_tree
     if [ ! -e "$TE_FILE" ]; then echo "nothing to clear: no $TE_FILE"; exit 0; fi
+    if git -C "$TREE" ls-files --error-unmatch -- .asdlc/test.env >/dev/null 2>&1; then
+      die 2 "refusing: .asdlc/test.env is tracked in git in $TREE; test-env.sh never writes or removes a tracked file (git rm --cached it to make it local); left as it is"
+    fi
     key="$(te_file_key)" || die 2 "refusing: $TE_FILE has no single well-formed ASDLC_RUN_KEY line, so test-env.sh did not write it; left as it is (remove it by hand if it is stale)"
     if [ -n "$plan" ] && ! te_key_names_plan "$key"; then
       echo "nothing to clear: $TE_FILE is run $key's, not $te_pid's"; exit 0

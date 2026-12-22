@@ -84,3 +84,32 @@ asdlc_home_from_plan_tree() {
   ASDLC_FROM_PLAN_TREE="$ASDLC_WT_TOP"
   return 0
 }
+
+# asdlc_physical_path <absolute path>: the path with every symbolic link resolved, in its parents and in
+# its last component, following a chain of links (40 at most), as realpath does (macOS has no realpath
+# in bash 3.2's userland, and BSD readlink has no -f). The last component need not exist: a dangling
+# link resolves to where it points. Prints the result; returns 1, printing nothing, when the path is
+# not absolute, a parent directory cannot be entered, or the chain is longer than 40 links. Used by the
+# WORKTREE_LINKS containment check in jira/scripts/lib.sh (1.16.0).
+asdlc_physical_path() {
+  local p="$1" d b t n=0
+  while [ "$n" -lt 40 ]; do
+    n=$((n + 1))
+    case "$p" in /*) ;; *) return 1 ;; esac
+    while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+    if [ "$p" = / ]; then echo /; return 0; fi
+    d="${p%/*}"; b="${p##*/}"; [ -n "$d" ] || d=/
+    case "$b" in
+      .|..) (CDPATH='' cd -P -- "$p" 2>/dev/null && pwd -P) || return 1; return 0 ;;
+    esac
+    d="$(CDPATH='' cd -P -- "$d" 2>/dev/null && pwd -P)" || return 1
+    if [ -L "$d/$b" ]; then
+      t="$(readlink "$d/$b")" || return 1
+      case "$t" in /*) p="$t" ;; *) p="${d%/}/$t" ;; esac
+      continue
+    fi
+    printf '%s\n' "${d%/}/$b"
+    return 0
+  done
+  return 1
+}

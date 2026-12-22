@@ -5,6 +5,8 @@
 # plan. Synthetic sessions only, as in test-claims.sh: every call sets its own CLAUDE_PID and
 # CLAUDE_CODE_SESSION_ID. Session A is this test shell ($$); other live sessions are
 # "holder" processes (a cat blocked on a FIFO, killed by the trap); a dead PID is a finished `true`.
+# D6 (1.16.0): a holder's PID is no ancestor of the scripts, so as_b and as_c set the test opt-in
+# ASDLC_TEST_FIXTURE_CHECK=1; A ($$, an ancestor) needs none.
 . "$(dirname "$0")/helpers.sh"
 RS="$S/run-state.sh"; PS="$SHARED/plan-state.sh"
 rs_() { "$BASH" "$RS" "$@"; }
@@ -32,8 +34,8 @@ new_holder; PID_C="$HOLDER"
 true & DEAD=$!; wait "$DEAD"
 
 as_a() { CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
-as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
-as_c() { CLAUDE_PID="$PID_C" CLAUDE_CODE_SESSION_ID="$SID_C" "$@"; }
+as_b() { ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }
+as_c() { ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_C" CLAUDE_CODE_SESSION_ID="$SID_C" "$@"; }
 no_session() { env -u CLAUDE_PID ASDLC_SESSION_COMM=asdlc-no-such-process CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
 
 # A sandbox repo with one commit on main, pushed to a local bare "origin".
@@ -55,7 +57,7 @@ field() { awk -v k="$2:" '$1 == k {sub(/^[^:]*: /, ""); print; exit}' "$1"; }
 rec_set() {  # <owner file> <key> <value>: what a crash, a resume or another host leaves behind
   K="$2:" V="$3" awk '$1 == ENVIRON["K"] {print ENVIRON["K"] " " ENVIRON["V"]; next} {print}' "$1" > "$1.t" && mv "$1.t" "$1"
 }
-rec_del() {  # <owner file> <key>: drop a key, e.g. machine, to get a 1.13.0 record (host decides "this machine")
+rec_del() {  # <owner file> <key>: drop a key, e.g. machine_h, to get a 1.13.0 record (host decides "this machine")
   K="$2:" awk '$1 != ENVIRON["K"]' "$1" > "$1.t" && mv "$1.t" "$1"
 }
 lstart_of() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }   # as session-lib.sh
@@ -129,7 +131,7 @@ as_a ps_ claim H1 build >/dev/null; as_b ps_ claim H2 build >/dev/null
 OLD_LABEL="aaaa1111@oldhost"                # lock printed this before uname -n changed
 rec_set "$(reg "$SID_A")" host oldhost.example; rec_set "$(reg "$SID_A")" run "$OLD_LABEL"
 rec_set plans/H1/.run.lock/owner host oldhost.example; rec_set plans/H1/.run.lock/owner run "$OLD_LABEL"
-rec_del "$(reg "$SID_A")" machine; rec_del plans/H1/.run.lock/owner machine   # 1.13.0 records
+rec_del "$(reg "$SID_A")" machine_h; rec_del plans/H1/.run.lock/owner machine_h   # 1.13.0 records
 run as_a rs_ status; assert_contains "$OUT" "run $OLD_LABEL live (this session)" "own registration: this session"
 assert_contains "$OUT" "claim H1 build mine $OLD_LABEL oldhost.example" "own claim: mine"
 run as_a ps_ claimed H1; assert_eq "$OUT" "mine" "claimed: mine"
@@ -145,7 +147,7 @@ run as_b rs_ unlock "$LABEL_B"; assert_eq "$CODE" "0" "B unlocks with its own la
 [ ! -e plans/H2/.run.lock ] && ok || nok "B's claim left"
 t "a host-name change: a registration under this id held by another live process stays other-host"
 as_a rs_ lock >/dev/null
-rec_set "$(reg "$SID_A")" host oldhost.example; rec_del "$(reg "$SID_A")" machine
+rec_set "$(reg "$SID_A")" host oldhost.example; rec_del "$(reg "$SID_A")" machine_h
 rec_set "$(reg "$SID_A")" pid "$PID_B"; rec_set "$(reg "$SID_A")" lstart "$(lstart_of "$PID_B")"
 run as_a rs_ unlock; assert_eq "$CODE" "2" "unlock refused"; assert_contains "$ERR" "another host"
 [ -f "$(reg "$SID_A")" ] && ok || nok "the other process's registration was removed"
@@ -181,7 +183,7 @@ ln -s "$SB" "$LOCK"; run as_a rs_ lock; assert_eq "$CODE" "2" "symlinked sentine
 t "force-unlock: dead registrations go; the sentinel stays while a run is registered live (or on another host)"
 as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; as_c rs_ lock >/dev/null
 rec_set "$(reg "$SID_B")" pid "$DEAD"
-rec_set "$(reg "$SID_C")" host elsewhere.example; rec_set "$(reg "$SID_C")" pid "$DEAD"; rec_del "$(reg "$SID_C")" machine
+rec_set "$(reg "$SID_C")" host elsewhere.example; rec_set "$(reg "$SID_C")" pid "$DEAD"; rec_del "$(reg "$SID_C")" machine_h
 run as_a rs_ force-unlock; assert_eq "$CODE" "0" "exit"
 assert_contains "$OUT" "removed a dead run registration: $LABEL_B"
 assert_contains "$OUT" "kept the version-2 sentinel ./$LOCK: 2 run(s) still registered" "never removed, not even for a moment"
@@ -251,7 +253,7 @@ WORKTREE $SB/.worktrees/S1" "the branch and its worktree"
 assert_eq "$(branch_now)/$(git rev-parse HEAD)" "main/$main_sha" "the main checkout is untouched"
 assert_eq "$(ps_ get plans/S1.plan.md branch)" "feature/S1-do-it" "recorded"
 t "start-branch: an other-host build claim, a plan claim and a dead build claim do not block either"
-rec_set plans/S9/.run.lock/owner host elsewhere.example; rec_del plans/S9/.run.lock/owner machine
+rec_set plans/S9/.run.lock/owner host elsewhere.example; rec_del plans/S9/.run.lock/owner machine_h
 plan S6; run as_a rs_ start-branch plans/S6.plan.md "do it"; assert_eq "$CODE" "0" "other host"
 as_a ps_ force-release S9 >/dev/null
 as_b ps_ claim S9 plan >/dev/null
@@ -296,13 +298,13 @@ as_a rs_ lock >/dev/null; as_b rs_ lock >/dev/null; as_c rs_ lock >/dev/null
 rec_set "$(reg "$SID_C")" pid "$DEAD"
 mkdir plans/.runs/dddd4444-test-session-d; cp "$(reg "$SID_B")" "$(reg dddd4444-test-session-d)"
 rec_set "$(reg dddd4444-test-session-d)" session dddd4444-test-session-d; rec_set "$(reg dddd4444-test-session-d)" run "dddd4444@elsewhere"
-rec_set "$(reg dddd4444-test-session-d)" host elsewhere.example; rec_set "$(reg dddd4444-test-session-d)" machine OTHER-MACHINE-0001
+rec_set "$(reg dddd4444-test-session-d)" host elsewhere.example; rec_set "$(reg dddd4444-test-session-d)" machine_h 0123456789abcdef0123456789abcdef
 rec_set "$(reg dddd4444-test-session-d)" since 2026-01-01T00:00:00Z
 for k in A1 B1 B2 D1 O1; do plan "$k"; done
 as_a ps_ claim A1 build >/dev/null; as_b ps_ claim B1 build >/dev/null; as_b ps_ claim B2 plan >/dev/null
 as_c ps_ claim D1 build >/dev/null; rec_set plans/D1/.run.lock/owner pid "$DEAD"
 as_b ps_ claim O1 build >/dev/null; rec_set plans/O1/.run.lock/owner host elsewhere.example
-rec_del plans/O1/.run.lock/owner machine; printf 'machine: OTHER-MACHINE-0001\n' >> plans/O1/.run.lock/owner
+rec_del plans/O1/.run.lock/owner machine_h; printf 'machine: OTHER-MACHINE-0001\n' >> plans/O1/.run.lock/owner   # a 1.15 record
 mkdir -p plans/U1/.run.lock; mkdir -p plans/U2/.run.lock; touch -t 202001010000 plans/U2/.run.lock
 mkdir -p plans/X1; : > plans/X1/.run.lock
 run as_a rs_ status; assert_eq "$CODE" "0" "exit"
@@ -341,7 +343,7 @@ run as_a ps_ force-release M1; assert_eq "$CODE" "0" "force-release clears the c
 rm -rf "plans/.runs/$SID_C"
 
 t "D5: a registration under a renamed host but this machine's id is this session's; unlock works"
-if [ -n "$(field "$(reg "$SID_A")" machine)" ]; then
+if [ -n "$(field "$(reg "$SID_A")" machine_h)" ]; then
   rec_set "$(reg "$SID_A")" host oldhost.example; rec_set "$(reg "$SID_A")" run "aaaa1111@oldhost"
   rec_set plans/A1/.run.lock/owner host oldhost.example
   run as_b ps_ claimed A1; assert_eq "$OUT" "live $(field plans/A1/.run.lock/owner run) oldhost.example" "another session: live, not other-host"
@@ -356,7 +358,7 @@ as_b rs_ unlock >/dev/null 2>&1; rm -rf plans/.runs/dddd4444-test-session-d plan
 
 # ---- 1.15.0 (S2 Task 3): unlock keeps an executing claim (D1) and releases before it refuses (D2) ----
 printf '#!/bin/sh\nexit 1\n' > "$FIFO_DIR/probe"; chmod +x "$FIFO_DIR/probe"   # every port free: no lsof
-te_() { ASDLC_PORT_PROBE="$FIFO_DIR/probe" "$BASH" "$SHARED/test-env.sh" "$@"; }
+te_() { ASDLC_TEST_FIXTURE_CHECK=1 ASDLC_PORT_PROBE="$FIFO_DIR/probe" "$BASH" "$SHARED/test-env.sh" "$@"; }
 ENVF=.asdlc/test.env
 
 t "D1: unlock keeps the claim of a plan still executing, and its test env file; its other claims go"
@@ -462,5 +464,39 @@ as_a ps_ claim R9 build >/dev/null; as_a ps_ set plans/R9.plan.md status executi
 run as_a ps_ reset-executing R9; assert_eq "$CODE" "0" "exit"
 run as_a ps_ claimed R9; assert_eq "$OUT" "mine" "kept"
 as_a ps_ release R9 >/dev/null
+
+# ---- 1.16.0 (S4 Task 1): force-unlock --other-host (D5) and stage's claim check (security MINOR) ----------
+t "D5: force-unlock --other-host removes another host's run registrations; without the flag they stay"
+git_sandbox
+as_a rs_ lock >/dev/null; as_c rs_ lock >/dev/null
+rec_set "$(reg "$SID_C")" host elsewhere.example; rec_del "$(reg "$SID_C")" machine_h
+run as_a rs_ force-unlock; assert_eq "$CODE" "0" "exit"
+[ -f "$(reg "$SID_C")" ] && ok || nok "plain force-unlock removed another host's registration"
+run as_a rs_ force-unlock --other-host; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "removed a run registration from another host: cccc3333@${HOST%%.*} (elsewhere.example)"
+[ ! -e "plans/.runs/$SID_C" ] && ok || nok "another host's registration left"
+[ -f "$(reg "$SID_A")" ] && ok || nok "a live registration was removed"
+assert_contains "$OUT" "kept the version-2 sentinel ./$LOCK: 1 run(s) still registered" "A's live run keeps the sentinel"
+run as_a rs_ force-unlock --everything; assert_eq "$CODE" "2" "an unknown flag"
+run as_a rs_ force-unlock --other-host extra; assert_eq "$CODE" "2" "too many arguments"
+as_a rs_ unlock >/dev/null
+run as_a rs_ force-unlock --other-host; assert_contains "$OUT" "removed the version-2 sentinel" "nothing left: the sentinel goes as before"
+
+t "stage: only with this session's build claim; another session's, a planning or a resumable claim is 10 and stages nothing"
+git_sandbox; plan T1
+as_a rs_ start-branch plans/T1.plan.md "stage" >/dev/null 2>&1; WTT="$SB/.worktrees/T1"
+echo a > "$WTT/a.txt"
+run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "no claim"; assert_contains "$ERR" "nothing staged"
+as_b ps_ claim T1 build >/dev/null
+run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "another session's build claim"; assert_contains "$ERR" "$LABEL_B"
+assert_eq "$(git -C "$WTT" diff --cached --name-only)" "" "nothing staged in B's build"
+as_b ps_ release T1 >/dev/null; as_a ps_ claim T1 plan >/dev/null
+run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "this session's planning claim"
+as_a ps_ release T1 >/dev/null; as_a ps_ claim T1 build >/dev/null; rec_set plans/T1/.run.lock/owner pid "$DEAD"
+run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "this session's claim from before a resume (take it back first)"
+rec_set plans/T1/.run.lock/owner pid "$$"
+run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE/$OUT" "0/staged 1 path(s) in $WTT" "this session's build claim"
+run as_a rs_ stage T9 -- a.txt; assert_eq "$CODE" "2" "no such plan stays 2"
+as_a ps_ release T1 >/dev/null
 
 finish

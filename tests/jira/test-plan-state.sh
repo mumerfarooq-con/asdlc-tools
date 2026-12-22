@@ -922,4 +922,19 @@ assert_same "$P" "$SB/aw.before" "plan after a refused set"
 assert_eq "$(ls -A plans | tr '\n' ' ')" "AW.plan.md AX.plan.md AY.plan.md " "no temp file left"
 chmod 755 "$NOTMP"
 
+
+t "a missing argument exits 2, not 0, under every bash (1.16.0: bash 3.2's EXIT trap turned \${1:?} into 0)"
+sandbox; mkdir plans; body > plans/PROJ-1.plan.md
+RS="$ROOT/plugins/asdlc/jira/scripts/run-state.sh"
+for bash_bin in "$BASH" /bin/bash; do
+  [ -x "$bash_bin" ] || continue
+  run "$bash_bin" "$PS"; assert_eq "$CODE" "2" "$bash_bin: no subcommand"
+  run "$bash_bin" "$PS" check; assert_eq "$CODE" "2" "$bash_bin: check with no plan (0 is RUNNABLE)"
+  run "$bash_bin" "$PS" check ""; assert_eq "$CODE" "2" "$bash_bin: check with an empty plan"
+  run "$bash_bin" "$PS" set plans/PROJ-1.plan.md; assert_eq "$CODE" "2" "$bash_bin: set with no field"
+  run "$bash_bin" "$PS" get plans/PROJ-1.plan.md; assert_eq "$CODE" "2" "$bash_bin: get with no field"
+  run "$bash_bin" "$RS"; assert_eq "$CODE" "2" "$bash_bin: run-state.sh with no subcommand"
+  run "$bash_bin" "$RS" next-slice; assert_eq "$CODE" "2" "$bash_bin: run-state.sh next-slice with no plan"
+done
+
 finish

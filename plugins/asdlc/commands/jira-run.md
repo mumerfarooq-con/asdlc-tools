@@ -143,7 +143,7 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
    Line 2 is `WORKTREE <path>`: keep `<path>` as `<WT>`, the plan's git worktree, where its code, git and tests run. The
    path may hold a space (the repository's own path): put `<WT>` in single quotes wherever you pass it (`--tree '<WT>'`) or
    run a command with it (`git -C '<WT>' …`). A line 3
-   `LEGACY` means `<WT>` is this main checkout (a build started before 1.15.0 resumed in place): say so; everything below
+   `LEGACY` means `<WT>` is this main checkout (a build started before 1.15.0 resumed in place; `# LEGACY(1.13/1.14):` removed in 2.0): say so; everything below
    still uses `<WT>`.
    - A plan with no branch yet gets a new `feature/<KEY>-<slug>` (`feature/<KEY>-<slug>-s<k>` for slice 2 and later) off a freshly
      fetched `origin/<TARGET_BRANCH>`, recorded in the plan, in a new worktree `.worktrees/<ID>`. A plan whose earlier run crashed
