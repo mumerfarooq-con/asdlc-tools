@@ -44,7 +44,7 @@ Add these lines to `.gitignore`: `plans/.jira-run.lock`, `plans/*.plan.md`, `pla
 `plans/*.plan.prev.md` and `prds/`. Plans and PRDs hold ticket text, `plans/<ID>/impact.md` can
 quote code, and `.plan.prev.md` holds an old plan. A run stages only the files the executor
 reports, never these. `plans/*/` also covers the claims and run registrations (`plans/<ID>/.run.lock`,
-`plans/.runs/`). `jira-setup.sh check` warns when any of them is not ignored.
+`plans/.runs/`). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.16.1), as a new build claim does for `plans/<ID>/`.
 
 ### Where your token goes
 Your Jira token is sent only to `JIRA_BASE_URL`, so that URL is checked before every call. It must
@@ -442,7 +442,7 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   database names the run used (`test database to drop: <name>`, then `test database suffix: <suffix>`).
   asdlc never drops a database: `/asdlc:merged` lists them for you to drop by hand. A worktree with
   changes, a real file where a link should be, or a test env file it could not clear is kept (exit 12),
-  links and all. Another session's claim on the plan stops it before anything changes (exit 10). It
+  links and all. Another session's claim on the plan stops it before anything changes (exit 10); it reads the claim again just before it clears the test env file (1.16.1), so a session that claimed the plan in the meantime keeps everything, and one that claims it later still keeps its worktree (exit 10). It
   refuses a plan that is not `done` or `waiting`: a failed, skipped or blocked plan keeps its worktree
   until you remove it, and `gc` lists it.
 - **Leftovers: `run-state.sh gc`.** Read-only, and pre-approvable as the exact rule `run-state.sh gc`.
@@ -464,7 +464,7 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   recorded tree is a plan worktree, a write to a file of the main checkout outside `plans/`, `prds/`
   and that worktree is refused, and the message names the worktree. The path is resolved physically,
   so a write through a `WORKTREE_LINKS` link (which points into the main checkout) is refused too:
-  change a linked `.env` from the main checkout, not through a build. With the guard off (the
+  change a linked `.env` from the main checkout, not through a build. The path is walked one part at a time, as the OS walks it, so a `..` after a symlink leaves the link's target (1.16.1); when folding `..` first would give another path, both must be allowed. With the guard off (the
   default), no build claim in a plan worktree, or a legacy build, it allows everything; a build claim
   with no worktree recorded yet does not lift the guard of another one that has one, and another
   session's claim never affects this session. A claim whose worktree was removed still guards; the
@@ -845,9 +845,9 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `bb-open-pr.sh <branch> <title> [dest]` (REST) | `0` PR opened, prints `<id> <url>`; `1` config missing or Bitbucket refused the call; `2` refused before any request: bad `--description-file`, `BB_TRANSPORT` is not `rest` or not valid |
 | `bb-open-pr.sh --mcp-args …` | `0` request opened, prints the call to make; `1` config or request write failed; `2` refused: no Claude Code session, MCP server or profile not usable, `BB_TRANSPORT=rest`, bad `--description-file`, branch gives no slot name |
 | `bb-open-pr.sh --from-mcp <branch>` | `0` prints `<id> <url>`; `1` no valid capture (make the printed call first); `2` no session, no branch given, or `--description-file` given |
-| `bb-pr-comment.sh <pr-id> [text \| --file]` (REST) | `0` posted; `1` config missing or Bitbucket refused the call; `2` refused, nothing posted: first line does not start with `[asdlc] `, a `Human review:` comment without `--record`, bad `--file`, `--file` and text together, `--fixtures`/`--conf` without the test opt-in, `BB_TRANSPORT` is not `rest` |
-| `bb-pr-comment.sh --mcp-args <pr-id> …` | `0` request opened, prints the call; `2` refused: pr-id not a number, the marker rules above, no session, MCP server or profile not usable |
-| `bb-pr-comment.sh --from-mcp <pr-id>` | `0` posted; `1` no valid capture; `2` pr-id not a number, or no session |
+| `bb-pr-comment.sh <pr-id> [text \| --file]` (REST) | `0` posted; `1` config missing or Bitbucket refused the call; `2` refused, nothing posted: pr-id missing or not a plain number (digits only, no leading zero, at most 18), first line does not start with `[asdlc] `, a `Human review:` comment without `--record`, bad `--file`, `--file` and text together, `--fixtures`/`--conf` without the test opt-in, `BB_TRANSPORT` is not `rest` |
+| `bb-pr-comment.sh --mcp-args <pr-id> …` | `0` request opened, prints the call; `2` refused: pr-id not a plain number (no leading zero, at most 18 digits), the marker rules above, no session, MCP server or profile not usable |
+| `bb-pr-comment.sh --from-mcp <pr-id>` | `0` posted; `1` no valid capture; `2` pr-id not a plain number (no leading zero, at most 18 digits), or no session |
 | `jira-conf.sh [KEY]` | `0` printed; `1` unknown key, or no config |
 | `jira-context.sh fetch <KEY>` | `0` context built, prints its path and counts; `1` nothing written: the Jira read failed (`--source mcp`: no valid capture), bad `PIPELINE_COMMENT_MARKER`, `JIRA_BASE_URL` unset or refused; `2` refused, nothing written: bad key or arguments, `JIRA_TRANSPORT` conflicts with `--source`, a plan exists that is not STALE, bad `MAX_IMAGES`/`MAX_IMAGE_MB`, bad saved data; `3` (`--source mcp`) the capture holds only part of the comments: fetch over REST |
 | `jira-context.sh build <KEY> --source <s>` | `0` built; `1` `PIPELINE_COMMENT_MARKER` empty or bad; `2` refused: bad arguments, `raw/` missing, from another source or not this ticket, a plan exists that is not STALE, malformed data |
