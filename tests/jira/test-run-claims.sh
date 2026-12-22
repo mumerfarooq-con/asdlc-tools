@@ -45,10 +45,9 @@ git_sandbox() {
   git init -q --bare "$SB/origin.git"; git remote add origin "$SB/origin.git"; git push -q -u origin main
   mkdir -p plans
 }
-human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 executing() { plan "$1"; as_a ps_ set "plans/$1.plan.md" status executing >/dev/null; }
 branch_now() { git symbolic-ref --short -q HEAD; }

@@ -44,7 +44,7 @@ Add these lines to `.gitignore`: `plans/.jira-run.lock`, `plans/*.plan.md`, `pla
 `plans/*.plan.prev.md` and `prds/`. Plans and PRDs hold ticket text, `plans/<ID>/impact.md` can
 quote code, and `.plan.prev.md` holds an old plan. A run stages only the files the executor
 reports, never these. `plans/*/` also covers the claims and run registrations (`plans/<ID>/.run.lock`,
-`plans/.runs/`). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.16.1), as a new build claim does for `plans/<ID>/`.
+`plans/.runs/`) and the copy of each approved plan (`plans/<ID>/.approved.md`, 1.16.1). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.16.1), as a new build claim does for `plans/<ID>/`.
 
 ### Where your token goes
 Your Jira token is sent only to `JIRA_BASE_URL`, so that URL is checked before every call. It must
@@ -75,9 +75,12 @@ After a planning run, open `./plans/<KEY>.plan.md`:
 4. Run `/asdlc:plan validate <KEY>` any time to see what is still missing.
 5. Run `/asdlc:plan approve <KEY>`. It validates first, then runs `plan-approve.sh`, which
    the harness asks you to confirm. That confirmation is the approval: the script is never
-   pre-approved, and there is no more hand-editing `status: approved`. `plan-state.sh` has no
-   `approve` command any more. `approve` refuses a plan whose check says `STALE` (the ticket
-   changed): re-plan it instead.
+   pre-approved, and editing the `status:` line approves nothing (since 1.16.1 the plan then stays
+   `PENDING`, see below). `plan-state.sh` has no `approve` command any more. `approve` refuses a plan
+   whose check says `STALE` (the ticket changed): re-plan it instead. `plan-approve.sh` keeps a copy
+   of the text you approved in `plans/<KEY>/.approved.md`; when you re-approve an edited plan,
+   `/asdlc:plan approve` first shows you the diff from that copy (`plan-state.sh diff-approved <KEY>`,
+   read-only) and only then asks you to confirm.
 
 `/asdlc:plan replan <KEY>` moves a plan to `./plans/<KEY>.plan.prev.md` (refused while it is
 executing). The next planning run re-plans the ticket and reuses the answers kept in `.prev`.
@@ -87,7 +90,7 @@ The header block, written by `stamp`:
 <!-- asdlc
 ticket: PROJ-142
 status: pending
-plan_hash: sha256:...    <-- tool-managed, don't touch
+plan_hash: stamped-sha256:...    <-- tool-managed, don't touch (approve writes approved-sha256:...)
 ...
 -->
 <the plan>
@@ -99,9 +102,19 @@ plan_hash: sha256:...    <-- tool-managed, don't touch
 - The contract: everything you sign off is above the line, Critic notes and Open-question answers
   included. Only the machine run log is below it, and it is never a source of work. `stamp` owns
   the line: it adds it, and refuses a plan that already contains one.
-- `check` words: `EDITED` means the plan above the line no longer matches its hash (someone edited
-  it after approval or stamping): run `/asdlc:plan approve <KEY>` again once you've reviewed the
-  edit. `STALE` means the ticket changed after approval (`status: stale`, set by the stale check
+- Two kinds of hash (1.16.1). `stamp` writes `stamped-sha256:`, a hash of the plan in its own domain:
+  it records what was stamped but never approves. `plan-approve.sh` writes `approved-sha256:`, the
+  approval hash, and only a plan whose approval hash matches is `RUNNABLE`. A plan whose `status:`
+  line was changed to `approved` by hand, over a stamp hash, checks `PENDING`, and `check` says on
+  stderr that it was never approved. Hashes written by 1.16.0 and earlier (`sha256:`) are read as
+  approval hashes, so plans you approved then stay `RUNNABLE`. The one limitation: 1.16.0's `stamp`
+  wrote that same hash, so a plan stamped by 1.16.0 or earlier and still pending can still be made
+  `RUNNABLE` by a hand edit of its status line, until it is re-stamped or approved. Re-plan such
+  plans, or approve them, after upgrading.
+- `check` words: `EDITED` means the plan above the line no longer matches its approval hash (someone
+  edited it after approval): run `/asdlc:plan approve <KEY>` again. It shows you the diff from the
+  text you approved before you confirm (a plan approved before 1.16.1 has no copy, so read the whole
+  plan). `STALE` means the ticket changed after approval (`status: stale`, set by the stale check
   below): re-plan it. `NEEDS_INFO` and `BLOCKED` are likewise set from outside. All of these
   fail closed: the plan is skipped and reported.
 - To skip a ticket permanently, set `status: skip` (or delete the file).
@@ -112,6 +125,15 @@ plan_hash: sha256:...    <-- tool-managed, don't touch
 - Plans stamped before 1.2.0 restart from scratch after a re-stamp and your re-approval, because
   their agents logged inside the tasks, not in a Progress section.
 - Plans written by earlier in-repo versions (header `<!-- jira-run:approval`) keep working.
+
+Trust model of the approval gate: it stops an honest agent and an accidental edit. No command an
+agent runs can approve (`plan-approve.sh` is never pre-approved, so the harness asks you), a hand edit
+of the header never makes a plan runnable, and an edit of an approved plan stops it until you
+re-approve it over the diff. It is **not a security control** against an agent that deliberately
+forges an approval with its own shell, for example by recomputing the approval hash and writing it
+into the file: the hash is a checksum, not a signature, and the files live in your working tree.
+Against that, Claude Code's permission prompts are the control: don't pre-approve shell or write
+access to `plans/` beyond what the commands ask for, and read what a run asks you to confirm.
 
 ### Impact scan
 `scripts/impact-scan.sh <ID>` (shared, in the plugin's `scripts/`) reads `./plans/<ID>/terms.txt`
@@ -798,7 +820,7 @@ confirm a merge or empty the review queue.
   holds the plan); 20 from `start-branch` (a worktree is in the way, 1.15.0); 18 from `start-branch` is
   retired in 1.15.0. `reset-executing` reports a plan another session holds as `skipped`. `unlock` keeps
   a claim on a plan still `executing`.
-- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | replan | progress | slice | report-id | log | find-branch | find-pr`, and the claims: `claim <plan> build|plan | release | claimed | holds-build` (`holds-build` is read-only and no command pre-approves it since 1.15.0), plus the human-only `force-release`. It
+- `plan-state.sh` — the approval/hash engine: `stamp | check | set | get | reset-executing | validate | diff-approved | replan | progress | slice | report-id | log | find-branch | find-pr`, and the claims: `claim <plan> build|plan | release | claimed | holds-build` (`holds-build` is read-only and no command pre-approves it since 1.15.0), plus the human-only `force-release`. It
   lives in the plugin's shared `scripts/`, because `/asdlc:implement-prd` uses it outside Jira too.
   The writers (`stamp`, `set`, `log`, `replan`, `reset-executing`) exit 10 on a plan another session
   holds, and write through a temp file in the plan's own directory. Since 1.15.0 each looks at the
@@ -812,7 +834,11 @@ confirm a merge or empty the review queue.
   tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
   `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
-  `/asdlc:plan approve`, never pre-approved. Refuses invalid, edited and STALE plans.
+  `/asdlc:plan approve`, never pre-approved. The only writer of the approval hash: a plan is
+  `RUNNABLE` only after it ran. Refuses invalid and STALE plans, and an approved plan whose header or
+  progress line was tampered with (a duplicated field). An approved plan edited above the progress
+  line (`EDITED`) is re-approved over its new text, after `/asdlc:plan approve` has shown you the diff
+  (`plan-state.sh diff-approved`). Keeps the approved text in `plans/<ID>/.approved.md`.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.
 - `bb-open-pr.sh`, `bb-pr-comment.sh` — open a PR (`--description-file <path>`: a file under `plans/`, same rules as `--file`), comment on it (marker rule, `--file`, `--record`).
 - `review-queue.sh` — the review queue (see Human review). `review-record.sh` — `add | last | parse-comment`,
@@ -903,15 +929,16 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `impact-core.sh --id … --terms … --out … --top …` | `0` written, prints one line; `2` nothing written: bad usage, bad or too many terms, no terms, pass limit reached, failed search |
 | `impact-core.sh --secret-globs` | `0` |
 | `impact-scan.sh <ID> [--reset]` | `0` `impact.md` written; `2` nothing written: usage, bad ID, no `terms.txt`, plugin template missing, bad term, no terms, third pass (use `--reset`), failed search |
-| `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input: no such plan, STALE (re-plan), not pending/needs-info/blocked or a cleanly edited approved plan; `16` no header block; `20` plan INVALID, nothing written |
+| `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input, not approved: no such plan, STALE (re-plan), not pending/needs-info/blocked or a cleanly edited approved plan, a symlinked `plans/<ID>` or copy, the copy could not be written, or the plan changed while being approved; `16` no header block; `20` plan INVALID, nothing written |
 | `plan-state.sh check <plan>` | `0` RUNNABLE; `10` PENDING; `11` EDITED; `12` EXECUTING; `13` DONE; `14` FAILED; `15` SKIP (also rejected); `16` MISSING; `17` STALE; `18` NEEDS_INFO; `19` BLOCKED; `21` WAITING; `2` no plan given, or a bad one |
 | `plan-state.sh stamp <plan> [ticket]` | `0` stamped (pending); `2` no such plan, bad ticket, or malformed fingerprint file; `3` nothing written: header not closed, empty body, or a progress-line problem (more than one, one in a plan with no header block, or one not followed by `## Progress`); `10` another session holds the plan |
 | `plan-state.sh set <plan> <field> <val>` | `0` set; `2` refused: field not status/branch/pr, bad value, a move not allowed (approved never), `slice` or a fingerprint field; `10` another session holds the plan; `16` no header block |
-| `plan-state.sh reset-executing <plan>` | `0` executing to approved (a dead claim is released); `2` not EXECUTING; `10` another session holds the plan; `11` the approved part changed (re-stamp, re-approve); `16` no header block |
+| `plan-state.sh reset-executing <plan>` | `0` executing to approved (a dead claim is released); `2` not EXECUTING; `10` another session holds the plan; `11` the approved part changed, or the plan has no approval hash (never approved) (re-stamp, re-approve); `16` no header block |
 | `plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]` | `0` logged; `2` bad input: role/verdict pair, task number, note, no such task, no single progress line, no such plan; `10` another session holds the plan; `16` no header block |
 | `plan-state.sh replan <plan>` | `0` moved to `<ID>.plan.prev.md`; `2` no such plan, not `*.plan.md`, or executing; `10` another session holds the plan |
 | `plan-state.sh get <plan> <field>` | `0` printed (empty when the field is absent); `2` the plan file cannot be read |
 | `plan-state.sh validate <plan>` | `0` VALID; `20` INVALID; `2` no such plan |
+| `plan-state.sh diff-approved <plan>` | read-only. `0` no change since approval; `1` changed, prints the unified diff (approved, then current); `2` refused: usage, no such plan, not `*.plan.md`, no single `plan_hash` line, no approval hash (never approved), no copy (approved before 1.16.1), a symlinked copy or `plans/<ID>`, or a copy that is not what the approval hash covers; `16` no header block |
 | `plan-state.sh progress <plan>` | `0` printed; `2` no such plan |
 | `plan-state.sh slice <plan>` | `0` prints `SLICE <k>/<n> …`; `2` no such plan, or bad slice header or slices section; `16` no header block |
 | `plan-state.sh report-id <plan>` | `0` printed; `2` no such plan, or bad slice header; `16` no header block |

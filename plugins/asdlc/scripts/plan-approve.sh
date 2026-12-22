@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# HUMAN ONLY. The one place a plan becomes approved: validate, re-hash the approved part,
-# status=approved. It is in its own script so that "never pre-approved" is one plain rule:
-# no command's allowed-tools may mention plan-approve.sh (tests/jira/test-hygiene.sh checks
-# every command). /asdlc:plan approve is its only caller, so the harness asks the human to
+# HUMAN ONLY. The one place a plan becomes approved: validate, keep a copy of the approved part,
+# write the approval hash (approved-sha256:, plan-lib.sh read_plan_hash), status=approved. stamp's own
+# hash is of another kind, so no plan is RUNNABLE until this script has run on it (1.16.1).
+# It is in its own script so that "never pre-approved" is one plain rule: no command's
+# allowed-tools may mention plan-approve.sh (tests/jira/test-hygiene.sh checks every command). /asdlc:plan approve is its only caller, so the harness asks the human to
 # confirm each call. Nothing an agent runs may call it, and plan-state.sh has no approve.
 # Usage: plan-approve.sh <plan>   (<plan> is a path, or a bare id meaning ./plans/<ID>.plan.md)
-# Exit codes: 0 approved; 2 refused or bad input; 16 no header block; 20 plan INVALID (nothing
-# written).
+# The copy (1.16.1): plans/<ID>/.approved.md, next to plans/<ID>.plan.md (the per-plan directory, which
+# should be git-ignored, as plans/*/), is replaced at each approval with the approved part just
+# approved. 'plan-state.sh diff-approved' diffs it against the plan, and /asdlc:plan approve shows that
+# diff before re-approving an EDITED plan. A plan path not ending .plan.md gets no copy (a warning).
+# A symlinked plans/<ID>, or a copy that is a symbolic link or a directory, refuses the approval.
+# Exit codes: 0 approved; 2 refused or bad input (also: the copy could not be written, or the plan
+# changed while it was being approved; the plan is not approved then); 16 no header block; 20 plan
+# INVALID (nothing written).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
@@ -42,7 +49,25 @@ case "$STATE" in
   MISSING) die 16 "no header block in $plan — run 'plan-state.sh stamp' first" ;;
 esac
 [ "$can" -eq 1 ] || die 2 "refusing: $plan is $STATE; approve needs a pending, needs-info or blocked plan, or an approved plan the human edited"
-# Hash first, status second: a crash between them leaves the plan EDITED, never RUNNABLE by accident.
-write_field plan_hash "sha256:$CUR_HASH"
+# The copy first, then the hash, then the status. A crash after the copy leaves a copy that does not
+# match the stored hash (diff-approved refuses it); one between hash and status leaves the plan
+# EDITED or PENDING, never RUNNABLE by accident.
+case "$plan" in
+  *.plan.md)
+    ap_dir="${plan%.plan.md}"
+    [ ! -L "$ap_dir" ] || die 2 "refusing: $ap_dir is a symbolic link; nothing approved"
+    [ -d "$ap_dir" ] || mkdir "$ap_dir" 2>/dev/null || [ -d "$ap_dir" ] || die 2 "could not create $ap_dir; nothing approved"
+    { [ ! -L "$ap_dir/.approved.md" ] && [ ! -d "$ap_dir/.approved.md" ]; } \
+      || die 2 "refusing: $ap_dir/.approved.md is a symbolic link or a directory; nothing approved"
+    btmp="$(mktemp "$ap_dir/.approved.md.tmp.XXXXXX")" || die 2 "could not write in $ap_dir; nothing approved"
+    body_of "$plan" | approved_part > "$btmp"
+    # The copy must be exactly the text this approval hashes: a plan changed since the check is refused.
+    [ "$(hash_body "$(progress_count "$plan")" < "$btmp")" = "$CUR_HASH" ] \
+      || die 2 "refusing: $plan changed while it was being approved; nothing approved — run approve again"
+    mv -f "$btmp" "$ap_dir/.approved.md" || die 2 "could not write $ap_dir/.approved.md; nothing approved"
+    btmp="" ;;
+  *) echo "warn: $plan does not end .plan.md, so no approved copy is kept (diff-approved cannot show a later edit)" >&2 ;;
+esac
+write_field plan_hash "$APPROVED_PREFIX$CUR_HASH"
 write_field status approved
-echo "approved $(hdr_get "$plan" ticket) (sha256:${CUR_HASH:0:12}…)"
+echo "approved $(hdr_get "$plan" ticket) ($APPROVED_PREFIX${CUR_HASH:0:12}…)"

@@ -68,7 +68,7 @@ git checkout -qb feature/PROJ-2-big-list
 WT="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$WT"); git worktree add -q "$WT/held" main 2>/dev/null
 printf '# PROJ-2: plan\n\n## Changes\n### Task 1\nDo it.\n' > plans/PROJ-2.plan.md
 "$PS" stamp plans/PROJ-2.plan.md >/dev/null
-sed "1,/^-->/s/^status: .*/status: approved/" plans/PROJ-2.plan.md > plans/t && mv plans/t plans/PROJ-2.plan.md
+approve_plan plans/PROJ-2.plan.md
 "$PS" set plans/PROJ-2.plan.md branch feature/PROJ-2-big-list >/dev/null
 FG="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$FG"); fake_git "$FG"
 OLDPATH="$PATH"; PATH="$FG:$PATH"

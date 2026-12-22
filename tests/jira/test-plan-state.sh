@@ -10,6 +10,8 @@ bodyhash() { body | shasum -a 256 | awk '{print $1}'; }
 PROGRESS='<!-- asdlc:progress -->'
 # plan_hash is sha256("asdlc-plan-v2\n" + approved part), computed here independently.
 approvedhash() { { printf 'asdlc-plan-v2\n'; body; echo; } | shasum -a 256 | awk '{print $1}'; }
+# stamp's own hash (1.16.1): another domain over the same part, so it is never an approval hash.
+stampedhash() { { printf 'asdlc-plan-stamp-v1\n'; body; echo; } | shasum -a 256 | awk '{print $1}'; }
 stamped_body() { body; echo; echo "$PROGRESS"; echo "## Progress"; }
 # Edit the approved part: insert a line just above the progress line (or append if none).
 edit_approved() {  # <plan> <line>
@@ -18,12 +20,12 @@ edit_approved() {  # <plan> <line>
 }
 log_progress() { printf '%s\n' "$2" >> "$1"; }  # <plan> <line>: what an agent appends during a run
 
-# The human edit that approves a plan (or forces any state): rewrite the status line through
+# A hand edit of the status line, to force any state (it no longer approves: approve() below does): through
 # a temp file, because sed -i differs between BSD and GNU.
 human_status() {  # <plan> <status>
   sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
-approve() { human_status "$1" approved; }
+approve() { approve_plan "$1"; }   # what plan-approve.sh writes (helpers.sh), minus its checks
 mk() { body > "plans/$1.plan.md"; "$PS" stamp "plans/$1.plan.md" >/dev/null; }  # <KEY>: fresh, pending
 assert_status() { assert_eq "$("$PS" get "$1" status)" "$2" "${3:-status}"; }
 assert_same() { if cmp -s "$1" "$2"; then ok; else nok "${3:-file} changed"; fi; }
@@ -35,7 +37,7 @@ assert_eq "$CODE" "0" "exit"
 assert_eq "$(head -n1 plans/PROJ-1.plan.md)" "<!-- asdlc" "marker"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md ticket)" "PROJ-1" "ticket from filename"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md status)" "pending"
-assert_eq "$("$PS" get plans/PROJ-1.plan.md plan_hash)" "sha256:$(approvedhash)" "hash of the approved part"
+assert_eq "$("$PS" get plans/PROJ-1.plan.md plan_hash)" "stamped-sha256:$(stampedhash)" "stamp's hash of the approved part"
 assert_eq "$(sed '1,/^-->$/d' plans/PROJ-1.plan.md)" "$(stamped_body)" "body kept, progress section added"
 
 t "pending -> PENDING (10); a human-approved plan -> RUNNABLE (0)"
@@ -85,7 +87,7 @@ for s in pending approved executing done failed skip; do
   mk T; P=plans/T.plan.md; human_status "$P" "$s"; cp "$P" "$SB/orig"
   run "$PS" set "$P" status approved
   assert_eq "$CODE" "2" "approved from $s"
-  assert_contains "$ERR" "human edit" "approved from $s"
+  assert_contains "$ERR" "/asdlc:plan approve" "approved from $s"
   assert_same "$P" "$SB/orig" "plan after refused approve from $s"
 done
 
@@ -314,7 +316,7 @@ for marker in '<!-- jira-run:approval'; do
   run "$PS" check plans/PROJ-9.plan.md; assert_eq "$OUT" "RUNNABLE" "$marker reset-executing"
   "$PS" stamp plans/PROJ-9.plan.md >/dev/null
   assert_eq "$(head -n1 plans/PROJ-9.plan.md)" "<!-- asdlc" "$marker upgraded by stamp"
-  assert_eq "$("$PS" get plans/PROJ-9.plan.md plan_hash)" "sha256:$(approvedhash)" "$marker re-stamped over the approved part"
+  assert_eq "$("$PS" get plans/PROJ-9.plan.md plan_hash)" "stamped-sha256:$(stampedhash)" "$marker re-stamped over the approved part"
 done
 
 # ---- The progress log: outside the approval hash, so a crashed run can resume ----------
@@ -353,16 +355,17 @@ assert_contains "$ERR" "dropped 2 progress log line(s)" "stderr"
 assert_eq "$(grep -c "^$PROGRESS" "$P")" "1" "one progress line"
 assert_not_contains "$(cat "$P")" "TEST PASS" "log emptied"
 assert_eq "$(sed '1,/^-->$/d' "$P")" "$(stamped_body)" "body, canonical line, empty section"
-assert_eq "$("$PS" get "$P" plan_hash)" "sha256:$(approvedhash)" "same approved hash"
+assert_eq "$("$PS" get "$P" plan_hash)" "stamped-sha256:$(stampedhash)" "same stamp hash"
 mk G; run "$PS" stamp "$P"
 assert_eq "$ERR" "" "no drop message for an empty log"
 
-t "the stored hash is the v2 hash of the approved part"
+t "stamp's stored hash is the stamp-domain hash of the approved part: neither the v2 nor the legacy approval hash"
 mk G
-want="$({ printf 'asdlc-plan-v2\n'; sed '1,/^-->$/d' "$P" | awk -v p="$PROGRESS" '$0==p {exit} {print}'; } | shasum -a 256 | awk '{print $1}')"
-assert_eq "$("$PS" get "$P" plan_hash)" "sha256:$want" "v2 hash"
+want="$({ printf 'asdlc-plan-stamp-v1\n'; sed '1,/^-->$/d' "$P" | awk -v p="$PROGRESS" '$0==p {exit} {print}'; } | shasum -a 256 | awk '{print $1}')"
+assert_eq "$("$PS" get "$P" plan_hash)" "stamped-sha256:$want" "stamp hash"
+v2="$({ printf 'asdlc-plan-v2\n'; sed '1,/^-->$/d' "$P" | awk -v p="$PROGRESS" '$0==p {exit} {print}'; } | shasum -a 256 | awk '{print $1}')"
 legacy="$(sed '1,/^-->$/d' "$P" | awk -v p="$PROGRESS" '$0==p {exit} {print}' | shasum -a 256 | awk '{print $1}')"
-[ "$("$PS" get "$P" plan_hash)" != "sha256:$legacy" ] && ok || nok "hash is still the legacy form"
+case "$("$PS" get "$P" plan_hash)" in *"$v2"|*"$legacy") nok "stamp wrote an approval digest" ;; *) ok ;; esac
 
 t "MF-1: first stamp refuses a progress line already in the body (fenced, plain, CRLF)"
 for kind in fenced plain crlf indented; do
@@ -588,7 +591,7 @@ sed 's/^- \[ \] Which format?/- [x] Which format? -> Answer: CSV/' "$P" > "$P.tm
 log_progress "$P" "- Task 1: EXECUTOR DONE — earlier note"
 progress_before="$(sed -n '/^<!-- asdlc:progress -->/,$p' "$P")"
 run "$PA" A
-assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "approved A (sha256:" "message"
+assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "approved A (approved-sha256:" "message"
 assert_status "$P" approved
 [ "$("$PS" get "$P" plan_hash)" != "$old" ] && ok || nok "hash not recomputed"
 run "$PS" check "$P"; assert_eq "$OUT/$CODE" "RUNNABLE/0" "after approve"
@@ -637,6 +640,130 @@ t "approve: no header block -> 16, nothing written"
 vplan A; cp "$P" "$SB/orig"; run "$PA" A
 assert_eq "$CODE" "16" "exit"; assert_same "$P" "$SB/orig" "plan"
 
+# ---- 1.16.1: only plan-approve.sh makes a plan RUNNABLE; the approved copy; diff-approved ------
+apart() { sed '1,/^-->$/d' "$1" | awk -v p="$PROGRESS" '$0==p {exit} {print}'; }   # the approved part
+v2of() { { printf 'asdlc-plan-v2\n'; apart "$1"; } | shasum -a 256 | awk '{print $1}'; }
+set_hash() {  # <plan> <plan_hash value>: a hand edit of the plan_hash line
+  H="$2" awk '!d && /^plan_hash:/ {print "plan_hash: " ENVIRON["H"]; d=1; next} {print}' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+t "1.16.1: the status line of a stamped plan edited to approved is PENDING (10), not RUNNABLE, and nothing builds it"
+vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" approved
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "PENDING/10" "flipped"
+assert_contains "$ERR" "never approved with /asdlc:plan approve" "says it was never approved"
+assert_contains "$ERR" "/asdlc:plan approve A" "names the command"
+run "$PS" validate "$P"; assert_eq "$OUT" "VALID" "a valid plan: only the check stops it"
+cp "$P" "$SB/orig"; run "$PS" set "$P" status executing
+assert_eq "$CODE" "2" "set executing refused"; assert_same "$P" "$SB/orig" "plan after refused executing"
+# the kind prefix changed by hand too: the digest is still the stamp's, so it is EDITED, never RUNNABLE
+for pre in sha256: approved-sha256:; do
+  vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" approved
+  h="$("$PS" get "$P" plan_hash)"; set_hash "$P" "$pre${h#stamped-sha256:}"
+  run "$PS" check "$P"; assert_eq "$OUT/$CODE" "EDITED/11" "flipped, prefix rewritten to $pre"
+done
+# executing or waiting by hand: no scripted path back to approved, because there is no approval hash
+vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" executing
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "EXECUTING/12" "executing by hand"
+assert_contains "$ERR" "never approved" "executing by hand: says so"
+cp "$P" "$SB/orig"; run "$PS" reset-executing "$P"
+assert_eq "$CODE" "11" "reset-executing refused"; assert_contains "$ERR" "no approval hash" "message"
+assert_same "$P" "$SB/orig" "plan after refused reset-executing"
+
+t "1.16.1: plan-approve.sh makes the flipped plan RUNNABLE, with an approved-sha256: v2 hash"
+vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" approved
+run "$PA" A; assert_eq "$CODE" "0" "approve the hand-flipped plan (PENDING)"
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "RUNNABLE/0" "after plan-approve"
+assert_eq "$("$PS" get "$P" plan_hash)" "approved-sha256:$(v2of "$P")" "the approval hash, computed here"
+
+t "1.16.1: a 1.16.0-approved plan (sha256:<v2>, no approved- prefix, no copy) stays RUNNABLE"
+vplan A; "$PS" stamp "$P" >/dev/null; rm -rf plans/A
+set_hash "$P" "sha256:$(v2of "$P")"; human_status "$P" approved
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "RUNNABLE/0" "1.16.0 approval"
+run "$PS" set "$P" status executing; assert_eq "$CODE" "0" "set executing"
+run "$PS" reset-executing "$P"; assert_eq "$CODE" "0" "reset-executing restores it"
+run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "RUNNABLE again"
+run "$PS" diff-approved "$P"; assert_eq "$CODE" "2" "no copy: diff-approved refuses"
+assert_contains "$ERR" "no approved copy" "says there is no copy"
+edit_approved "$P" "- a later human edit"
+run "$PS" check "$P"; assert_eq "$OUT" "EDITED" "edited"
+run "$PA" A; assert_eq "$CODE" "0" "re-approved"
+assert_contains "$("$PS" get "$P" plan_hash)" "approved-sha256:" "now carries the approved- prefix"
+assert_file plans/A/.approved.md
+
+t "1.16.1 known limitation (pinned so a change is deliberate): a plan stamped by 1.16.0 and still pending can be flipped"
+vplan A; "$PS" stamp "$P" >/dev/null
+set_hash "$P" "sha256:$(v2of "$P")"      # what 1.16.0's stamp wrote: one formula for stamp and approval
+run "$PS" check "$P"; assert_eq "$OUT" "PENDING" "pending"
+human_status "$P" approved
+run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "indistinguishable from a 1.16.0 approval"
+"$PS" stamp "$P" >/dev/null; human_status "$P" approved
+run "$PS" check "$P"; assert_eq "$OUT" "PENDING" "a re-stamp closes it"
+
+t "1.16.1: plan-approve.sh writes plans/<ID>/.approved.md, the approved part it approved, and replaces it at each approval"
+vplan A; rm -rf plans/A; "$PS" stamp "$P" >/dev/null; log_progress "$P" "- Task 1: EXECUTOR DONE — x"
+"$PA" A >/dev/null
+assert_file plans/A/.approved.md
+assert_eq "$(cat plans/A/.approved.md)" "$(apart "$P")" "the copy is the approved part"
+assert_not_contains "$(cat plans/A/.approved.md)" "EXECUTOR DONE" "no progress log in the copy"
+edit_approved "$P" "- an extra risk the human added"; "$PA" A >/dev/null
+assert_eq "$(cat plans/A/.approved.md)" "$(apart "$P")" "replaced by the re-approval"
+assert_contains "$(cat plans/A/.approved.md)" "an extra risk the human added" "has the edit"
+assert_eq "$(ls -A plans/A | tr '\n' ' ')" ".approved.md " "no temp file left"
+
+t "1.16.1: diff-approved: 0 no change, 1 the diff after an edit, read-only"
+vplan A; rm -rf plans/A; "$PS" stamp "$P" >/dev/null; "$PA" A >/dev/null
+log_progress "$P" "- Task 1: TEST PASS — below the line"
+run "$PS" diff-approved A; assert_eq "$OUT/$CODE" "no change since approval/0" "unchanged (the log is not the approved part)"
+edit_approved "$P" "- an extra risk the human added"
+sed 's/^Let users export widgets\.$/Let users export and delete widgets./' "$P" > "$P.tmp" && mv "$P.tmp" "$P"
+cp "$P" "$SB/orig"; cp plans/A/.approved.md "$SB/orig.copy"
+run "$PS" diff-approved "$P"; assert_eq "$CODE" "1" "changed"
+assert_contains "$OUT" "--- approved (plans/A/.approved.md)" "approved label"
+assert_contains "$OUT" "+++ current (plans/A.plan.md)" "current label"
+assert_contains "$OUT" "-Let users export widgets." "removed line"
+assert_contains "$OUT" "+Let users export and delete widgets." "added line"
+assert_contains "$OUT" "+- an extra risk the human added" "added line at the end"
+assert_not_contains "$OUT" "TEST PASS" "the log stays out"
+assert_same "$P" "$SB/orig" "plan after diff-approved"; assert_same plans/A/.approved.md "$SB/orig.copy" "copy after diff-approved"
+assert_eq "$(ls -A plans | grep -c tmp || true)" "0" "no temp file"
+run "$PS" check "$P"; assert_eq "$OUT" "EDITED" "still EDITED"
+run "$PA" A; assert_eq "$CODE" "0" "re-approved after the diff"
+run "$PS" diff-approved A; assert_eq "$OUT/$CODE" "no change since approval/0" "nothing to show after re-approval"
+
+t "1.16.1: diff-approved refuses (2) or says no header (16), and writes nothing"
+run "$PS" diff-approved; assert_eq "$CODE" "2" "no argument"
+run "$PS" diff-approved A extra; assert_eq "$CODE" "2" "two arguments"
+run "$PS" diff-approved plans/none.plan.md; assert_eq "$CODE" "2" "no such plan"
+vplan N; run "$PS" diff-approved N; assert_eq "$CODE" "16" "no header block"
+"$PS" stamp plans/N.plan.md >/dev/null; human_status plans/N.plan.md approved
+run "$PS" diff-approved N; assert_eq "$CODE" "2" "stamped, never approved"; assert_contains "$ERR" "no approval hash" "message"
+vplan A; rm -rf plans/A; "$PS" stamp "$P" >/dev/null; "$PA" A >/dev/null
+printf 'forged\n' >> plans/A/.approved.md
+run "$PS" diff-approved A; assert_eq "$CODE" "2" "a copy that is not what the hash covers"
+assert_contains "$ERR" "is not the text this plan's approval hash covers" "message"
+apart "$P" > "$SB/real"; rm plans/A/.approved.md; ln -s "$SB/real" plans/A/.approved.md
+run "$PS" diff-approved A; assert_eq "$CODE" "2" "a symlinked copy"
+rm plans/A/.approved.md; run "$PS" diff-approved A; assert_eq "$CODE" "2" "no copy"
+mkdir -p "$SB/elsewhere"; apart "$P" > "$SB/elsewhere/.approved.md"; rm -rf plans/A; ln -s "$SB/elsewhere" plans/A
+run "$PS" diff-approved A; assert_eq "$CODE" "2" "a symlinked plans/<ID>"
+rm plans/A
+
+t "1.16.1: plan-approve.sh refuses a symlinked plans/<ID> or copy, and approves nothing"
+vplan A; "$PS" stamp "$P" >/dev/null; mkdir -p "$SB/elsewhere2"; rm -rf plans/A; ln -s "$SB/elsewhere2" plans/A
+cp "$P" "$SB/orig"; run "$PA" A
+assert_eq "$CODE" "2" "symlinked directory"; assert_same "$P" "$SB/orig" "plan"
+rm plans/A; mkdir plans/A; ln -s "$SB/elsewhere2" plans/A/.approved.md
+run "$PA" A; assert_eq "$CODE" "2" "symlinked copy"; assert_same "$P" "$SB/orig" "plan"
+assert_eq "$(ls -A "$SB/elsewhere2" | wc -l | tr -d ' ')" "0" "nothing written through the link"
+rm -rf plans/A
+
+t "1.16.1: a plan path not ending .plan.md is approved with a warning and no copy"
+vbody None > plans/other.md; "$PS" stamp plans/other.md A >/dev/null
+run "$PA" plans/other.md; assert_eq "$CODE" "0" "exit"; assert_contains "$ERR" "no approved copy is kept" "warning"
+run "$PS" check plans/other.md; assert_eq "$OUT" "RUNNABLE" "runnable"
+run "$PS" diff-approved plans/other.md; assert_eq "$CODE" "2" "diff-approved refuses it"
+[ ! -e plans/other ] && ok || nok "a copy directory was made"
+
 # ---- ticket fingerprint -----------------------------------------------------------------------
 FP="sha256:$(printf 'x' | shasum -a 256 | awk '{print $1}')"; FP2="sha256:$(printf 'y' | shasum -a 256 | awk '{print $1}')"
 fpfile() {  # <key> [hash] [at] [source]: what jira-context.sh build writes
@@ -650,7 +777,7 @@ assert_eq "$("$PS" get "$P" ticket_fingerprint)" "$FP" "fingerprint"
 assert_eq "$("$PS" get "$P" fingerprint_at)" "2026-01-02T03:04:05Z" "at"
 assert_eq "$("$PS" get "$P" fingerprint_source)" "rest" "source"
 assert_eq "$(sed -n '1,/^-->/p' "$P" | sed -n '5,8p' | cut -d: -f1 | tr '\n' ' ')" "ticket_fingerprint fingerprint_at fingerprint_source branch " "order"
-assert_eq "$("$PS" get "$P" plan_hash)" "sha256:$(approvedhash)" "hash unchanged by the fields"
+assert_eq "$("$PS" get "$P" plan_hash)" "stamped-sha256:$(stampedhash)" "hash unchanged by the fields"
 "$PA" F >/dev/null 2>&1 || true
 run "$PS" check "$P"; assert_eq "$OUT" "PENDING" "pending"
 mk F; fpfile F "$FP" 2026-01-02T03:04:05Z mcp; "$PS" stamp "$P" >/dev/null

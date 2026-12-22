@@ -182,8 +182,28 @@ fm="$(sed -n '/^---$/,/^---$/p' "$P/commands/plan.md")"
 assert_contains "$pl" '${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh <ID>' "approve step uses plan-approve.sh"
 assert_not_contains "$pl" "plan-state.sh approve" "no plan-state approve left in plan.md"
 assert_not_contains "$fm" "plan-approve" "plan.md does not pre-approve it"
-assert_contains "$fm" "plan-state.sh validate:*" "plan.md pre-approves only validate and replan"
+assert_contains "$fm" "plan-state.sh validate:*" "plan.md pre-approves validate"
 assert_contains "$fm" "plan-state.sh replan:*" "replan"
+assert_eq "$(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/plan-state\.sh ([a-z-]+):\*\)$/\1/' | sort | tr '\n' ' ')" \
+  "check diff-approved replan validate " "plan.md pre-approves only validate, replan and the read-only check and diff-approved"
+
+t "1.16.1: /asdlc:plan approve shows diff-approved's diff for an EDITED plan before it runs plan-approve.sh"
+dl="$(grep -n 'plan-state.sh diff-approved <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
+al="$(grep -n 'scripts/plan-approve.sh <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
+[ -n "$dl" ] && [ -n "$al" ] && [ "$dl" -lt "$al" ] && ok || nok "diff-approved ($dl) is not run before plan-approve.sh ($al)"
+assert_contains "$pl" 'If it prints `EDITED`' "only for an EDITED plan"
+assert_contains "$pl" "show its whole output to me, word" "shows the diff word for word"
+assert_contains "$pl" 'editing the `status:` line does not approve a plan' "says a status edit approves nothing"
+assert_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")" "plan-state.sh diff-approved:*" "implement-prd pre-approves diff-approved (EDITED gate)"
+assert_contains "$(cat "$P/commands/implement-prd.md")" 'plan-state.sh diff-approved <plan>` and show me its whole output' "implement-prd shows the diff for EDITED"
+assert_eq "$(grep -c 'plan-state.sh diff-approved <KEY>' "$P/commands/jira-run.md")" "2" "jira-run's two EDITED reports point at diff-approved"
+# diff-approved is read-only: no claim guard (it is not a writer), and its arm writes nothing
+assert_not_contains "$(grep -E '^case "\$cmd" in .*claim_guard' "$P/scripts/plan-state.sh")" "diff-approved" "not in the writers' claim guard"
+da_arm="$(awk '/^  diff-approved\)$/ {on=1} on {print} on && /^    ;;$/ {exit}' "$P/scripts/plan-state.sh")"
+assert_contains "$da_arm" "diff -u" "the arm was found"
+for w in "write_field" "restore_approved" "mv " "rm " "plan_tmp" "mktemp" ' > "'; do
+  assert_not_contains "$da_arm" "$w" "diff-approved arm: $w"
+done
 t "the only script that can approve is plan-approve.sh: no other script re-writes plan_hash"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
   case "$f" in */plan-approve.sh) continue ;; esac
@@ -1609,7 +1629,7 @@ exit_codes_unlisted() {  # <script>
   for n in $codes; do printf '%s' "$para" | grep -qE "(^|[^0-9.])$n([^0-9.]|\$)" || echo "$n"; done
 }
 for f in jira/scripts/jira-transition.sh jira/scripts/jira-mine.sh jira/scripts/jira-context.sh jira/scripts/review-mode.sh \
-         scripts/tour-git.sh scripts/plan-state.sh hooks/mcp-capture.sh; do
+         scripts/tour-git.sh scripts/plan-state.sh scripts/plan-approve.sh hooks/mcp-capture.sh; do
   assert_eq "$(exit_codes_unlisted "$P/$f" | tr '\n' ' ')" "" "$f: codes missing from its Exit codes header"
 done
 # the check itself: a code the header leaves out is caught, and so is a script with no such header

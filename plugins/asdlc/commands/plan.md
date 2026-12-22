@@ -2,7 +2,7 @@
 description: Approve, re-plan or validate a plan file (human-only; approval is never done by the model on its own)
 argument-hint: approve|replan|validate <ID>
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh replan:*)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh replan:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*)
 ---
 
 # /asdlc:plan
@@ -22,10 +22,21 @@ every problem line it prints, word for word. Nothing else.
 1. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <ID>` and show the result with every problem line.
 2. `INVALID` → STOP. Tell me what to fix in the plan file (answer open questions, resolve critic
    blockers), then run this again. Do not fix it for me.
-3. `VALID` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh <ID>`. This is not
-   pre-approved on purpose: the harness asks me to confirm it, and only my confirmation approves.
-   Report what it prints (the new hash). If it refuses, relay the reason. It refuses a plan whose ticket changed
-   after approval (STALE): tell me to `replan` it instead.
+3. `VALID` → run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check <ID>`. If it prints `EDITED` (the plan
+   was approved, then edited), show me what changed BEFORE anything else: run
+   `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved <ID>` and show its whole output to me, word
+   for word, in a `diff` code block, never summarised or cut.
+   - Exit 1 → that output is the diff from the text I approved to the text I would approve now.
+   - Exit 0 → say "the approved text is unchanged (only the header changed)".
+   - Exit 2 → relay its reason and say: there is no approved copy to compare with (the plan was approved
+     before 1.16.1, or the copy is missing or does not match), so read the whole plan before confirming.
+   For any other word, go straight to step 4. Run each command on its own; do not chain them.
+4. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh <ID>`. This is not
+   pre-approved on purpose: the harness asks me to confirm it, and only my confirmation approves
+   (for an `EDITED` plan, the text shown in step 3). Report what it prints (the new hash). If it refuses,
+   relay the reason. It refuses a plan whose ticket changed after approval (STALE): tell me to `replan` it instead.
+   Never approve any other way: editing the `status:` line does not approve a plan (`check` keeps saying
+   `PENDING`), and you never edit the plan file.
 
 ## replan
 Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh replan <ID>`. It moves the plan to

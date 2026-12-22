@@ -25,7 +25,7 @@ mkplan() {  # <KEY> <ntasks> <slices block or "">
   } > "plans/$k.plan.md"
 }
 stamped() { mkplan "$@"; "$PS" stamp "plans/$1.plan.md" >/dev/null; }
-approved() { stamped "$@"; human_status "plans/$1.plan.md" approved; }
+approved() { stamped "$@"; approve_plan "plans/$1.plan.md"; }
 ROWS3='| 1 | 1 | migration |
 | 2 | 2 | behaviour |
 | 3 | 3 | follow-up |'

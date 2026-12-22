@@ -46,10 +46,9 @@ git_sandbox() {
   # what test-env.sh write adds (so a test env file and its temp files never make a worktree dirty)
   printf '.asdlc/test.env\n.asdlc/.test.env.tmp.*\n' >> .git/info/exclude
 }
-human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 built() {  # <ID>: an approved plan with its branch in .worktrees/<ID> (start-branch)
   plan "$1"; as_a rs_ start-branch "plans/$1.plan.md" "work" >/dev/null 2>&1 || nok "start-branch $1 failed"

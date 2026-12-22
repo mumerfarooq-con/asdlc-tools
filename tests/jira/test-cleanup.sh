@@ -46,10 +46,9 @@ cu_sandbox() {
   mkdir -p plans .venv; echo keep > .venv/lib.txt; echo cfg > local.cfg
   W="$SB/.worktrees"
 }
-human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 # built <who> <ID> [env]: <who> claims the plan for build, start-branch makes its worktree, (env) test-env.sh
 # writes its env file there, one commit lands in the worktree, and the plan ends done. The claim stays held.

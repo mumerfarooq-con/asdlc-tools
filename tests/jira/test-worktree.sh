@@ -30,7 +30,7 @@ plan_in() {  # <dir> <ID> [branch]: a stamped, approved plan in <dir>/plans
   mkdir -p "$1/plans"
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$2" > "$1/plans/$2.plan.md"
   "$PS" stamp "$1/plans/$2.plan.md" >/dev/null
-  sed "1,/^-->/s/^status: .*/status: approved/" "$1/plans/$2.plan.md" > "$1/t" && mv "$1/t" "$1/plans/$2.plan.md"
+  approve_plan "$1/plans/$2.plan.md"
   if [ -n "${3:-}" ]; then "$PS" set "$1/plans/$2.plan.md" branch "$3" >/dev/null; fi
 }
 # <dir> -> "<rc>:<main>" for asdlc_linked_worktree, run in <dir>.

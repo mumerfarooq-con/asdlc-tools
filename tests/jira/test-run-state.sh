@@ -11,9 +11,9 @@ git_sandbox() {
   mkdir -p plans
 }
 human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 branch_now() { git symbolic-ref --short -q HEAD; }
 first() { printf '%s\n' "$1" | sed -n 1p; }   # start-branch's line 1, the branch
@@ -147,7 +147,7 @@ run "$RS" start-branch plans/PROJ-10.plan.md "log me"
 assert_eq "$CODE" "15" "exit"; assert_contains "$ERR" "re-stamp and re-approve"
 assert_eq "$(branch_now)" "main" "HEAD unchanged"
 assert_eq "$(git branch --list 'feature/*')" "" "no branch created"
-"$PS" stamp plans/PROJ-10.plan.md >/dev/null 2>&1; human_status plans/PROJ-10.plan.md approved
+"$PS" stamp plans/PROJ-10.plan.md >/dev/null 2>&1; approve_plan plans/PROJ-10.plan.md
 run "$RS" start-branch plans/PROJ-10.plan.md "log me"
 assert_eq "$CODE/$(first "$OUT")" "0/$B" "fresh branch after re-stamp"
 
