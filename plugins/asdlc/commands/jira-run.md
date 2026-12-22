@@ -38,6 +38,7 @@ below; run them from the repo root. They read the project's `.asdlc/jira.conf` a
 - Register the run: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock`. It prints this session's run id, a label like
   `1a2b3c4d@host`: keep it as `<RUN_ID>`. It does not exclude other runs: several sessions may run `/asdlc:jira-run` in this
   checkout at once, and each plan is claimed by one session (see *Claim the plan*).
+  - If it warns "plans/.runs/ is not git-ignored", pass the warning on once, in this run's first report, and go on.
   - `run-state.sh lock` exit 2 (a git worktree, or another refusal) → relay it and STOP.
   - `run-state.sh lock` exit 17 means an older asdlc run (1.12.x or earlier) holds the repo lock. Show me the holder it names
     (who, since when) and STOP. I finish that run first; if it crashed, I clear it myself, or I tell you to run

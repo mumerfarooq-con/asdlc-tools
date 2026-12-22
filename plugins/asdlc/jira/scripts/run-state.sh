@@ -38,7 +38,9 @@
 #             purpose "run") and excludes no other run of this version. The same session again is a
 #             no-op; a resumed session (same id, recorded PID dead) takes its registration back. No
 #             session (no live CLAUDE_PID and no claude ancestor) -> refused (2). It prints the run id,
-#             the session's label (8 characters of the session id @ the short host name).
+#             the session's label (8 characters of the session id @ the short host name). A new
+#             registration prints "warn: plans/.runs/ is not git-ignored; …" on stderr (1.16.1) when git
+#             check-ignore says so, and still exits 0.
 #   The version-2 sentinel. lock also makes plans/.jira-run.lock/ (the 1.12.x lock directory) holding
 #             a file "version" that reads "version: 2", if it is absent, and never removes it, so a
 #             1.12.x session's `mkdir` lock always fails with its usual "locked" message, whose holder
@@ -201,7 +203,9 @@
 # it). First, before anything changes: another session's claim on the plan (live, other-host, or unknown:
 # being written or unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's
 # worktree (2: the session would lose its directory) and a recorded branch that fails start-branch's
-# rules (2). The plan's tree is tree_of_plan's (tree-path). Then, in order, one stdout line per action:
+# rules (2). The plan's tree is tree_of_plan's (tree-path). The claim is read once more just before
+# step 1 (1.16.1): taken by another session since the first check, it is exit 10 and nothing is done,
+# so that session keeps its test env file. Then, in order, one stdout line per action:
 #   1. test-env.sh clear <plan> --tree <tree>, where <tree> is the plan's tree, else the tree its claim
 #      records, else the main checkout: "cleared <path> (<key>)". The file is read first, when it is this
 #      plan's run, for step 5. A file test-env.sh will not clear (another live build's, exit 10; not
@@ -236,7 +240,7 @@
 # Running it again is safe: what is gone is not reported again (step 5 is printed every time).
 # Exit 0 done; 1 git worktree remove failed; 2 bad input or refused (usage, no such plan, not done or
 # waiting, a bad recorded branch, called from inside the plan's worktree; nothing done); 10 another session
-# holds the plan's claim (nothing done), or took it before step 3 (the worktree kept); 12 something was
+# holds the plan's claim (nothing done), or took it during step 1 (the worktree kept); 12 something was
 # kept: the worktree has changes or a real file at a WORKTREE_LINKS path, or the test env file was not
 # cleared (12 also with no worktree, or in legacy mode).
 #
@@ -338,6 +342,13 @@ sentinel_ensure() {
 }
 # The registration paths of this session (claim_me first).
 reg_paths() { CLAIM_KIND=run; CL_PARENT="$RUNS"; CL_DIR="$RUNS/$ME_SID"; CL_ID="$ME_SID"; }
+# A new registration warns once when plans/.runs/ is not git-ignored (1.16.1; check-ignore exit 1; 128,
+# no repository, says nothing), as plan-state.sh claim does for plans/<ID>/: the record names the session.
+reg_ignore_warn() {
+  local rc=0
+  git -C "$RUNS" check-ignore -q "$ME_SID" 2>/dev/null || rc=$?
+  [ "$rc" != 1 ] || echo "warn: plans/.runs/ is not git-ignored; it holds this session's run registration (session id, host name): add plans/*/ to .gitignore" >&2
+}
 # Register this session's run: mkdir, or the same session's again, or a resumed session's takeover.
 register_run() {
   local n=0
@@ -345,7 +356,7 @@ register_run() {
   reg_paths
   while [ "$n" -lt 5 ]; do
     n=$((n + 1))
-    if mkdir "$CL_DIR" 2>/dev/null; then claim_write run; return 0; fi
+    if mkdir "$CL_DIR" 2>/dev/null; then claim_write run; reg_ignore_warn; return 0; fi
     claim_state
     case "$CL_STATE" in
       none) continue ;;
@@ -891,6 +902,10 @@ cleanup_plan() {
     esac
   fi
   CP_KEPT=""; CP_FINAL=0
+  # The claim again, just before the first change (1.16.1): a session that took it since the check above
+  # keeps everything, its test env file included. From here on, test-env.sh clear judges the claim itself.
+  cp_claim
+  [ "$CP_HELD" = 0 ] || die 10 "refusing: $CP_ID was claimed by $(claim_holder) ($CL_STATE) meanwhile; only that session cleans it up — nothing done"
 
   # 1. The test env file: read for step 5, then cleared (test-env.sh clear, which says whose it is if not).
   te="$CP_TREE"

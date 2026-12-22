@@ -135,6 +135,21 @@ hook "$WT/shared/a.txt"; expect_deny "a link in the worktree that points into ma
 ln -s "$OUTSIDE" "$MAIN/outlink"
 hook "$MAIN/outlink/x.txt"; expect_allow "a link in main that points outside"
 rm -f "$MAIN/outlink" "$WT/shared"
+t "a .. after a symlinked part climbs out of the link's target, as the OS walks it (1.16.1)"
+# $WT/deep -> $MAIN/src: the OS reads $WT/deep/../README.md as $MAIN/README.md; folded first, it reads $WT/README.md.
+ln -s "$MAIN/src" "$WT/deep"
+hook "$WT/deep/../README.md"; expect_deny "a planted link, then .., lands in the main checkout"
+hook "$WT/deep/../new/x.txt"; expect_deny "the same, for a file that does not exist yet"
+ln -s ".." "$WT/src/up"                     # relative: $WT/src/up -> $WT, so up/../.. is the main checkout
+hook "$WT/src/up/../../src/a.txt"; expect_deny "a relative link, then .., out of the worktree"
+hook "$WT/src/../README.md"; expect_allow "a .. with no link before it stays in the worktree"
+hook "$WT/src/./new/../b.txt"; expect_allow "a . and a .. through a directory that does not exist yet"
+hook "$WT/src/up/README.md"; expect_allow "a link inside the worktree that stays in it"
+# The other way round: physically in the worktree, but folded first it is the main checkout. Both readings
+# must be allowed, so it is refused.
+ln -s "$WT/src" "$MAIN/wlink"
+hook "$MAIN/wlink/../README.md"; expect_deny "either reading in the main checkout is refused"
+rm -f "$WT/deep" "$WT/src/up" "$MAIN/wlink"
 
 t "another session's claim does not affect this session"
 mk K3; as_b ps_ claim K3 build >/dev/null || nok "setup: claim K3"; rec_set K3 tree "$WT2"

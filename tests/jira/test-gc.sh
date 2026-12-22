@@ -173,6 +173,15 @@ run as_a rs_ gc --remove orphan-worktree "$W/D1"; assert_eq "$CODE" "0" "done an
 has_line "$OUT" "this session still holds the claim on D1; plan-state.sh release D1 ends it" "says how to end the claim"
 as_a ps_ release D1 >/dev/null
 run as_a rs_ gc --remove orphan-worktree "$W/DET"; assert_eq "$CODE" "0" "detached: removed"
+t "--remove orphan-worktree: git worktree remove fails (a locked worktree): exit 1, the worktree kept"
+git worktree add -q -b orphan-l "$W/LOCKED" 2>/dev/null; git worktree lock --reason test "$W/LOCKED"
+run as_a rs_ gc; has_line "$OUT" "orphan-worktree $W/LOCKED" "setup: a locked clean orphan is listed"
+run as_a rs_ gc --remove orphan-worktree "$W/LOCKED"
+assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "git worktree remove failed for $W/LOCKED" "says so"
+assert_eq "$OUT" "" "no removed line"
+[ -d "$W/LOCKED" ] && ok || nok "the locked worktree went"
+git worktree unlock "$W/LOCKED"
+run as_a rs_ gc --remove orphan-worktree "$W/LOCKED"; assert_eq "$CODE" "0" "unlocked: removed"
 t "--remove of a dirty worktree is refused (12) under either kind, and nothing changes"
 for k in dirty-worktree orphan-worktree; do
   run as_a rs_ gc --remove "$k" "$W/ORPH2"

@@ -108,6 +108,15 @@ run as_b rs_ unlock "$LABEL_B"; assert_eq "$CODE" "0" "B unlocks"
 [ -d "$LOCK" ] && ok || nok "unlock removed the sentinel"
 run as_a rs_ status; assert_eq "$CODE/$OUT" "0/no run registered, no plan claimed" "nothing left"
 
+t "a new registration warns once when plans/.runs/ is not git-ignored (1.16.1); exit 0 all the same"
+RIW="warn: plans/.runs/ is not git-ignored; it holds this session's run registration (session id, host name): add plans/*/ to .gitignore"
+run as_a rs_ lock; assert_eq "$CODE/$OUT" "0/$LABEL_A" "exit and run id"; assert_eq "$ERR" "$RIW" "the warning, on stderr"
+run as_a rs_ lock; assert_eq "$CODE" "0" "again: exit"; assert_not_contains "$ERR" "git-ignored" "already registered: no second warning"
+as_a rs_ unlock >/dev/null
+printf 'plans/*/\n' > .gitignore
+run as_a rs_ lock; assert_eq "$CODE/$ERR" "0/" "ignored: no warning"
+as_a rs_ unlock >/dev/null; rm -f .gitignore
+
 t "no session (no CLAUDE_PID, no claude ancestor): lock and unlock refuse and write nothing"
 run no_session "$BASH" "$RS" lock; assert_eq "$CODE" "2" "lock"; assert_contains "$ERR" "no Claude Code session"
 [ ! -e plans/.runs ] && ok || nok "a registration was written with no session"
