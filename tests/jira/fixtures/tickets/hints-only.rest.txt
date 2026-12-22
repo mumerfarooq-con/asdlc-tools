@@ -1,0 +1,19 @@
+h2. What's wrong            (required)
+What the user sees. One or two lines.
+
+h2. What should happen      (required)
+
+h2. How to reproduce        (required)
+# Log in as <type of user>
+# ...
+Environment: staging / prod | Logs or request ID: <if any>
+
+h2. Who is affected
+Which users. Who is NOT affected, if known.
+
+h2. Must still work         (required)
+What works today and must not break. "Not sure" is fine.
+
+h2. Reporter's guess (optional, not binding)
+Likely cause or fix. The agent will check this, not just follow it.
+Written by: human / AI | Confidence: low / medium / high

@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# M4b S1-4: the generic ticket templates and the section parser (ticket-lib.sh), offline.
+# Every ticket fixture exists as Jira wiki markup (what a REST read gives) and as Markdown (what an
+# MCP read gives); both must parse the same.
+. "$(dirname "$0")/helpers.sh"
+. "$S/ticket-lib.sh"
+
+F="$FIXTURES/tickets"
+TPL="$ROOT/plugins/asdlc/jira/templates/tickets"
+sandbox; TMP="$SB/tmp"; mkdir -p "$TMP"
+unset TEMPLATE_BUG_TYPES TICKET_BOLD_HEADINGS
+
+mkissue() {  # <text file> <issue type> <out>
+  jq -n --rawfile d "$1" --arg t "$2" '{fields: {issuetype: {name: $t}, description: $d}}' > "$3"
+}
+# parse <fixture> <rest|mcp> <issue type> -> J (the parsed JSON); uses the shipped template
+parse() {
+  mkissue "$F/$1.$2.txt" "$3" "$TMP/i.json"
+  local src=md; [ "$2" = rest ] && src=wiki
+  ticket_parse "$TMP/i.json" "$TPL/$(ticket_template_for "$3").md" "$TMP/o.json" "$src"; PCODE=$?
+  J="$(cat "$TMP/o.json")"
+}
+q() { printf '%s' "$J" | jq -c "$1"; }
+COMBO="What changes, per user type / Examples"
+ALL4='["What'"'"'s wrong","What should happen","How to reproduce","Must still work"]'
+
+t "templates: D-B1 generic lines are pinned exactly"
+feat="$(cat "$TPL/feature.md")"; bug="$(cat "$TPL/bug.md")"
+assert_contains "$feat" 'Screens, apps or clients that use it (e.g. a web page, a mobile app).' "who depends on this"
+assert_eq "$(sed -n '/^## What changes, per user type/,/^## Examples/p' "$TPL/feature.md" | grep -vc '^$')" "7" "table section length (heading, header, separator, 3 rows, next heading)"
+assert_eq "$(grep -c '^| <user type> | | |$' "$TPL/feature.md")" "3" "three generic user-type rows"
+assert_eq "$(sed -n '/^## What changes, per user type/,/^## Examples/p' "$TPL/feature.md" | grep -c '^|')" "5" "the table holds only the header, the separator and the three generic rows"
+assert_contains "$feat" '| User type                    | Today | After |' "the header row is kept"
+assert_contains "$feat" '- <user type> does <action> -> gets <result>' "examples line"
+assert_contains "$feat" '- Include at least one "this should NOT change" example' "examples line 2"
+for f in "$feat" "$bug"; do
+  assert_contains "$f" '- What to look at: <one line, e.g. "the Save button and the list below it">' "visual reference line"
+  assert_contains "$f" '- Label which image is "before" and which is "after"' "label line"
+  assert_contains "$f" '- Blur real user data (names, emails, phone numbers)' "blur line"
+  assert_contains "$f" 'If the image and the text disagree, the text wins.' "text wins line"
+done
+assert_contains "$bug" '1. Log in as <type of user>' "bug reproduce step"
+assert_contains "$bug" 'Environment: staging / prod | Logs or request ID: <if any>' "bug environment line"
+[ "$(grep -n "^## Reporter's guess" "$TPL/bug.md" | cut -d: -f1)" -lt "$(grep -n '^## Visual reference' "$TPL/bug.md" | cut -d: -f1)" ] && ok || nok "bug: Reporter's guess comes before Visual reference"
+[ "$(grep -n '^## Suggested approach' "$TPL/feature.md" | cut -d: -f1)" -lt "$(grep -n '^## Visual reference' "$TPL/feature.md" | cut -d: -f1)" ] && ok || nok "feature: Suggested approach comes before Visual reference"
+assert_eq "$(grep '^## ' "$TPL/feature.md" | sed -E 's/ +\(.*//; s/ +$//' | tr '\n' ',')" "## Goal,## Who depends on this,## What changes, per user type,## Examples,## Must still work,## Out of scope,## Open questions,## Suggested approach,## Visual reference," "feature headings, in order"
+assert_eq "$(grep '^## ' "$TPL/bug.md" | sed -E 's/ +\(.*//; s/ +$//' | tr '\n' ',')" "## What's wrong,## What should happen,## How to reproduce,## Who is affected,## Must still work,## Reporter's guess,## Visual reference," "bug headings, in order"
+rules="$(cat "$TPL/ai-writer-rules.md")"
+assert_contains "$rules" 'Use the matching template' "rules: matching template"
+assert_contains "$rules" 'Set `Written by: AI`' "rules: written by AI"
+assert_contains "$rules" 'Leave "Reporter'"'"'s guess" and "Suggested approach" empty unless you read the code' "rules: guess empty unless the code was read"
+assert_contains "$rules" 'Write open questions instead of confident guesses' "rules: open questions"
+assert_contains "$rules" 'asdlc itself writes no tickets' "rules: says no agent writes tickets today"
+
+t "the parser makes no network call and reads no config but TEMPLATE_BUG_TYPES"
+assert_eq "$(grep -vE '^[[:space:]]*#' "$S/ticket-lib.sh" | grep -cE 'curl|asdlc_http|JIRA_|asdlc_load_conf|jira\.conf|STATUS_|\. .*lib\.sh')" "0" "no network, no config load"
+assert_eq "$(grep -ohE '\b[A-Z][A-Z_]{5,}\b' "$S/ticket-lib.sh" | grep -E '^(TEMPLATE_BUG_TYPES|TICKET_BOLD_HEADINGS)$' | sort -u | tr '\n' ' ')" "TEMPLATE_BUG_TYPES TICKET_BOLD_HEADINGS " "the only knobs read"
+
+t "template picked by issue type: TEMPLATE_BUG_TYPES, trimmed, case-insensitive (rule: bug vs feature)"
+assert_eq "$(ticket_template_for Bug)" "bug" "Bug"
+assert_eq "$(ticket_template_for bug)" "bug" "lower case"
+assert_eq "$(ticket_template_for ' BUG ')" "bug" "padded, upper case"
+assert_eq "$(ticket_template_for Story)" "feature" "Story"
+assert_eq "$(ticket_template_for Task)" "feature" "Task"
+assert_eq "$(ticket_template_for '')" "feature" "no type"
+assert_eq "$(ticket_template_for Bugfix)" "feature" "a prefix is not a match"
+assert_eq "$(TEMPLATE_BUG_TYPES='Bug, Defect ,Issue' ticket_template_for defect)" "bug" "a listed second type, any case"
+assert_eq "$(TEMPLATE_BUG_TYPES='Bug, Defect ,Issue' ticket_template_for issue)" "bug" "a listed third type"
+assert_eq "$(TEMPLATE_BUG_TYPES='Defect' ticket_template_for Bug)" "feature" "Bug is not special once the list is set"
+assert_eq "$(TEMPLATE_BUG_TYPES='' ticket_template_for Bug)" "feature" "an empty list has no bug type"
+
+t "rule 1: headings match ignoring case, punctuation, levels and the (required) suffix; What's = What is"
+for v in rest mcp; do
+  parse heading-variants $v Bug; assert_eq "$(q .missing)" "[]" "heading-variants $v: nothing missing"
+  assert_eq "$(q '[.sections[].canonical]')" "[\"What's wrong\",\"What should happen\",\"How to reproduce\",\"Must still work\"]" "heading-variants $v: canonical names"
+  parse smart-apostrophe $v Bug; assert_eq "$(q .missing)" "[]" "smart-apostrophe $v: nothing missing"
+done
+parse bug-complete mcp Bug
+assert_eq "$(q '[.sections[]|select(.known)|.name]')" "[\"What's wrong\",\"What should happen\",\"How to reproduce\",\"Who is affected\",\"Must still work\",\"Reporter's guess\"]" "bug-complete: names are the template's (suffix gone)"
+printf '## what is wrong\nx\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '.sections[0].canonical' "$TMP/o.json")" "\"What's wrong\"" "What is wrong matches What's wrong"
+
+t "heading syntax depends on the markup: wiki only h1.-h6.; Markdown # to ######"
+printf '####### What'"'"'s wrong\nx\n\n#What should happen\ny\n\n## How to reproduce\n1. Log in as an admin\n2. Open the page\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" md
+assert_eq "$(jq -c '[.sections[]|.name]' "$TMP/o.json")" '["Preamble","How to reproduce"]' "md: only the real heading starts a section"
+assert_contains "$(jq -r '.sections[0].body' "$TMP/o.json")" "####### What's wrong" "md: the seven-hash line stays text"
+assert_eq "$(jq -c '.sections[1].empty' "$TMP/o.json")" "false" "md: a numbered list is content"
+printf 'h2. How to reproduce\n# Log in as an admin\n# Open the page\n## nested\n* a bullet\n- a dash\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" wiki
+assert_eq "$(jq -c '[.sections[]|.name]' "$TMP/o.json")" '["How to reproduce"]' "wiki: #, ##, * and - are list items, not headings"
+assert_eq "$(jq -c '.sections[0].empty' "$TMP/o.json")" "false" "wiki: the steps are content"
+printf '# Goal\nx\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json" md;   assert_eq "$(jq -c '.sections[0].canonical' "$TMP/o.json")" '"Goal"' "md: a single # is a heading"
+ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json" wiki; assert_eq "$(jq -c '.sections[0].name' "$TMP/o.json")" '"Preamble"' "wiki: a single # is not"
+ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json";      assert_eq "$(jq -c '.sections[0].canonical' "$TMP/o.json")" '"Goal"' "no markup given, no h2. line: detected as md"
+printf 'h2. Goal\n# x\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json";      assert_eq "$(jq -c '[.sections[]|.name]' "$TMP/o.json")" '["Goal"]' "no markup given, an h2. line: detected as wiki"
+run ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json" html; assert_eq "$CODE" "2" "an unknown markup is refused"
+parse bug-steps rest Bug
+assert_eq "$(q '[.missing, ([.sections[]|select(.known|not)]|length)]')" "[[],0]" "wiki bug with # steps: nothing missing, no unknown section"
+assert_eq "$(q '[.sections[]|select(.canonical=="How to reproduce")|.empty]')" "[false]" "wiki bug with # steps: How to reproduce is filled"
+parse bug-steps mcp Bug
+assert_eq "$(q '[.missing, ([.sections[]|select(.known|not)]|length)]')" "[[],0]" "md bug with a numbered list: nothing missing, no unknown section"
+assert_eq "$(q '[.sections[]|select(.canonical=="How to reproduce")|.empty]')" "[false]" "md bug with a numbered list: filled"
+
+t "rule 2: text before the first heading is Preamble; an unknown heading is kept under its own name"
+for v in rest mcp; do
+  parse unknown-heading $v Bug
+  assert_eq "$(q '[.sections[]|[.name,.known]]')" '[["Preamble",true],["What'"'"'s wrong",true],["What should happen",true],["Rollout notes",false],["How to reproduce",true],["Must still work",true]]' "unknown-heading $v: sections in order"
+  assert_eq "$(q '.sections[3]|[.canonical,.body]')" '[null,"Ship on Friday."]' "unknown-heading $v: kept with its body"
+  assert_eq "$(q '.sections[0].body')" '"Context for the reader."' "unknown-heading $v: the preamble"
+  assert_eq "$(q .missing)" "[]" "unknown-heading $v: nothing missing"
+done
+parse legacy mcp Bug
+assert_eq "$(q '[.sections[]|[.name,.empty]]')" '[["Preamble",false]]' "legacy: one preamble"
+assert_eq "$(q .missing)" "$ALL4" "legacy bug: all four required are missing"
+parse legacy rest Story
+assert_eq "$(q .missing)" "[\"Goal\",\"$COMBO\",\"Must still work\"]" "legacy feature: Goal, the either-or, Must still work, in template order"
+
+t "rule 3: a section is empty when blank, hint-only, placeholder-only, or N/A, TBD, -, none"
+for v in rest mcp; do
+  parse hints-only $v Bug
+  assert_eq "$(q .missing)" "$ALL4" "hints-only $v: every required section is missing"
+  assert_eq "$(q '[.sections[]|.empty]|all')" "true" "hints-only $v: every section is empty (hint lines of the same section)"
+  parse na-tbd $v Bug
+  assert_eq "$(q .missing)" "$ALL4" "na-tbd $v: N/A, TBD, -, none all count as empty"
+  assert_eq "$(q '[.sections[]|.empty]|all')" "true" "na-tbd $v: empty"
+done
+printf '## What'"'"'s wrong\nIt breaks.\n\n## What should happen\n\n\n## How to reproduce\n<type of user>\n2. ...\n| a | |\n\n## Must still work\nThe home page.\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '.missing' "$TMP/o.json")" '["What should happen","How to reproduce"]' "blank, and placeholder-only plus a stray table row"
+printf '## What'"'"'s wrong\nIt breaks.\n\n## What should happen\nIt works.\n\n## How to reproduce\n<type of user>\n2. ...\n\n## Must still work\nThe home page.\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '.missing' "$TMP/o.json")" '["How to reproduce"]' "a placeholder-only line is not content"
+printf '## What'"'"'s wrong\nIt breaks.\n\n## What should happen\nIt works.\n\n## How to reproduce\n1. Log in as an admin\n\n## Must still work\nThe home page.\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '.missing' "$TMP/o.json")" '[]' "a template line with one real word changed is content"
+printf '## Goal\nWe need it.\n\n## What changes, per user type\n| User type | Today | After |\n|---|---|---|\n| <user type> | | |\n| Admin | | |\n\n## Must still work\nThe list.\n' > "$TMP/h.txt"
+mkissue "$TMP/h.txt" Story "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"
+assert_eq "$(jq -c '.missing' "$TMP/o.json")" "[\"$COMBO\"]" "a table row with empty cells after the first is a hint"
+assert_eq "$(jq -c '[.sections[]|select(.canonical=="What changes, per user type")|.empty]' "$TMP/o.json")" '[true]' "and the table section is empty"
+for v in rest mcp; do
+  parse feature-table $v Story; assert_eq "$(q .missing)" "[]" "feature-table $v: a filled table satisfies the either-or"
+  assert_eq "$(q '[.sections[]|select(.canonical=="Examples")]|length')" "0" "feature-table $v: no Examples section needed"
+  parse feature-examples $v Story; assert_eq "$(q .missing)" "[]" "feature-examples $v: Examples alone satisfies the either-or"
+  parse feature-bare $v Story
+  assert_eq "$(q .missing)" "[\"Goal\",\"$COMBO\",\"Must still work\"]" "feature-bare $v: TBD goal, nothing else"
+done
+
+t "rule 4: Not sure under Must still work is an answer (filled, not_sure) and only then"
+for v in rest mcp; do
+  parse not-sure $v Bug
+  assert_eq "$(q .missing)" "[]" "not-sure $v: filled"
+  assert_eq "$(q .not_sure)" "true" "not-sure $v: flagged"
+  parse bug-complete $v Bug; assert_eq "$(q .not_sure)" "false" "bug-complete $v: not flagged"
+  parse na-tbd $v Bug; assert_eq "$(q .not_sure)" "false" "na-tbd $v: not flagged"
+done
+printf '## Must still work\nnot sure!\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '.not_sure' "$TMP/o.json")" "true" "any case or punctuation"
+printf '## Must still work\nNot sure about the export.\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c '[.not_sure,(.missing|index("Must still work"))]' "$TMP/o.json")" '[false,null]' "more than Not sure is plain content"
+
+t "rules 5 and 6: required sections per template, listed in template order"
+parse hints-only mcp Bug; assert_eq "$(q .template)" '"bug"' "template name"
+parse legacy mcp Story; assert_eq "$(q .template)" '"feature"' "template name (feature)"
+printf '## Goal\nA goal.\n\n## Must still work\nThe list.\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"
+assert_eq "$(jq -c .missing "$TMP/o.json")" "[\"$COMBO\"]" "Goal and Must still work alone: only the either-or is missing"
+printf '## Goal\nA goal.\n\n## Examples\n- An admin saves -> gets a message\n\n## What changes, per user type\n| User type | Today | After |\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"
+assert_eq "$(jq -c .missing "$TMP/o.json")" '["Must still work"]' "an empty table plus filled Examples satisfies the either-or"
+printf '## What should happen\nx\n## Must still work\ny\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c .missing "$TMP/o.json")" '["What'"'"'s wrong","How to reproduce"]' "bug: missing names come in template order"
+
+t "rule 7: Reporter's guess and Suggested approach carry Written by and Confidence in a fixed vocabulary"
+for v in rest mcp; do
+  parse bug-complete $v Bug; assert_eq "$(q .guess)" '{"written_by":"human","confidence":"medium"}' "bug-complete $v"
+  parse guess-filled $v Bug; assert_eq "$(q .guess)" '{"written_by":"ai","confidence":"high"}' "guess-filled $v (bold labels, any case)"
+  assert_eq "$(q '[.sections[]|select(.canonical=="Reporter'"'"'s guess")|.empty]')" "[false]" "guess-filled $v: filled"
+  parse guess-unfilled $v Bug; assert_eq "$(q .guess)" '{"written_by":"unknown","confidence":"unknown"}' "guess-unfilled $v: the unfilled line is unknown"
+  assert_eq "$(q '[.sections[]|select(.canonical=="Reporter'"'"'s guess")|.empty]')" "[true]" "guess-unfilled $v: a section holding only that line is empty"
+  parse feature-bare $v Story; assert_eq "$(q .guess)" '{"written_by":"ai","confidence":"low"}' "feature-bare $v: Suggested approach"
+  parse not-sure $v Bug; assert_eq "$(q .guess)" "null" "not-sure $v: no guess section, no guess"
+done
+printf '## Reporter'"'"'s guess\nWritten by: robot | Confidence: certain\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
+assert_eq "$(jq -c .guess "$TMP/o.json")" '{"written_by":"unknown","confidence":"unknown"}' "values outside the vocabulary are unknown"
+
+t "bold-only lines are headings only when they name a known section (OPEN-2), behind one flag"
+for v in rest mcp; do
+  parse bold-headings $v Bug
+  assert_eq "$(q .missing)" "[]" "bold-headings $v: bold section names are headings"
+  assert_contains "$(q '[.sections[]|select(.canonical=="Must still work")|.body]')" "Please note" "bold-headings $v: an unknown bold line stays body text"
+  assert_eq "$(q '[.sections[]|select(.known==false)]|length')" "0" "bold-headings $v: it starts no section"
+  TICKET_BOLD_HEADINGS=0 parse bold-headings $v Bug
+  assert_eq "$(q .missing)" "$ALL4" "bold-headings $v: the flag off turns the rule off"
+  assert_eq "$(q '[.sections[]|.name]')" '["Preamble"]' "bold-headings $v: all text is preamble with the flag off"
+done
+
+t "descriptions that are not text"
+printf '{"fields":{"issuetype":{"name":"Bug"},"description":{"type":"doc","content":[]}}}' > "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+assert_eq "$(q '[.nonstring,.sections,.missing]')" "[true,[],$ALL4]" "an ADF object: nonstring, empty, everything missing"
+printf '{"fields":{"issuetype":{"name":"Bug"},"description":null}}' > "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+assert_eq "$(q '[.nonstring,.sections]')" "[false,[]]" "null: empty but plain"
+printf '{"fields":{"issuetype":{"name":"Bug"}}}' > "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"; assert_eq "$?" "0" "no description field at all"
+printf '{"fields":{"description":"## Goal\\nx"}}' > "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+assert_eq "$(q '.template')" '"feature"' "no issue type: the feature template"
+
+t "REST (wiki) and MCP (Markdown) versions of one ticket give the same parse except body"
+for n in bug-steps bug-complete feature-examples feature-table hints-only na-tbd not-sure legacy heading-variants smart-apostrophe bold-headings unknown-heading guess-filled guess-unfilled feature-bare; do
+  ty=Bug; case "$n" in feature-*) ty=Story ;; esac
+  parse "$n" rest "$ty"; r="$(q 'del(.sections[].body)')"
+  parse "$n" mcp "$ty"; m="$(q 'del(.sections[].body)')"
+  assert_eq "$r" "$m" "$n: same JSON without bodies"
+done
+
+t "output file: atomic, no temp files left, refuses a symlink, bad input exits 2"
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/out.json"; assert_eq "$(ls -A "$TMP" | grep -c 'ticket-parse')" "0" "no temp file left"
+jq -e '.v == 1' "$TMP/out.json" >/dev/null && ok || nok "v is 1"
+ln -sf "$TMP/elsewhere" "$TMP/link.json"; run ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/link.json"; assert_eq "$CODE" "2" "a symlinked output is refused"
+assert_eq "$([ -e "$TMP/elsewhere" ] && echo wrote || echo clean)" "clean" "and not followed"
+run ticket_parse "$TMP/nope.json" "$TPL/bug.md" "$TMP/o2.json"; assert_eq "$CODE" "2" "a missing issue file"
+printf 'not json' > "$TMP/bad.json"; run ticket_parse "$TMP/bad.json" "$TPL/bug.md" "$TMP/o2.json"; assert_eq "$CODE" "2" "malformed issue JSON"
+
+t "override templates: the project's file replaces the shipped one whole; only hints and extra headings change"
+mkdir -p "$SB/.asdlc/ticket-templates"
+assert_eq "$(ticket_template_file bug)" "$TPL/bug.md" "no override: the shipped file"
+cp "$F/override-bug.md" "$SB/.asdlc/ticket-templates/bug.md"
+assert_eq "$(ticket_template_file bug)" "$SB/.asdlc/ticket-templates/bug.md" "an override is used"
+assert_eq "$(ticket_template_file feature)" "$TPL/feature.md" "per template"
+mkissue "$F/override-ticket.mcp.txt" Bug "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+assert_eq "$(q .missing)" "[]" "shipped template: the changed hint reads as content"
+assert_eq "$(q '.sections[]|select(.name=="Rollout plan")|[.known,.canonical]')" '[false,null]' "shipped template: Rollout plan is unknown"
+ticket_parse "$TMP/i.json" "$(ticket_template_file bug)" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+assert_eq "$(q .missing)" '["What should happen"]' "override: the changed hint line is now a hint"
+assert_eq "$(q '.sections[]|select(.name=="Rollout plan")|[.known,.canonical,.empty]')" '[true,"Rollout plan",false]' "override: the extra heading is known"
+ticket_template_ok "$F/override-bug.md" bug; assert_eq "$?" "0" "an override with an extra heading is accepted"
+ticket_template_ok "$TPL/bug.md" bug; assert_eq "$?" "0" "shipped bug template is accepted"
+ticket_template_ok "$TPL/feature.md" feature; assert_eq "$?" "0" "shipped feature template is accepted"
+
+t "an override missing a canonical heading is refused (D-B3)"
+sed '/^## Goal/,/^$/d' "$TPL/feature.md" > "$TMP/nogoal.md"
+run ticket_template_ok "$TMP/nogoal.md" feature; assert_eq "$CODE" "2" "missing Goal: exit 2"
+assert_contains "$ERR" '"Goal"' "the missing name is reported"
+sed 's/^## Must still work.*/## Keep working/' "$TPL/bug.md" > "$TMP/nomsw.md"
+run ticket_template_ok "$TMP/nomsw.md" bug; assert_eq "$CODE" "2" "missing Must still work: exit 2"
+assert_contains "$ERR" '"Must still work"' "named"
+sed 's/^## What changes.*/## Changes/; s/^## Examples.*/## Samples/' "$TPL/feature.md" > "$TMP/noeither.md"
+run ticket_template_ok "$TMP/noeither.md" feature; assert_eq "$CODE" "2" "a feature template without the either-or headings"
+sed "s/^## What's wrong.*/## What is wrong?/" "$TPL/bug.md" > "$TMP/variant.md"
+run ticket_template_ok "$TMP/variant.md" bug; assert_eq "$CODE" "0" "a heading spelled the way the parser reads it is fine"
+run ticket_template_ok "$TMP/none.md" bug; assert_eq "$CODE" "2" "a missing file"
+run ticket_template_ok "$TPL/bug.md" nope; assert_eq "$CODE" "2" "an unknown template name"
+ln -sf "$TPL/bug.md" "$TMP/linked.md"; run ticket_template_ok "$TMP/linked.md" bug; assert_eq "$CODE" "2" "a symlinked file"
+
+t "a symlinked override is ignored with a warning (shipped file used)"
+rm -f "$SB/.asdlc/ticket-templates/bug.md"; ln -s "$F/override-bug.md" "$SB/.asdlc/ticket-templates/bug.md"
+run ticket_template_file bug
+assert_eq "$OUT" "$TPL/bug.md" "the shipped file is used"
+assert_contains "$ERR" "warn: ignoring the symlinked ticket template" "with a warning"
+rm -f "$SB/.asdlc/ticket-templates/bug.md"
+mv "$SB/.asdlc/ticket-templates" "$SB/.asdlc/real-templates"; ln -s "$SB/.asdlc/real-templates" "$SB/.asdlc/ticket-templates"
+cp "$F/override-bug.md" "$SB/.asdlc/real-templates/bug.md"
+run ticket_template_file bug
+assert_eq "$OUT" "$TPL/bug.md" "a symlinked override directory is ignored too"
+run ticket_template_file other; assert_eq "$CODE" "2" "an unknown template name"
+
+t "the parse of the shipped templates themselves: hints only, so nothing is filled"
+for n in bug feature; do
+  jq -n --rawfile d "$TPL/$n.md" '{fields:{issuetype:{name:"Bug"},description:$d}}' > "$TMP/i.json"
+  ticket_parse "$TMP/i.json" "$TPL/$n.md" "$TMP/o.json"; J="$(cat "$TMP/o.json")"
+  assert_eq "$(q '[.sections[]|.empty]|all')" "true" "$n template as a ticket: every section is empty"
+done
+
+finish

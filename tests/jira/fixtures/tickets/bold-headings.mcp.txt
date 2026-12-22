@@ -1,0 +1,14 @@
+**What's wrong**
+The page crashes.
+
+**What should happen:**
+It loads.
+
+**How to reproduce**
+Open the page.
+
+**Must still work**
+The home page.
+
+**Please note**
+This one is body text, not a heading.

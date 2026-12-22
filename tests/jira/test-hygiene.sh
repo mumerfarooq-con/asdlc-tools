@@ -9,9 +9,9 @@ t "no project-specific values in plugin files outside templates"
 # locally (never commit them here): ASDLC_HYGIENE_WORDS="NAME,KEY" tests/jira/run.sh
 words="develop"
 [ -n "${ASDLC_HYGIENE_WORDS:-}" ] && words="$words|$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')"
-hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)"
+hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)"   # the shipped ticket templates are checked too
 assert_eq "$hits" "" "project-specific words"
-hits="$(grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates | grep -vE 'your-team|example' || true)"
+hits="$( { grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates; grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P/jira/templates/tickets"; } | grep -vE 'your-team|example' || true)"
 assert_eq "$hits" "" "real Jira site URLs"
 
 t "no secret-looking values in the Jira leg"
@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1657,4 +1657,10 @@ assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is
 printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 2\n' > "$ec"
 assert_eq "$(exit_codes_unlisted "$ec")" "no '# Exit codes' header" "a script with no header is reported"
 rm -f "$ec"
+t "M4b S1-4: ticket-lib.sh is sourced and sets no options; the generic ticket templates ship"
+assert_not_contains "$(head -n1 "$P/jira/scripts/ticket-lib.sh")" "#!" "ticket-lib.sh is sourced, not run"
+assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$P/jira/scripts/ticket-lib.sh")" "0" "ticket-lib.sh sets no shell options"
+bash -n "$P/jira/scripts/ticket-lib.sh" && ok || nok "ticket-lib.sh syntax"
+for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
+assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
 finish

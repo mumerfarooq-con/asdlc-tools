@@ -1,0 +1,11 @@
+## WHAT IS WRONG?
+The page crashes.
+
+### What should happen \(required\)
+It loads.
+
+# How To Reproduce:
+Open the page as an admin.
+
+#### Must still work (REQUIRED)
+Loading the home page.

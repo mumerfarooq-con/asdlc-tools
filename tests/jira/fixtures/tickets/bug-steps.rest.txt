@@ -1,0 +1,15 @@
+h2. What's wrong
+The page crashes on save.
+
+h2. What should happen
+It saves.
+
+h2. How to reproduce
+# Log in as an admin
+# Open the page
+## Click save
+Environment: staging
+
+h2. Must still work
+* Loading the page
+* Saving an old record
