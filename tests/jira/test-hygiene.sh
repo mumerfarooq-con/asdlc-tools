@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1554,9 +1554,9 @@ rsh="$(sed -n '1,/^set -euo/p' "$P/jira/scripts/run-state.sh")"
 assert_contains "$rsh" 'run-state.sh cleanup-plan <plan>' "run-state.sh's usage names cleanup-plan"
 assert_contains "$rsh" '# cleanup-plan: 0 done; 1 git worktree remove failed; 2 bad input or refused (nothing done); 10 another session' "run-state.sh's exit codes name cleanup-plan's"
 assert_contains "$rsh" 'LEGACY(1.13/1.14): a legacy-mode plan (its branch checked out in the main checkout) skips 2 and 3' "the header tags cleanup-plan's legacy mode"
-assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan's legacy branch is tagged"
-assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh or tree-lib.sh (outside comments)"
-assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
+assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$SHARED/gc-lib.sh")" "1" "cleanup-plan's legacy branch is tagged"
+assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" "$SHARED/gc-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh, tree-lib.sh or gc-lib.sh (outside comments)"
+assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$SHARED/gc-lib.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
 
 t "parallel builds S5 (1.16.0): standalone implement-prd passes on claim's not-git-ignored warning once"
 assert_contains "$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")" 'If it warns "plans/<ID>/ is not git-ignored", pass the warning on once, in this run'"'"'s first report, and go on.' "implement-prd relays the warning"
