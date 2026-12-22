@@ -14,7 +14,9 @@
 # .ovo/<sub>/diff.numbered, the same patch with each line's number in its file (see numbered()),
 # and adds "numbered: <path>". --max-files <n>: more changed files than that exits 4 and writes
 # nothing.
-# Exit: 0 printed; 2 no base, an unknown ref, no merge-base or bad input; 4 too many files.
+# Exit codes: 0 printed; 2 no base, an unknown ref, no merge-base, no commits yet, not in a git repo,
+# an untracked file git cannot diff, a refused .ovo path or symbolic link, or bad input; 4 more
+# changed files than --max-files (nothing written).
 set -euo pipefail
 export LC_ALL=C
 

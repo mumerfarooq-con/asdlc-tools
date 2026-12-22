@@ -3,6 +3,9 @@
 # review-queue.sh, run-state.sh, bb-pr-comment.sh). Sourced, never run. It needs nothing else: lib.sh
 # sources it, and review-report.sh (which has no other library) sources it directly. bash 3.2 safe.
 # asdlc_need_key and asdlc_need_dir also use asdlc_is_key (lib.sh) and a die2 function the caller defines.
+# Exit codes: it never exits on its own. asdlc_need_key and asdlc_need_dir refuse through the caller's
+# die2 (exit 2 in every caller); asdlc_plain_walk and asdlc_read_plans_file through the die function
+# passed in, with that function's code. asdlc_pr_id_from_url and asdlc_valid_hunk return 1 on bad input.
 
 # <KEY> -> exit 2 through the caller's die2 unless it is a ticket key like PROJ-1.
 asdlc_need_key() { asdlc_is_key "${1:-}" || die2 "'${1:-}' is not a ticket key like PROJ-1"; }

@@ -16,9 +16,10 @@
 # normal if every row is "other", skim with no rows and a line "Skim OK: docs-only|tests-only".
 # --diff checks a skim claim against the merge-base diff of <base>..<head>: any changed path that
 # is not docs or tests turns skim into normal (with a warning).
-# Fails closed: exit 3 with {tier:"high", warnings:[...]} when the report or section is missing,
-# has more than 5 rows, an unknown reason, a malformed hunk, or a tier the rows contradict.
-# Exit 2 = bad usage. Needs jq.
+# Exit codes: 0 the JSON was printed. 3 fails closed, with {tier:"high", warnings:[...]}, when the
+# report or section is missing, has more than 5 rows, an unknown reason, a malformed hunk, or a tier
+# the rows contradict. 2 bad usage, a ref starting with '-', jq missing, or called from a plan
+# worktree whose main checkout it cannot enter. Needs jq.
 set -euo pipefail
 
 MAX_ROWS=5

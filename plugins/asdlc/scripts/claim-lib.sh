@@ -75,6 +75,13 @@
 # CLAIM_KIND, call claim_me (HAVE_ME=1 when it succeeds, else 0) and then claim_state, then act.
 # claim_guard, claim_guard_final and claim_set_fields do all of that themselves; claim_each walks
 # every plan claim.
+#
+# Exit codes, through the caller's die (plan-lib.sh): 2 refused (claim_state: a lock path, or its
+# parent, that is a symbolic link or not a directory; claim_each: a symlinked plans directory;
+# claim_remove: the lock directory could not be moved aside); 10 another session holds the claim
+# (claim_guard, claim_guard_final: nothing written). Sourced without plan-lib.sh's die, re_ok and
+# otmp it returns 2 (exit 2 if run). The other functions return a status: claim_set_fields 0, 10 or
+# 2 as its comment says; claim_record 2 on bad input; the rest 0 or 1.
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || [ -z "${otmp+set}" ]; then
   echo "claim-lib.sh: source plan-lib.sh first (die, re_ok and the EXIT trap that removes \$otmp)" >&2
   return 2 2>/dev/null || exit 2

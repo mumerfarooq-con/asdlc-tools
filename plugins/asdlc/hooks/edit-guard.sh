@@ -41,6 +41,11 @@
 # command under set -e) allows the edit with one warning line on stderr. The EXIT trap is the only
 # way out, and exit 2 happens only when DENY was set on purpose: a stray exit 2 from a sourced
 # helper (die 2) is an error, so it allows too. Edits never break because of the guard.
+#
+# Exit codes: 0 the edit is allowed (the cases above, and every error of the guard itself, with one
+# warning line); 2 refused, only when DENY was set (one line on stderr: the reason the model sees).
+# The exit 3 below ends only the subshell that lists the claims (the project directory cannot be
+# entered); the guard then allows with a warning.
 set -euo pipefail
 
 DENY=""; DONE=0

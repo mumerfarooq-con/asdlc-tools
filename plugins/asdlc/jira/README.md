@@ -893,16 +893,16 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `jira-notify.sh --adf <KEY> [note]` | `0` prints the ADF body; otherwise `jira-context.sh mcp-request`'s code (`1` write failed or config; `2` no session or bad setup) |
 | `jira-notify.sh --from-mcp <KEY>` | `0` prints `COMMENT <id>`; `1` no valid capture (check the ticket before posting again) |
 | `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; checked with or without a login), or bad key |
-| `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` config, or Jira refused the call |
+| `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` a setup problem (no config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, no project key and none given), or Jira refused the call |
 | `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
 | `jira-setup.sh check` | `0` all checks passed (warnings allowed); `1` at least one `FAIL` line, or no config; `2` in a linked git worktree |
-| `jira-sprints.sh [PROJECT]` | `0` listed; `1` config, no board found, or not a Scrum board |
+| `jira-sprints.sh [PROJECT]` | `0` listed; `1` a setup problem (as `jira-people.sh`), no board found, or no sprint list (not a Scrum board, or the call failed) |
 | `jira-transition.sh <KEY> <status>` (REST) | `0` moved, or already in that status; `1` error (config, bad key or status alias, Jira refused the call), or no transition to that status (lists the ones available); `3` NOT MOVED: the status read back is not the target |
 | `jira-transition.sh --mcp-args <KEY>` | `0` prints the two read calls; otherwise `jira-context.sh mcp-request`'s code (`1` or `2`) |
 | `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no open request or valid capture (no session included), or no transition to the target |
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
-| `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, no Goal, bad slices, a secret-like string, a symlink, too long |
+| `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
 | `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
 | `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, or a symlink |
@@ -952,7 +952,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `plan-state.sh force-release <plan>` (human only) | `0` released, or not claimed; `2` refused |
 | `plan-state.sh claimed <plan>` / `holds-build` | `0` printed; `2` refused (bad path, symlinked `plans`) |
 | `review-brief.sh diff <KEY> <base> <head> [--since <sha>]` | `0` `review.diff` written, prints a summary line; `1` git diff failed; `2` refused: usage, bad key, ref not found, no merge base, a symlink |
-| `review-brief.sh check <KEY> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), or usage |
+| `review-brief.sh check <KEY> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), usage, a bad key, or a symbolic link in `plans/<KEY>` |
 | `review-report.sh must-read <report> [--diff <base> <head>]` | `0` prints the JSON; `3` fails closed, prints tier `high`: report or section missing, more than 5 rows, unknown reason, bad hunk, a tier the rows contradict; `2` usage, a ref starting with `-`, or jq missing |
 | `test-env.sh write <plan> [--tree <dir>]` | `0` written, prints `path:`, `key:`, `port:`; `2` refused, file not written: usage, bad plan or tree, bad `TEST_ENV`, symlink, tracked file, a file test-env.sh did not write, a suffix another build uses, no free port, port race lost three times, plan-state.sh failed; `10` this session does not hold the plan's build claim, or the file belongs to another session's live build |
 | `test-env.sh clear [<plan>] [--tree <dir>]` | `0` cleared, nothing to clear, the tree is gone, or the file is another plan's run (left); `2` refused: usage, bad plan or tree, tracked file, a file test-env.sh did not write, symlink, several recorded trees and no plan named; `10` the file belongs to another session's live build (left) |

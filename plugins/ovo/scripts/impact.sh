@@ -8,7 +8,8 @@
 # depth), and .ovo and plans at the top of each root. At most two passes per id; --reset starts
 # again at pass 1. Its scratch files stay inside .ovo/impact/<id>/.
 # OVO_IMPACT_NO_RG=1 forces grep and OVO_IMPACT_NOW sets the Generated time (tests).
-# Exit: 0 written; 2 bad input, refused, or a failed search (nothing written).
+# Exit codes: 0 written; 2 bad input, refused (by this script or ovo-dir.sh), or a failed search
+# (nothing written): impact-core.sh's code is passed on.
 set -euo pipefail
 export LC_ALL=C
 

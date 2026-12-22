@@ -5,6 +5,9 @@
 #   jira-people.sh [PROJECT_KEY] "Jane"     # filter by name/email
 # Emails show as "—" when Jira privacy settings hide them (normal).
 # Note: user/assignable/search needs the project KEY, not its display name.
+# Exit codes: 0 listed (also when nobody matches); 1 a setup problem (no config, JIRA_BASE_URL unset
+# or refused, JIRA_EMAIL or JIRA_TOKEN unset, no project key and none given) or Jira refused the call;
+# 2 called from a plan worktree whose main checkout it cannot enter.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

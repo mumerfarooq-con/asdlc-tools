@@ -1620,18 +1620,35 @@ t "1.16.1: a script's '# Exit codes' header names every literal exit code in its
 # The literal codes: exit N, die N, FAIL_CODE=N, asdlc_die (1) and die2 (2), outside full-line comments.
 # A code passed on from elsewhere (exit $?, a variable) is not literal and not checked here.
 # Prints each literal code its header paragraph (from '# Exit codes' to the first non-comment line) leaves out.
+exit_codes_literal() {  # <script>: its literal exit codes, one per line
+  grep -vE '^[[:space:]]*#' "$1" | { grep -oE '(^|[^A-Za-z0-9_])(exit|die) [0-9]+|FAIL_CODE=[0-9]+|(^|[^A-Za-z0-9_])asdlc_die|(^|[^A-Za-z0-9_])die2' || true; } |
+    sed -E 's/.*asdlc_die$/1/; s/.*die2$/2/; s/.*[ =]([0-9]+)$/\1/' | sort -un
+}
 exit_codes_unlisted() {  # <script>
   local para codes n
   para="$(awk '/^set -euo pipefail/ {exit} /^# Exit codes/ {on=1} on && !/^#/ {exit} on {print}' "$1")"
   [ -n "$para" ] || { echo "no '# Exit codes' header"; return 0; }
-  codes="$(grep -vE '^[[:space:]]*#' "$1" | { grep -oE '(^|[^A-Za-z0-9_])(exit|die) [0-9]+|FAIL_CODE=[0-9]+|(^|[^A-Za-z0-9_])asdlc_die|(^|[^A-Za-z0-9_])die2' || true; } |
-           sed -E 's/.*asdlc_die$/1/; s/.*die2$/2/; s/.*[ =]([0-9]+)$/\1/' | sort -un)"
+  codes="$(exit_codes_literal "$1")"
   for n in $codes; do printf '%s' "$para" | grep -qE "(^|[^0-9.])$n([^0-9.]|\$)" || echo "$n"; done
 }
-for f in jira/scripts/jira-transition.sh jira/scripts/jira-mine.sh jira/scripts/jira-context.sh jira/scripts/review-mode.sh \
-         scripts/tour-git.sh scripts/plan-state.sh scripts/plan-approve.sh hooks/mcp-capture.sh; do
-  assert_eq "$(exit_codes_unlisted "$P/$f" | tr '\n' ' ')" "" "$f: codes missing from its Exit codes header"
+# Every script of both plugins (asdlc's impact-core.sh and ovo's are links to shared/scripts/impact-core.sh),
+# with two kinds left out. The sourced libraries that never exit return a status, described at each
+# function; they are pinned to have no literal exit code, so one that gains an exit must get a header.
+ec_n=0
+for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
+  case "$f" in
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh)
+      assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
+      continue ;;
+    # INTEGRATION-PENDING: headers being written in the 1.16.1 integration commit
+    */scripts/plan-lib.sh|*/scripts/tree-lib.sh|*/jira/scripts/lib.sh|*/bb-pr-comment.sh|*/bb-open-pr.sh|\
+    */review-record.sh|*/jira-notify.sh|*/jira-setup.sh)
+      continue ;;
+  esac
+  ec_n=$((ec_n + 1))
+  assert_eq "$(exit_codes_unlisted "$f" | tr '\n' ' ')" "" "${f#"$ROOT"/plugins/}: codes missing from its Exit codes header"
 done
+[ "$ec_n" -ge 21 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 21"
 # the check itself: a code the header leaves out is caught, and so is a script with no such header
 ec="$(mktemp)"; printf '#!/usr/bin/env bash\n# Exit codes: 0 done, 2 refused.\nset -euo pipefail\nexit 0; exit 2; exit 7; asdlc_die x\n# exit 9\n' > "$ec"
 assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is reported (and a commented one is not)"

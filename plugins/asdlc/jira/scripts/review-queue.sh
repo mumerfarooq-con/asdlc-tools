@@ -15,9 +15,12 @@
 #   (plan-state.sh holds-build: mine, live, or on another host) AND no `pr` recorded in plans/<ID>.plan.md
 #   (claims live under ./plans, whatever --plans-dir says). A plan with a PR recorded is counted only as a
 #   PR (waiting or not), never also as building, so no build is counted twice.
-# Exit: 0 under the cap (or REVIEW_QUEUE_MAX=0, which never caps), 18 at or over it, 2 on a config error
-#   (REVIEW_QUEUE_MAX not a whole number, BB_WORKSPACE/BB_REPO unset or refused, or the build claims could
-#   not be listed). A bad cap fails closed: it is refused rather than guessed.
+# Exit codes: 0 under the cap (or REVIEW_QUEUE_MAX=0, which never caps), 18 at or over it, 2 refused: a
+#   config error (REVIEW_QUEUE_MAX not a whole number, BB_WORKSPACE/BB_REPO unset or refused, or the build
+#   claims could not be listed), bad usage, --fixtures/--conf without the test opt-in, or called from a
+#   plan worktree whose main checkout it cannot enter. 1 only when --fixtures or --conf has no value, or
+#   --fixtures names no directory (lib.sh stops before the test-mode refusal). A bad cap fails closed: it
+#   is refused rather than guessed.
 #   The cap: waiting + building <= max. QUEUE counts every build, the caller's own included. The caller's
 #   own builds (mine) are the builds being checked, so exit 18 means waiting + the other sessions' builds
 #   (those the tie-break below counts) >= max: no room for one more build, before claiming one (none of
