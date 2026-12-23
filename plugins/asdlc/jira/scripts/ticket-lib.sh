@@ -10,6 +10,7 @@
 #   ticket_template_file <bug|feature>    prints the template to use: .asdlc/ticket-templates/<t>.md
 #                                         in the project when it is a regular file and not a symlink
 #                                         (a symlink is ignored with a warning), else the shipped one
+#   ticket_spec <bug|feature>             prints {canon, required, either} (JSON) from the one list of sections
 #   ticket_template_ok <file> <bug|feature>   0 when every canonical heading of <t> is in <file>;
 #                                         otherwise prints the first missing name on stderr, returns 2
 #   ticket_parse <issue.json> <template.md> <out.json> [wiki|md]
@@ -46,27 +47,35 @@
 #     sets nonstring and reads as empty.
 #   - Required: bug = What's wrong, What should happen, How to reproduce, Must still work.
 #     Feature = Goal, Must still work, and one of "What changes, per user type" or "Examples"
-#     (reported as one name, "What changes, per user type / Examples").
+#     (reported as one name, "What changes, per user type / Examples"). Both rules are the R and E
+#     flags of TICKET_SECTIONS_BUG and TICKET_SECTIONS_FEATURE below.
 
 ASDLC_TICKET_TEMPLATES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../templates/tickets" && pwd)"
 
-# Every heading an override template must keep (the shipped ones), one per line.
-TICKET_CANON_BUG="What's wrong
-What should happen
-How to reproduce
-Who is affected
-Must still work
-Reporter's guess
-Visual reference"
-TICKET_CANON_FEATURE="Goal
-Who depends on this
-What changes, per user type
-Examples
-Must still work
-Out of scope
-Open questions
-Suggested approach
-Visual reference"
+# The one list of sections. One line per section, "name|flag", in template order:
+#   R  required: it is reported missing when absent or empty
+#   E  one of the E lines of the same kind is required (either-or); reported as one name joined by " / "
+#   -  kept by an override template, not required
+# The names are the shipped templates' headings. Everything else reads this list: the headings an
+# override template must keep, the parser's missing list, the jq arguments (ticket_spec) and
+# test-ticket-sections.sh, which pins the shipped templates to it. A heading is matched the way the
+# parser reads it (case, punctuation and What's = What is are ignored), not by spelling.
+TICKET_SECTIONS_BUG="What's wrong|R
+What should happen|R
+How to reproduce|R
+Who is affected|-
+Must still work|R
+Reporter's guess|-
+Visual reference|-"
+TICKET_SECTIONS_FEATURE="Goal|R
+Who depends on this|-
+What changes, per user type|E
+Examples|E
+Must still work|R
+Out of scope|-
+Open questions|-
+Suggested approach|-
+Visual reference|-"
 
 # jq definitions shared by the parser and the template check. No single quotes in here.
 TICKET_JQ_DEFS='
@@ -105,10 +114,9 @@ def ishint($hints): . as $l | ($l | hnormline) as $n
   | ($l | trow) or $n == "" or ($n | isin(["n a", "na", "tbd", "none"])) or ($n | isin($hints));
 '
 
-# The parser proper. Input (--arg/--rawfile): tmpl, kind, bold, desc, nonstring.
+# The parser proper. Input (--arg/--rawfile/--argjson): tmpl, kind, spec (ticket_spec), bold, desc, nonstring.
 TICKET_JQ_PARSE='
-def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to reproduce", "Must still work"]
-          else ["Goal", "Must still work"] end;
+def reqs: $spec.required;
 ($tmpl | sections([]; false; "md") | map(select(.h != null))
   | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
 | ($ts | map(.n)) as $known
@@ -140,17 +148,25 @@ def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to
         ($g.cbody | gsub("[*_]"; "")) as $b
         | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
       end;
-  ("What changes, per user type / Examples") as $combo
+  ($spec.either | join(" / ")) as $combo
+  | ($spec.either | map(hn)) as $either
 | (reduce $ts[] as $t ([];
     if ($t.n | isin(reqs | map(hn))) then (if present($t.n) then . else . + [$t.canon] end)
-    elif $kind == "feature" and ($t.n | isin(["what changes per user type", "examples"])) then
-      (if present("what changes per user type") or present("examples") or any(.[]; . == $combo) then . else . + [$combo] end)
+    elif ($t.n | isin($either)) then
+      (if any($either[]; present(.)) or any(.[]; . == $combo) then . else . + [$combo] end)
     else . end)) as $missing
 | {v: 1, template: $kind, nonstring: $nonstring,
    sections: ($secs | map({name, canonical, known, empty, body})),
    missing: $missing, not_sure: $notsure,
    guesses: {reporters_guess: guess("reporter s guess"), suggested_approach: guess("suggested approach")}}
 '
+
+ticket_spec() {  # <bug|feature> -> {canon:[...], required:[...], either:[...]} from the one list
+  local rows
+  case "$1" in bug) rows="$TICKET_SECTIONS_BUG" ;; feature) rows="$TICKET_SECTIONS_FEATURE" ;; *) echo "ticket template: unknown template '$1'" >&2; return 2 ;; esac
+  printf '%s\n' "$rows" | jq -Rn '[inputs | split("|") | {n: .[0], f: .[1]}]
+    | {canon: map(.n), required: map(select(.f == "R") | .n), either: map(select(.f == "E") | .n)}'
+}
 
 ticket_template_for() {  # <issue type> -> bug | feature
   local want t list item
@@ -179,19 +195,19 @@ ticket_template_file() {  # <bug|feature>
 }
 
 ticket_template_ok() {  # <file> <bug|feature>
-  local canon miss
-  case "$2" in bug) canon="$TICKET_CANON_BUG" ;; feature) canon="$TICKET_CANON_FEATURE" ;; *) echo "ticket template: unknown template '$2'" >&2; return 2 ;; esac
+  local spec miss
+  spec="$(ticket_spec "$2")" || return 2
   [ -f "$1" ] && [ ! -L "$1" ] || { echo "ticket template: $1 is not a regular file" >&2; return 2; }
-  miss="$(jq -rn --rawfile tmpl "$1" --argjson canon "$(printf '%s\n' "$canon" | jq -R . | jq -s .)" \
+  miss="$(jq -rn --rawfile tmpl "$1" --argjson spec "$spec" \
     "$TICKET_JQ_DEFS"'
     ($tmpl | sections([]; false; "md") | map(select(.h != null) | .h | hn)) as $have
-    | $canon | map(select((. | hn | isin($have)) | not)) | .[0] // empty' 2>/dev/null)" || { echo "ticket template: cannot read $1" >&2; return 2; }
+    | $spec.canon | map(select((. | hn | isin($have)) | not)) | .[0] // empty' 2>/dev/null)" || { echo "ticket template: cannot read $1" >&2; return 2; }
   if [ -n "$miss" ]; then echo "ticket template: $1 has no \"$miss\" heading" >&2; return 2; fi
   return 0
 }
 
 ticket_parse() {  # <issue.json> <template.md> <out.json>
-  local issue="$1" tmpl="$2" out="$3" src="${4:-}" type kind bold tmp ns
+  local issue="$1" tmpl="$2" out="$3" src="${4:-}" type kind spec bold tmp ns
   [ -f "$issue" ] && [ -f "$tmpl" ] || { echo "ticket_parse: unreadable input" >&2; return 2; }
   [ ! -L "$out" ] || { echo "ticket_parse: refusing a symbolic link at $out" >&2; return 2; }
   case "$src" in
@@ -201,10 +217,11 @@ ticket_parse() {  # <issue.json> <template.md> <out.json>
   esac
   type="$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$issue" 2>/dev/null)" || { echo "ticket_parse: $issue is not valid JSON" >&2; return 2; }
   kind="$(ticket_template_for "$type")"
+  spec="$(ticket_spec "$kind")" || return 2
   bold=true; [ "${TICKET_BOLD_HEADINGS:-1}" != 0 ] || bold=false
   ns="$(jq -r '.fields.description | if . == null or type == "string" then "false" else "true" end' "$issue")" || return 2
   tmp="$(mktemp "$(dirname "$out")/.ticket-parse.XXXXXX")" || return 1
-  if jq -n --rawfile tmpl "$tmpl" --arg kind "$kind" --arg src "$src" --argjson bold "$bold" --argjson nonstring "$ns" \
+  if jq -n --rawfile tmpl "$tmpl" --arg kind "$kind" --argjson spec "$spec" --arg src "$src" --argjson bold "$bold" --argjson nonstring "$ns" \
         --slurpfile issue "$issue" \
         "$TICKET_JQ_DEFS"'($issue[0].fields.description | if type == "string" then . else "" end) as $desc | '"$TICKET_JQ_PARSE" > "$tmp" 2>/dev/null; then
     mv "$tmp" "$out" || { rm -f "$tmp"; return 1; }

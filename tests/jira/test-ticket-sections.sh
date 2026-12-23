@@ -45,6 +45,16 @@ assert_contains "$bug" 'Environment: staging / prod | Logs or request ID: <if an
 [ "$(grep -n '^## Suggested approach' "$TPL/feature.md" | cut -d: -f1)" -lt "$(grep -n '^## Visual reference' "$TPL/feature.md" | cut -d: -f1)" ] && ok || nok "feature: Suggested approach comes before Visual reference"
 assert_eq "$(grep '^## ' "$TPL/feature.md" | sed -E 's/ +\(.*//; s/ +$//' | tr '\n' ',')" "## Goal,## Who depends on this,## What changes, per user type,## Examples,## Must still work,## Out of scope,## Open questions,## Suggested approach,## Visual reference," "feature headings, in order"
 assert_eq "$(grep '^## ' "$TPL/bug.md" | sed -E 's/ +\(.*//; s/ +$//' | tr '\n' ',')" "## What's wrong,## What should happen,## How to reproduce,## Who is affected,## Must still work,## Reporter's guess,## Visual reference," "bug headings, in order"
+t "one list of sections: the shipped templates, the required sets and the either-or come from it"
+for k in bug feature; do
+  spec="$(ticket_spec $k)"
+  assert_eq "$(printf '%s' "$spec" | jq -c .canon)" "$(grep '^## ' "$TPL/$k.md" | sed -E 's/^## //; s/ +\(.*//; s/ +$//' | jq -R . | jq -sc .)" "$k: the template's headings equal the list, in order"
+  assert_eq "$(printf '%s' "$spec" | jq -r '(.required + .either) - .canon | length')" "0" "$k: required and either-or names are in the list"
+done
+assert_eq "$(ticket_spec bug | jq -c '[.required, .either]')" '[["What'"'"'s wrong","What should happen","How to reproduce","Must still work"],[]]' "bug: required set, no either-or"
+assert_eq "$(ticket_spec feature | jq -c '[.required, .either]')" '[["Goal","Must still work"],["What changes, per user type","Examples"]]' "feature: required set and the either-or pair"
+run ticket_spec nope; assert_eq "$CODE" "2" "an unknown kind"
+assert_eq "$(grep -c 'What is wrong\|What changes per user type' "$S/ticket-lib.sh")" "0" "ticket-lib.sh spells no section a second time"
 rules="$(cat "$TPL/ai-writer-rules.md")"
 assert_contains "$rules" 'Use the matching template' "rules: matching template"
 assert_contains "$rules" 'Set `Written by: AI`' "rules: written by AI"
