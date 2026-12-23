@@ -10,10 +10,14 @@
 #                                  # (a bad one fails) and what it could link, untracked CLAUDE.md
 #                                  # or ACCESS_RULES_PATH (warnings)
 #   jira-setup.sh docs             # create the access-rules and known-traps files if missing
+#   jira-setup.sh templates        # copy the shipped ticket templates to .asdlc/ticket-templates/ when
+#                                  # absent (never overwrites); the team pastes its exact text over them.
+#                                  # check validates any override there (a missing canonical heading or
+#                                  # a symbolic link fails)
 # Exit codes: 0 done (init leaves an existing config unless --force; check: every check passed,
 # warnings alone exit 0); 1 no subcommand given, at least one check printed a FAIL line, or (check,
-# docs) no config; 2 in a linked git worktree (all three subcommands: setup belongs in the main
-# checkout), or an unknown subcommand.
+# docs) no config; 2 in a linked git worktree (every subcommand: setup belongs in the main
+# checkout), or an unknown subcommand; templates also exits 1 on a symbolic link in the way.
 set -euo pipefail
 # Snapshot legacy env vars whose names are also config keys: loading the
 # config's defaults below overwrites them.
@@ -22,10 +26,11 @@ LEGACY_COUNCIL_FILES="${REVIEW_COUNCIL_FILES:-}"
 LEGACY_COUNCIL_LINES="${REVIEW_COUNCIL_LINES:-}"
 LEGACY_COUNCIL_PATHS="${REVIEW_COUNCIL_PATHS:-}"
 . "$(dirname "$0")/lib.sh"
+. "$(dirname "$0")/ticket-lib.sh"   # ticket_template_ok: the override ticket templates
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_worktree "jira-setup.sh"
 TEMPLATES="$ASDLC_JIRA_HOME/templates"
-cmd="${1:?usage: jira-setup.sh <init|check|docs>}"
+cmd="${1:?usage: jira-setup.sh <init|check|docs|templates>}"
 TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 fails=0
@@ -94,6 +99,36 @@ do_docs() {
     if [ -f "$dst" ]; then echo "exists: ${pair#*:}"; continue; fi
     mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"; echo "created: ${pair#*:}"
   done
+}
+
+# The shipped ticket templates, copied to .asdlc/ticket-templates/ so the team can paste its exact text over
+# them (a file there replaces the shipped one whole; the required headings stay fixed in code). Never overwrites.
+do_templates() {
+  local t src dst dir="$TOP/.asdlc/ticket-templates"
+  if [ -L "$TOP/.asdlc" ] || [ -L "$dir" ]; then echo "refusing: .asdlc or .asdlc/ticket-templates is a symbolic link" >&2; return 1; fi
+  for t in bug feature; do
+    src="$ASDLC_TICKET_TEMPLATES/$t.md"; dst="$dir/$t.md"
+    if [ -e "$dst" ] || [ -L "$dst" ]; then echo "exists: .asdlc/ticket-templates/$t.md (left unchanged)"; continue; fi
+    mkdir -p "$dir"; cp "$src" "$dst"; echo "created: .asdlc/ticket-templates/$t.md"
+  done
+  echo "Paste your team's exact template text over these files, keep the headings the check needs, and commit them."
+}
+
+# An override ticket template must be a regular file that keeps every canonical heading: the ticket check
+# and jira-context.sh refuse to run on a bad one.
+do_check_templates() {
+  local t f err found=0 dir="$TOP/.asdlc/ticket-templates"
+  if [ -L "$TOP/.asdlc" ] || [ -L "$dir" ]; then fail "ticket templates: .asdlc or .asdlc/ticket-templates is a symbolic link"; return 0; fi
+  for t in bug feature; do
+    f="$dir/$t.md"
+    if [ -L "$f" ]; then fail "ticket template override $t.md is a symbolic link"; continue; fi
+    [ -f "$f" ] || continue
+    found=1
+    if err="$(ticket_template_ok "$f" "$t" 2>&1)"; then ok "ticket template override: .asdlc/ticket-templates/$t.md keeps every required heading"
+    else fail "ticket template override: $(printf '%s' "$err" | tr -d '\000-\037' | cut -c1-200)"; fi
+  done
+  [ "$found" -eq 1 ] || ok "ticket templates: the shipped generic ones are used (jira-setup.sh templates copies them here for your team's text)"
+  return 0
 }
 
 # Plan worktrees (parallel builds): each build works in .worktrees/<id> of this checkout, a fresh
@@ -165,6 +200,7 @@ do_check() {
   else
     warn "no test settings read .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT: each build uses the project's usual test database and port (recipes: the Jira guide, Per-run test settings)"
   fi
+  do_check_templates
   do_check_worktrees
   # Where the tokens would go: refuse before any call. The checks exit on a bad
   # value, so run them in a subshell and report the reason as a FAIL line.
@@ -271,6 +307,7 @@ do_check() {
 case "$cmd" in
   init)  do_init "${2:-}" ;;
   docs)  asdlc_load_conf; do_docs ;;
+  templates) do_templates ;;
   check) asdlc_load_conf; do_check
          if [ "$fails" -gt 0 ]; then echo "$fails check(s) failed."; exit 1; fi
          echo "All checks passed." ;;

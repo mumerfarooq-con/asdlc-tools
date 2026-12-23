@@ -861,7 +861,8 @@ confirm a merge or empty the review queue.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
-- `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs`.
+- `ticket-check.sh` — `run <KEY> | sections <KEY>`: checks a fetched ticket against the team's template (warn mode; read-only, prints a verdict word and canonical section names, never ticket text).
+- `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.
 
 The Jira search endpoint used is `/rest/api/2/search/jql` (`/rest/api/3/search` returns 410), and
 v2 returns ticket descriptions as plain wiki text. `user/assignable/search` needs the project
