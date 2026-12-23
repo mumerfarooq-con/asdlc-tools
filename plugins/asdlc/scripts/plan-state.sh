@@ -31,7 +31,9 @@
 #   plan-state.sh get   <plan> <field>
 #   plan-state.sh validate <plan>            # VALID|INVALID: is the approved part a complete plan?
 #   plan-state.sh diff-approved <plan>       # read-only: unified diff of the approved part as last approved vs now
-#   plan-state.sh replan   <plan>            # move the plan to <ID>.plan.prev.md (not while executing)
+#   plan-state.sh replan   <plan>            # move the plan to <ID>.plan.prev.md (not while executing, never a stub)
+#   plan-state.sh stub <plan> needs-info|blocked <reason>  # write a stub (see Stubs below): the only writer of those two states
+#   plan-state.sh unstub <plan>              # move a stub to plans/<ID>/last-stub.md (no file: nothing to remove)
 #   plan-state.sh progress <plan>            # latest Progress entry per task, ordered by task
 #   plan-state.sh slice    <plan>            # SLICE <k>/<n> tasks <1,2|all>: the slice that runs next (read-only)
 #   plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]  # append one Progress line (the only writer; below the progress line, hash unchanged)
@@ -108,6 +110,19 @@
 # bad input, no approval hash (never approved), no copy (approved before 1.17.0, or not a *.plan.md
 # path), a symlinked copy or directory, or a copy that is not what the stored hash covers; 16 no header.
 #
+# Stubs (1.19.0, D-1, D-B6). A ticket that waits on the ticket itself (needs-info) or on another ticket
+# (blocked) gets a stub instead of a plan: a header with `stub: needs-info|blocked`, no plan_hash and no
+# progress line, and the body "# <ID>: stub (<kind>)", the reason (one printable line, at most 300 bytes) and
+# a line saying it is a stub, not a plan. `stub` is the one atomic writer (temp file and mv in the plan's
+# directory, a plan writer: claim_guard, claim_guard_final, exit 10 under another session's claim). It
+# writes over a missing plan or a stub; any other file exits 2. The shape is is_stub in plan-lib.sh: a file
+# with a stub: line that is not that shape is EDITED, never a stub, and unstub refuses it. compute_state
+# reads the state from the stub: line whatever status: says. A stub is never approvable (plan-approve.sh
+# refuses it first, exit 2), and stamp and replan refuse it (exit 2), so a stub never overwrites a .prev
+# that holds a human's answers. unstub moves the stub to plans/<ID>/last-stub.md (replacing an older one)
+# instead of deleting it. A human parks a stub with "set <plan> status skip|rejected": the file becomes an
+# ordinary skipped header (no stub: line, the stub body kept). `set` refuses every other change to a stub.
+#
 # Approval is a human act: "set status approved" is refused, and approving lives in its own
 # script, plan-approve.sh, which no command pre-approves (see there). This script has no approve.
 # reset-executing restores approved for a plan whose header says executing and whose approved part
@@ -120,13 +135,17 @@
 #   done | failed          only from executing
 #   waiting                only from executing, and only if a later slice exists (a "## PR slices" row
 #                          after the current one); its only way out is run-state.sh next-slice
-#   pending|skip|rejected|stale|needs-info|blocked  always (they fail closed)
+#   pending|skip|rejected|stale  always (they fail closed)
+#   needs-info | blocked   never: only `stub` writes them (1.19.0)
+#   on a stub              only skip|rejected (the human's way out, see Stubs)
 # EDITED means the approved part no longer matches its hash (or a header field / progress line
 # is duplicated; the three fingerprint fields count). STALE means the ticket changed after
 # approval (status: stale, set by the ticket check; plan-approve.sh refuses a STALE plan, so it
-# is re-planned); NEEDS_INFO and BLOCKED are likewise set from outside.
+# is re-planned); NEEDS_INFO and BLOCKED are a stub's states (a plan hand-set to either before 1.19.0
+# still checks that way, and is neither approvable nor settable again).
 # Exit codes: check = 0 RUNNABLE, 10 PENDING, 11 EDITED, 12 EXECUTING, 13 DONE, 14 FAILED,
-# 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input;
+# 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input
+# (stub: the plan is not a stub or a missing plan, a bad kind or reason, a symlink; unstub: not a stub);
 # 3 = stamp wrote nothing (header not closed, empty body, more than one progress line, a progress line in a plan
 # with no header block, or a progress line not followed by "## Progress"), or find-branch/find-pr found no plan and ran from a linked
 # worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
@@ -137,8 +156,8 @@
 # session (or another host, or a record being written), 2 refused (bad purpose, a plan path not
 # ending .plan.md, no session, a symlinked or non-directory lock path); release = 0 released or
 # not claimed, 10 another session holds it, 2 refused; force-release = 0, 2 refused; claimed and
-# holds-build = 0, 2 refused. stamp, set, reset-executing, log and replan = 10 when another
-# session holds the plan's claim live (nothing written).
+# holds-build = 0, 2 refused. stamp, set, reset-executing, log, replan, stub and unstub = 10 when
+# another session holds the plan's claim live (nothing written).
 set -euo pipefail
 # plan-lib.sh holds the shared helpers (hash, state, validate); approve is in plan-approve.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
@@ -148,7 +167,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
 # (1.16.0 fix: `check` with no plan exited 0, RUNNABLE). The same holds for every argument below.
-[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|diff-approved|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
+[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|diff-approved|replan|progress|slice|report-id|log|stub|unstub|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
 cmd="$1"
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
@@ -248,7 +267,7 @@ esac
 # claim_guard_final (D8, claim-lib.sh) right before the mv that replaces the plan, with its temp file
 # in the global otmp: stamp and log here, set and reset-executing in plan-lib.sh (write_field,
 # restore_approved), replan before its mv -f. That narrows the window to the moment before the mv.
-case "$cmd" in stamp|set|reset-executing|log|replan) claim_guard ;; esac
+case "$cmd" in stamp|set|reset-executing|log|replan|stub|unstub) claim_guard ;; esac
 
 case "$cmd" in
   claim|release|force-release|claimed)
@@ -347,6 +366,8 @@ case "$cmd" in
     if has_eol "$ticket" || ! re_ok "$ticket" '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
       die 2 "refusing: ticket must match [A-Za-z0-9][A-Za-z0-9._-]* (a key like PROJ-142 or a PRD basename)"
     fi
+    # A stub is not a plan: stamp would overwrite it with an approvable one (1.19.0).
+    if is_stub "$plan"; then die 2 "refusing: $plan is a stub (stub: $STUB_KIND), not a plan; nothing written — the next planning run replaces it once the ticket is ready"; fi
     # Guards first; the plan is only replaced after every one passes.
     if has_block "$plan" && ! has_close "$plan"; then
       die 3 "header block not closed in $plan — no line is exactly '-->' at column 0; nothing written"
@@ -437,8 +458,9 @@ case "$cmd" in
       status)
         case "$val" in
           approved) die 2 "refusing: only a human approves, with /asdlc:plan approve (plan-approve.sh)" ;;
-          executing|waiting|done|failed|pending|skip|rejected|stale|needs-info|blocked) ;;
-          *) die 2 "refusing: unknown status '$val' (allowed: pending|executing|waiting|done|failed|skip|rejected|stale|needs-info|blocked)" ;;
+          needs-info|blocked) die 2 "refusing: only 'plan-state.sh stub' writes $val (a stub is not a plan)" ;;
+          executing|waiting|done|failed|pending|skip|rejected|stale) ;;
+          *) die 2 "refusing: unknown status '$val' (allowed: pending|executing|waiting|done|failed|skip|rejected|stale)" ;;
         esac ;;
       branch)
         re_ok "$val" '^[A-Za-z0-9._/-]*$' || die 2 "refusing: branch may only contain [A-Za-z0-9._/-]" ;;
@@ -446,6 +468,24 @@ case "$cmd" in
         [ -z "$val" ] || re_ok "$val" '^https://[^[:space:]]+$' || die 2 "refusing: pr must be empty or an https:// URL with no whitespace" ;;
     esac
     has_block "$plan" || die 16 "no header block in $plan — run 'plan-state.sh stamp' first"
+    if [ "$(hdr_count "$plan" stub)" -gt 0 ]; then
+      # A stub (or a file that claims to be one): only the human's way out is allowed (see Stubs).
+      is_stub "$plan" && [ "$(hdr_count "$plan" stub)" -eq 1 ] || die 2 "refusing: $plan has a stub: line but is not the shape of a stub; nothing written — delete the file"
+      { [ "$field" = status ] && { [ "$val" = skip ] || [ "$val" = rejected ]; }; } \
+        || die 2 "refusing: $plan is a stub, not a plan; only 'set status skip|rejected' parks it"
+      otmp="$(plan_tmp)"; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      V="$val" NOW="$now" awk '
+        NR==1 {inb=1; print; next}
+        inb && /^-->[ \t]*$/ {inb=0; print; next}
+        inb && $1=="stub:" {next}
+        inb && $1=="status:" {print "status: " ENVIRON["V"]; s=1; next}
+        inb && $1=="updated:" {print "updated: " ENVIRON["NOW"]; next}
+        {print}' "$plan" > "$otmp"
+      claim_guard_final
+      mv "$otmp" "$plan"
+      echo "set status=$val on $plan (a stub, parked: no stub line, the stub body kept)"
+      exit 0
+    fi
     if [ "$field" = status ]; then
       compute_state
       case "$val" in
@@ -575,10 +615,63 @@ case "$cmd" in
     if has_block "$plan" && [ "$(hdr_get "$plan" status)" = executing ]; then
       die 2 "refusing: $plan is executing — wait for the run, or 'run-state.sh reset-executing' after a crash"
     fi
+    # A stub is not a plan: moving it would overwrite a .prev that holds a human's answers (1.19.0).
+    if is_stub "$plan"; then die 2 "refusing: $plan is a stub (stub: $STUB_KIND), not a plan; there is nothing to re-plan — fix the ticket in Jira; the next /asdlc:jira-run re-checks it"; fi
     prev="${plan%.plan.md}.plan.prev.md"
     claim_guard_final   # D8
     mv -f "$plan" "$prev"
     echo "moved $plan to $prev; the next planning run will re-plan it, reusing the answers in $prev"
+    ;;
+  stub)
+    [ "$#" -eq 4 ] || die 2 "usage: plan-state.sh stub <plan> needs-info|blocked <reason>  (quote the reason)"
+    stub_kind="$3"; stub_reason="$4"
+    case "$stub_kind" in needs-info|blocked) ;; *) die 2 "refusing: a stub is needs-info or blocked" ;; esac
+    case "$plan" in *.plan.md) ;; *) die 2 "refusing: $plan is not a *.plan.md file" ;; esac
+    stub_ticket="$(basename "$plan" .plan.md)"
+    if has_eol "$stub_ticket" || ! re_ok "$stub_ticket" '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+      die 2 "refusing: the ticket must match [A-Za-z0-9][A-Za-z0-9._-]*"
+    fi
+    [ -n "$stub_reason" ] || die 2 "refusing: the reason is empty"
+    re_ok "$stub_reason" '^[^[:cntrl:]]*$' || die 2 "refusing: the reason must be one printable line (no newline or control character)"
+    [ "$(printf '%s' "$stub_reason" | LC_ALL=C wc -c | tr -d ' ')" -le 300 ] || die 2 "refusing: the reason is longer than 300 bytes"
+    printf '%s\n' "$stub_reason" | awk -v re="$PROGRESS_AWK" '$0 ~ re {bad=1} END {exit bad}' || die 2 "refusing: the reason may not be the progress line"
+    [ -d "$(dirname "$plan")" ] && [ ! -L "$(dirname "$plan")" ] || die 2 "refusing: no plans directory at $(dirname "$plan"), or it is a symbolic link"
+    if [ -e "$plan" ] || [ -L "$plan" ]; then
+      [ ! -L "$plan" ] || die 2 "refusing: $plan is a symbolic link"
+      if ! is_stub "$plan"; then
+        compute_state
+        if [ "$STATE" = MISSING ]; then die 2 "refusing: $plan is not an asdlc plan file, not a stub; nothing written"; fi
+        die 2 "refusing: $plan is $STATE, not a stub; nothing written"
+      fi
+    fi
+    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    otmp="$(plan_tmp)"
+    { printf '%s\n' "$MARKER"
+      printf 'ticket: %s\n' "$stub_ticket"
+      printf 'status: %s\n' "$stub_kind"
+      printf 'stub: %s\n' "$stub_kind"
+      printf 'updated: %s\n' "$now"
+      printf '%s\n' '-->'
+      printf '# %s: stub (%s)\n\n%s\n\n' "$stub_ticket" "$stub_kind" "$stub_reason"
+      printf 'This is a stub, not a plan. asdlc re-checks the ticket on every planning run; it cannot be approved.\n'; } > "$otmp"
+    claim_guard_final   # D8
+    mv "$otmp" "$plan"
+    echo "stubbed $plan ($stub_kind)"
+    ;;
+  unstub)
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh unstub <plan>"
+    case "$plan" in *.plan.md) ;; *) die 2 "refusing: $plan is not a *.plan.md file" ;; esac
+    if [ ! -e "$plan" ] && [ ! -L "$plan" ]; then echo "nothing to remove: no $plan"; exit 0; fi
+    [ ! -L "$plan" ] || die 2 "refusing: $plan is a symbolic link"
+    is_stub "$plan" || die 2 "refusing: $plan is not a stub; nothing moved"
+    us_dir="${plan%.plan.md}"
+    [ ! -L "$us_dir" ] || die 2 "refusing: $us_dir is a symbolic link; nothing moved"
+    [ -d "$us_dir" ] || mkdir "$us_dir" 2>/dev/null || [ -d "$us_dir" ] || die 2 "could not create $us_dir; nothing moved"
+    { [ ! -L "$us_dir/last-stub.md" ] && [ ! -d "$us_dir/last-stub.md" ]; } \
+      || die 2 "refusing: $us_dir/last-stub.md is a symbolic link or a directory; nothing moved"
+    claim_guard_final   # D8
+    mv -f "$plan" "$us_dir/last-stub.md"
+    echo "unstubbed $plan: moved to $us_dir/last-stub.md"
     ;;
   progress)
     [ -f "$plan" ] || die 2 "no such plan: $plan"

@@ -427,18 +427,27 @@ assert_same plans/E.plan.md "$SB/orig" "plan after refused stamp"
 
 # ---- M2: new statuses, ID resolution, validate, approve, replan, progress ------------------
 
-t "new statuses map to their word and exit code, and set allows them from any state"
+t "new statuses map to their word and exit code; set allows stale from any state (needs-info and blocked: only stub writes them, 1.19.0)"
 mk N; P=plans/N.plan.md
 for pair in stale/STALE/17 needs-info/NEEDS_INFO/18 blocked/BLOCKED/19; do
   human_status "$P" "${pair%%/*}"
   run "$PS" check "$P"; assert_eq "$OUT/$CODE" "${pair#*/}" "status ${pair%%/*}"
 done
-for v in stale needs-info blocked; do
+for v in stale; do
   for s in pending approved executing done failed skip; do
     mk N; human_status "$P" "$s"
     run "$PS" set "$P" status "$v"
     assert_eq "$CODE" "0" "$v from $s"
     assert_status "$P" "$v" "status $v from $s"
+  done
+done
+# Edited on purpose (OPEN-6, 1.19.0): set no longer writes the two stub states.
+for v in needs-info blocked; do
+  for s in pending approved skip; do
+    mk N; human_status "$P" "$s"; cp "$P" "$SB/orig"
+    run "$PS" set "$P" status "$v"
+    assert_eq "$CODE" "2" "$v from $s is refused"; assert_contains "$ERR" "only 'plan-state.sh stub' writes $v" "$v: says who writes it"
+    assert_same "$P" "$SB/orig" "plan after refused set $v from $s"
   done
 done
 
@@ -605,13 +614,8 @@ run "$PA" A; assert_eq "$CODE" "0" "re-approve exit"
 run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "runnable again"
 [ "$("$PS" get "$P" plan_hash)" != "$h1" ] && ok || nok "hash unchanged after human edit"
 
-t "approve: allowed from needs-info, blocked; refused from stale (D9), RUNNABLE, executing, done, failed, skip"
-for s in needs-info blocked; do
-  vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" "$s"
-  run "$PA" A; assert_eq "$CODE" "0" "from $s"
-  run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "runnable after $s"
-done
-for s in stale approved executing done failed skip; do
+t "approve: refused from needs-info and blocked whatever the header (OPEN-6, 1.19.0), stale (D9), RUNNABLE, executing, done, failed, skip"
+for s in stale needs-info blocked approved executing done failed skip; do
   vplan A; "$PS" stamp "$P" >/dev/null
   if [ "$s" = approved ]; then "$PA" A >/dev/null; else human_status "$P" "$s"; fi
   cp "$P" "$SB/orig"; run "$PA" A
@@ -1082,5 +1086,119 @@ for bash_bin in "$BASH" /bin/bash; do
   run "$bash_bin" "$RS"; assert_eq "$CODE" "2" "$bash_bin: run-state.sh with no subcommand"
   run "$bash_bin" "$RS" next-slice; assert_eq "$CODE" "2" "$bash_bin: run-state.sh next-slice with no plan"
 done
+
+# ---- M4b S2-1 (1.19.0): the stub writer (D-1, D-B6, OPEN-6) ------------------------------------
+
+stub_hdr() { printf '%s\n' '<!-- asdlc' "ticket: $1" "status: $2" "stub: $2" 'updated: 2026-01-01T00:00:00Z' '-->' "# $1: stub ($2)" '' 'why' '' 'This is a stub, not a plan.'; }
+t "stub writes the fixed shape in one write, over a missing plan"
+sandbox; mkdir plans
+run "$PS" stub PROJ-9 needs-info "Missing: Goal"; assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" "stubbed" "says stubbed"
+P=plans/PROJ-9.plan.md
+assert_eq "$(sed -n '1p;2p;3p;4p;6p' "$P")" "$(printf '%s\n' '<!-- asdlc' 'ticket: PROJ-9' 'status: needs-info' 'stub: needs-info' '-->')" "header lines"
+assert_contains "$(sed -n 5p "$P")" "updated: 20" "updated line"
+assert_eq "$(sed -n '7,$p' "$P")" "$(printf '%s\n' '# PROJ-9: stub (needs-info)' '' 'Missing: Goal' '' 'This is a stub, not a plan. asdlc re-checks the ticket on every planning run; it cannot be approved.')" "body"
+assert_not_contains "$(cat "$P")" "plan_hash" "no hash line"; assert_not_contains "$(cat "$P")" "asdlc:progress" "no progress line"
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "NEEDS_INFO/18" "check says NEEDS_INFO"
+run "$PS" get "$P" stub; assert_eq "$OUT" "needs-info" "get stub"
+assert_eq "$(ls -A plans | grep -c 'tmp' || true)" "0" "no temp file left"
+
+t "stub rewrites a stub (the kind may change) and refuses every other plan state"
+run "$PS" stub PROJ-9 blocked "Blocked by unfinished PROJ-1"; assert_eq "$CODE" "0" "rewrite"
+run "$PS" check "$P"; assert_eq "$OUT/$CODE" "BLOCKED/19" "now BLOCKED"
+assert_contains "$(cat "$P")" "# PROJ-9: stub (blocked)" "heading follows the kind"
+for st in pending approved stale executing; do
+  mk R; human_status plans/R.plan.md "$st"; cp plans/R.plan.md "$SB/orig"
+  run "$PS" stub R needs-info "x"; assert_eq "$CODE" "2" "over $st"; assert_contains "$ERR" "not a stub" "over $st: says so"
+  assert_same plans/R.plan.md "$SB/orig" "plan over $st"
+done
+mk R; "$PA" R >/dev/null 2>&1 || approve plans/R.plan.md; cp plans/R.plan.md "$SB/orig"
+run "$PS" stub R needs-info "x"; assert_eq "$CODE" "2" "over a stamped plan"; assert_same plans/R.plan.md "$SB/orig" "plan"
+printf 'hello\n' > plans/J.plan.md; run "$PS" stub J needs-info "x"; assert_eq "$CODE" "2" "over a file with no header"
+assert_eq "$(cat plans/J.plan.md)" "hello" "untouched"
+rm -f plans/J.plan.md
+
+t "stub refuses a bad kind, reason, path and a symlinked plan"
+run "$PS" stub N1 wait "x"; assert_eq "$CODE" "2" "bad kind"
+run "$PS" stub N1 needs-info ""; assert_eq "$CODE" "2" "empty reason"
+run "$PS" stub N1 needs-info "$(printf 'a\nb')"; assert_eq "$CODE" "2" "newline in the reason"
+run "$PS" stub N1 needs-info "$(printf 'a\tb')"; assert_eq "$CODE" "2" "control character in the reason"
+run "$PS" stub N1 needs-info "$PROGRESS"; assert_eq "$CODE" "2" "the progress line as a reason"
+run "$PS" stub N1 needs-info "$(printf 'x%.0s' $(seq 1 301))"; assert_eq "$CODE" "2" "301 bytes"
+run "$PS" stub N1 needs-info "$(printf 'x%.0s' $(seq 1 300))"; assert_eq "$CODE" "0" "300 bytes is fine"
+run "$PS" stub N1; assert_eq "$CODE" "2" "missing arguments"
+run "$PS" stub plans/N1.txt needs-info "x"; assert_eq "$CODE" "2" "not a .plan.md path"
+run "$PS" stub 'a b' needs-info "x"; assert_eq "$CODE" "2" "bad bare id"
+ln -s N1.plan.md plans/N2.plan.md; run "$PS" stub N2 needs-info "x"; assert_eq "$CODE" "2" "symlinked plan"; rm -f plans/N2.plan.md
+
+t "a stub hand-edited to status: approved is still NEEDS_INFO (the stub: line decides); two stub: lines are EDITED"
+stub_hdr S1 needs-info > plans/S1.plan.md; human_status plans/S1.plan.md approved
+run "$PS" check plans/S1.plan.md; assert_eq "$OUT/$CODE" "NEEDS_INFO/18" "approved header, stub line"
+human_status plans/S1.plan.md pending; run "$PS" check plans/S1.plan.md; assert_eq "$OUT/$CODE" "NEEDS_INFO/18" "pending header"
+stub_hdr S2 blocked > plans/S2.plan.md; human_status plans/S2.plan.md needs-info
+run "$PS" check plans/S2.plan.md; assert_eq "$OUT/$CODE" "BLOCKED/19" "the stub: value wins over status:"
+sed 's/^stub: blocked$/stub: blocked\nstub: blocked/' plans/S2.plan.md > plans/S3.plan.md
+run "$PS" check plans/S3.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "two stub: lines"
+
+t "a stub: line on a file that is not stub-shaped is EDITED and unstub refuses it"
+mk X; sed 's/^status: pending$/status: pending\nstub: blocked/' plans/X.plan.md > plans/X2.plan.md
+run "$PS" check plans/X2.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "a plan with a stub line"
+cp plans/X2.plan.md "$SB/orig"; run "$PS" unstub X2; assert_eq "$CODE" "2" "unstub refuses"; assert_same plans/X2.plan.md "$SB/orig" "file kept"
+[ ! -e plans/X2/last-stub.md ] && ok || nok "last-stub written for a non-stub"
+stub_hdr S4 blocked | sed 's/^# S4: stub (blocked)$/# S4: a plan/' > plans/S4.plan.md
+run "$PS" check plans/S4.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "wrong heading"
+stub_hdr S5 blocked | sed 's/^stub: blocked$/stub: blocked\nplan_hash: sha256:00/' > plans/S5.plan.md
+run "$PS" check plans/S5.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "a stub with a hash line"
+{ stub_hdr S6 blocked; echo "$PROGRESS"; echo "## Progress"; } > plans/S6.plan.md
+run "$PS" check plans/S6.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "a stub with a progress line"
+stub_hdr S7 maybe > plans/S7.plan.md; run "$PS" check plans/S7.plan.md; assert_eq "$OUT/$CODE" "EDITED/11" "unknown stub kind"
+for k in S4 S5 S6 S7 X2; do run "$PS" unstub "$k"; assert_eq "$CODE" "2" "unstub $k"; done
+
+t "unstub moves a stub to last-stub.md, replacing an older one; no file is nothing to remove"
+run "$PS" unstub PROJ-9; assert_eq "$CODE" "0" "exit"
+[ ! -e plans/PROJ-9.plan.md ] && ok || nok "stub left in place"
+assert_contains "$(cat plans/PROJ-9/last-stub.md)" "# PROJ-9: stub (blocked)" "moved, not deleted"
+run "$PS" unstub PROJ-9; assert_eq "$CODE" "0" "nothing to remove"; assert_contains "$OUT" "nothing to remove" "says so"
+run "$PS" stub PROJ-9 needs-info "again"; run "$PS" unstub PROJ-9
+assert_contains "$(cat plans/PROJ-9/last-stub.md)" "stub (needs-info)" "the older last-stub is replaced"
+mk U1; cp plans/U1.plan.md "$SB/orig"; run "$PS" unstub U1; assert_eq "$CODE" "2" "unstub refuses a plan"; assert_same plans/U1.plan.md "$SB/orig" "plan kept"
+
+t "approve on a stub exits 2 before validation and writes no .approved.md; OPEN-6 holds whatever the header"
+run "$PS" stub A1 needs-info "x"; run "$PA" A1
+assert_eq "$CODE" "2" "approve a stub"; assert_contains "$ERR" "a stub is not a plan: fix the ticket in Jira; the next /asdlc:jira-run re-checks it" "message"
+[ ! -e plans/A1/.approved.md ] && [ ! -d plans/A1 ] && ok || nok "approve touched plans/A1/"
+run "$PS" stub A1 blocked "x"; human_status plans/A1.plan.md approved; run "$PA" A1; assert_eq "$CODE" "2" "approve a hand-edited stub"
+assert_not_contains "$ERR" "INVALID" "refused before do_validate (not exit 20)"
+mk A2; human_status plans/A2.plan.md needs-info; run "$PA" A2; assert_eq "$CODE" "2" "approve a legacy hand-set needs-info plan"
+assert_contains "$ERR" "stub is not a plan" "legacy message"
+
+t "stamp and replan refuse a stub; set refuses every change but skip|rejected"
+run "$PS" stub B1 needs-info "x"; printf 'answers\n' > plans/B1.plan.prev.md; cp plans/B1.plan.md "$SB/orig"
+run "$PS" stamp B1; assert_eq "$CODE" "2" "stamp"; assert_contains "$ERR" "is a stub" "stamp says stub"; assert_same plans/B1.plan.md "$SB/orig" "stub after stamp"
+run "$PS" replan B1; assert_eq "$CODE" "2" "replan"; assert_contains "$ERR" "is a stub" "replan says stub"
+assert_same plans/B1.plan.md "$SB/orig" "stub after replan"; assert_eq "$(cat plans/B1.plan.prev.md)" "answers" ".prev untouched"
+for v in pending stale done failed executing waiting; do run "$PS" set B1 status "$v"; assert_eq "$CODE" "2" "set status $v on a stub"; done
+run "$PS" set B1 branch feature/x; assert_eq "$CODE" "2" "set branch on a stub"
+run "$PS" set B1 status needs-info; assert_eq "$CODE" "2" "set status needs-info"
+assert_same plans/B1.plan.md "$SB/orig" "stub after refused sets"
+run "$PS" set B1 status approved; assert_eq "$CODE" "2" "set status approved"
+
+t "set status skip|rejected parks a stub as an ordinary skipped header (the stub body kept)"
+for v in skip rejected; do
+  run "$PS" stub B2 blocked "Blocked by unfinished PROJ-2"; run "$PS" set B2 status "$v"; assert_eq "$CODE" "0" "set $v"
+  run "$PS" check B2; assert_eq "$OUT/$CODE" "SKIP/15" "$v checks SKIP"
+  assert_eq "$("$PS" get B2 stub)" "" "no stub line after $v"
+  assert_eq "$("$PS" get B2 status)" "$v" "status $v"
+  assert_contains "$(cat plans/B2.plan.md)" "Blocked by unfinished PROJ-2" "reason kept"
+  assert_contains "$(cat plans/B2.plan.md)" "# B2: stub (blocked)" "stub body kept"
+  assert_eq "$(grep -c '^<!-- asdlc$' plans/B2.plan.md)" "1" "one header"
+  rm -f plans/B2.plan.md
+done
+
+t "stub and unstub are plan writers: exit 10 under another session's claim, nothing written (claim tests: test-claims.sh)"
+sandbox; mkdir plans; run "$PS" stub C1 needs-info "x"; cp plans/C1.plan.md "$SB/orig"
+run "$PS" unstub C1; assert_eq "$CODE" "0" "unclaimed unstub works"; run "$PS" stub C1 needs-info "x"
+assert_contains "$(head -n 160 "$PS")" "replan, stub and unstub = 10 when" "the header names them as claim-guarded writers"
+
 
 finish
