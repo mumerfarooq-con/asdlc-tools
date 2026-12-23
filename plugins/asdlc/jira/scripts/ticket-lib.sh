@@ -42,9 +42,13 @@
 #   - A heading depends on the markup. Wiki: only "h1." to "h6." lines ("#", "##", "*" and "-" are
 #     list items there, so "1. step" typed in Jira comes back as "# step"). Markdown: "#" to "######"
 #     then a space. In both, a line that is only bold text counts as a heading only when it names a
-#     known section; set TICKET_BOLD_HEADINGS=0 to turn that off (it is on by default).
-#   - Heading match ignores case, punctuation, trailing "(...)" groups and the words required,
-#     optional and "not binding"; "What's" equals "What is".
+#     known section; set TICKET_BOLD_HEADINGS=0 to turn that off (it is on by default). A colon after
+#     the closing markers is allowed ("**Goal**:", "*Goal*:"). An escaped bold line stays text.
+#   - Code blocks hold text only: between Markdown ``` or ~~~ fences (a closing fence is the same
+#     character and at least as long; an unclosed one runs to the end) and between wiki {code} or
+#     {noformat} lines, no line is a heading.
+#   - Heading match ignores case, punctuation, trailing "(...)" groups, the words required, optional
+#     and "not binding", and a leading number ("1. Goal", "2) Goal"); "What's" equals "What is".
 #   - Text before the first heading is "Preamble"; an unknown heading starts a section of its own.
 #   - A section is empty when every non-blank line is a hint of the template's same section, a
 #     placeholder-only line, a table row with empty cells after the first, or n/a, tbd, none, -.
@@ -90,7 +94,7 @@ def isin($a): . as $x | any($a[]; . == $x);
 def fix(f): . as $x | ($x | f) as $y | if $y == $x then $x else ($y | fix(f)) end;
 def nn: ascii_downcase | gsub("[^a-z0-9]+"; " ") | trim;
 def cname: fix(trim | sub("\\s*:\\s*$"; "") | sub("\\s*\\([^()]*\\)$"; ""));
-def hn: cname | nn | (" " + . + " " | gsub(" what s "; " what is ") | trim)
+def hn: trim | sub("^[0-9]+[.)]\\s+"; "") | cname | nn | (" " + . + " " | gsub(" what s "; " what is ") | trim)
         | fix(sub(" (required|optional|not binding)$"; ""));
 def lines: (. // "") | gsub("\r"; "") | split("\n");
 def unesc($s): if $s == "md" then gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c)
@@ -102,15 +106,39 @@ def hline($known; $bold; $src):
   | if $src == "md" and ($l | test("^#{1,6}\\s+\\S")) then
       ($l | sub("^#+\\s+"; "") | sub("\\s+#+$"; "") | trim | unesc($src))
     elif $src == "wiki" and ($l | test("^h[1-6]\\.\\s+\\S"; "i")) then ($l | sub("^h[1-6]\\.\\s+"; ""; "i") | trim | unesc($src))
-    elif $bold and ($l | test("^(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*)$")) then
-      ($l | sub("^\\*+"; "") | sub("\\*+$"; "") | trim | unesc($src)) as $t
+    elif $bold and ($l | test("^(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*)\\s*:?$")) then
+      ($l | sub("^\\*+"; "") | sub("\\*+\\s*:?$"; "") | trim | unesc($src)) as $t
       | if ($t | hn | isin($known)) then $t else null end
     else null end;
+# A code block (a Markdown ``` or ~~~ fence; wiki {code} or {noformat}) holds text only: a line in it is
+# never a heading. fence_start gives the block a line opens (null if none); fence_ends says whether a
+# line closes the open block. An unclosed block runs to the end of the text.
+def fence_start($src):
+  trim as $l
+  | if $src == "md" then
+      ([$l | capture("^(?<f>`{3,}|~{3,})(?<r>.*)$")][0]) as $c
+      | if $c != null and (($c.f[0:1] == "~") or ($c.r | contains("`") | not)) then {k: "md", ch: $c.f[0:1], n: ($c.f | length)} else null end
+    else
+      ([$l | capture("^\\{(?<t>code|noformat)(:[^}]*)?\\}(?<r>.*)$"; "i")][0]) as $c
+      | if $c != null and ($c.r | ascii_downcase | contains("{" + ($c.t | ascii_downcase) + "}") | not) then {k: "wiki", t: ($c.t | ascii_downcase)} else null end
+    end;
+def fence_ends($st):
+  trim as $l
+  | if $st.k == "md" then ($l | test("^" + $st.ch + "{" + ($st.n | tostring) + ",}\\s*$"))
+    else ($l | ascii_downcase | contains("{" + $st.t + "}")) end;
 def sections($known; $bold; $src):
   lines as $ls
-  | reduce $ls[] as $l ([{h: null, lines: []}];
-      ($l | hline($known; $bold; $src)) as $h
-      | if $h != null then . + [{h: $h, lines: []}] else .[-1].lines += [$l] end);
+  | (reduce $ls[] as $l ({s: [{h: null, lines: []}], f: null};
+      .f as $f
+      | if $f != null then
+          .s[-1].lines += [$l] | (if ($l | fence_ends($f)) then .f = null else . end)
+        else
+          ($l | fence_start($src)) as $o
+          | if $o != null then .s[-1].lines += [$l] | .f = $o
+            else ($l | hline($known; $bold; $src)) as $h
+              | if $h != null then .s += [{h: $h, lines: []}] else .s[-1].lines += [$l] end
+            end
+        end)) | .s;
 def hnormline: sub("^\\s*([-*#]+|[0-9]+\\.)\\s+"; "") | gsub("<[^>]*>"; " ") | nn;
 def trow: trim | if test("^\\|") and (test("^\\|\\|") | not) then
     (split("|")[1:] | if length > 0 and ((.[-1] | trim) == "") then .[:-1] else . end) as $c

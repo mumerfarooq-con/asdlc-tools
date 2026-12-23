@@ -344,4 +344,115 @@ for n in bug feature; do
   assert_eq "$(q '[.sections[]|.empty]|all')" "true" "$n template as a ticket: every section is empty"
 done
 
+# parse_text <text> <rest|mcp> <issue type>: like parse, for text written in the test
+parse_text() {
+  printf '%s\n' "$1" > "$TMP/pt.txt"
+  mkissue "$TMP/pt.txt" "$3" "$TMP/i.json"
+  local src=md; [ "$2" = rest ] && src=wiki
+  ticket_parse "$TMP/i.json" "$TPL/$(ticket_template_for "$3").md" "$TMP/o.json" "$src"; PCODE=$?
+  J="$(cat "$TMP/o.json")"
+}
+body_of() { printf '%s' "$J" | jq -r "[.sections[] | select(.name == \"$1\") | .body][0]"; }  # one section's body
+FOUR='["What'"'"'s wrong","What should happen","How to reproduce","Must still work"]'
+
+t "gap: a bold heading with the colon outside the bold counts as a heading (known names only)"
+for v in rest mcp; do
+  parse bold-colon $v Bug
+  assert_eq "$(q .missing)" "[]" "bold-colon $v: nothing missing"
+  assert_eq "$(q '[.sections[].name]')" "$FOUR" "bold-colon $v: four sections, the unknown bold line is text"
+  assert_contains "$(body_of 'Must still work')" "Please note" "bold-colon $v: an unknown bold line stays in the body"
+  TICKET_BOLD_HEADINGS=0 parse bold-colon $v Bug
+  assert_eq "$(q '.missing | length')" "4" "bold-colon $v: with TICKET_BOLD_HEADINGS=0 none counts"
+done
+parse_text '**Goal**:
+Fewer clicks.
+**Must still work** :
+Saving.' mcp Story; assert_eq "$(q '[.sections[].canonical]')" '["Goal","Must still work"]' "md: Goal and Must still work with the colon outside, spaces before it"
+parse_text '*Goal*:
+Fewer clicks.' rest Story; assert_eq "$(q '[.sections[].canonical]')" '["Goal"]' "wiki: *Goal*: is a heading"
+parse_text '**Goal**: fewer clicks' mcp Story; assert_eq "$(q '[.sections[].known]')" '[true]' "text after the colon makes it a sentence, not a heading (Preamble only)"
+assert_eq "$(q '[.sections[].name]')" '["Preamble"]' "  and no section starts"
+
+t "gap: numbered headings match (## 1. Goal, h2. 1. Goal, 2) Name)"
+for v in rest mcp; do
+  parse numbered $v Bug
+  assert_eq "$(q .missing)" "[]" "numbered $v: nothing missing"
+  assert_eq "$(q '[.sections[] | select(.known) | .name]')" "$FOUR" "numbered $v: the template's names"
+  assert_eq "$(q '[.sections[] | select(.known | not) | .name]')" '["5. Notes"]' "numbered $v: an unknown numbered heading keeps its text"
+done
+parse_text '## 1. Goal
+x
+## 2) Must still work
+y' mcp Story; assert_eq "$(q '[.sections[].canonical]')" '["Goal","Must still work"]' "md: 1. and 2) prefixes"
+parse_text '## 10.Goal
+x' mcp Story; assert_eq "$(q '[.sections[].canonical]')" '[null]' "a number with no space after the dot is not stripped"
+
+t "gap: a # line inside a code block is content, never a heading"
+for v in rest mcp; do
+  parse fenced $v Bug
+  assert_eq "$(q .missing)" "[]" "fenced $v: nothing missing"
+  assert_eq "$(q '[.sections[].name]')" "$FOUR" "fenced $v: the code block's lines start no section"
+  parse fenced-hidden $v Bug
+  assert_eq "$(q .missing)" '["Must still work"]' "fenced-hidden $v: a heading inside a code block is not the section"
+done
+parse fenced mcp Bug
+assert_contains "$(body_of 'How to reproduce')" '# run it' "fenced mcp: the code line is in the body"
+assert_contains "$(body_of 'How to reproduce')" '# also text' "fenced mcp: a tilde fence too"
+assert_contains "$(body_of 'How to reproduce')" '# inside a longer fence' "fenced mcp: a four-backtick fence holding three backticks"
+parse fenced rest Bug
+assert_contains "$(body_of 'How to reproduce')" 'h1. run it' "fenced rest: the {code} line is in the body"
+assert_contains "$(body_of 'How to reproduce')" 'h1. also text' "fenced rest: {noformat} too"
+assert_contains "$(body_of 'How to reproduce')" 'h2. one line{code}' "fenced rest: a one-line {code}..{code} opens nothing"
+parse_text '## What'"'"'s wrong
+a
+```
+## What should happen
+never closed' mcp Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong"]' "an unclosed fence runs to the end of the text"
+parse_text '## What'"'"'s wrong
+a
+```js
+x
+```
+## What should happen
+b' mcp Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong","What should happen"]' "a fence with an info string closes on a bare fence; the next heading counts"
+parse_text '## What'"'"'s wrong
+a
+```
+x
+~~~
+## What should happen
+```
+## How to reproduce
+b' mcp Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong","How to reproduce"]' "a tilde line does not close a backtick fence"
+parse_text '## What'"'"'s wrong
+a
+````
+x
+```
+## What should happen
+````
+## How to reproduce
+b' mcp Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong","How to reproduce"]' "a shorter fence does not close a longer one"
+parse_text 'h2. What'"'"'s wrong
+a
+{noformat}
+{code}
+h2. What should happen
+{noformat}
+h2. How to reproduce
+b' rest Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong","How to reproduce"]' "wiki: {code} inside {noformat} does not close it"
+parse_text '## What'"'"'s wrong
+Run `# not a fence` inline.
+## What should happen
+b' mcp Bug; assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong","What should happen"]' "inline backticks are no fence"
+
+t "gap: an escaped bold line stays text"
+for v in rest mcp; do
+  parse escaped-bold $v Bug
+  assert_eq "$(q '[.sections[].name]')" '["What'"'"'s wrong"]' "escaped-bold $v: no new section"
+  assert_eq "$(q '.missing | length')" "3" "escaped-bold $v: the three other sections read missing"
+done
+parse escaped-bold mcp Bug; assert_contains "$(body_of "What's wrong")" '\*\*What should happen\*\*' "escaped-bold mcp: kept verbatim in the body"
+parse escaped-bold rest Bug; assert_contains "$(body_of "What's wrong")" '\*How to reproduce\*:' "escaped-bold rest: kept verbatim (colon form too)"
+
 finish

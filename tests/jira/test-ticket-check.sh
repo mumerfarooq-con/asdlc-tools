@@ -130,4 +130,14 @@ mkdir "$SB/fakebin"; printf '#!/bin/sh\nexit 5\n' > "$SB/fakebin/awk"; chmod +x 
 OUT="$(PATH="$SB/fakebin:$PATH" "$TC" run PROJ-1 2>/dev/null)"; CODE=$?
 assert_eq "$CODE" "1" "a failing tool: exit"; assert_eq "$OUT" "" "a failing tool: no verdict"
 
+t "run: bold headings with the colon outside, numbered headings and code blocks, over REST and MCP"
+for v in rest mcp; do
+  for f in bold-colon numbered fenced; do
+    mkraw PROJ-1 $v "$F/$f.$v.txt" Bug; run "$TC" run PROJ-1
+    assert_eq "$OUT" "PLAN pass" "$f $v: verdict"
+  done
+  mkraw PROJ-1 $v "$F/fenced-hidden.$v.txt" Bug; run "$TC" run PROJ-1
+  assert_eq "$OUT" "PLAN warn 1 missing: Must still work" "fenced-hidden $v: a heading inside a code block is not a section"
+done
+
 finish
