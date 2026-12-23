@@ -184,7 +184,8 @@ ticket text. The planner reads `context.md` and the images, never `raw/`.
   Any Jira user who starts a comment with the marker hides that comment from the planner and from the
   fingerprint; this is by design, and nothing runs on such a comment. Changing `PIPELINE_COMMENT_MARKER`
   makes every approved plan read STALE once, with the details unavailable, so choose the marker once
-  and keep it.
+  and keep it. (Since 1.20.0 it no longer turns old questions comments into answers: a comment holding an
+  `asdlc-check:` line is never an answer.)
 - Every Jira GET has a 60 second limit. A 429 (rate limited) gives a hint to wait and retry.
 - A plan that already exists (pending, approved or anything but `stale`) is never overwritten:
   `fetch` exits 2 and changes nothing.
@@ -254,11 +255,13 @@ what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its o
   of a template heading up to its first comma matches it (`What changes` for `What changes, per user type`), and the
   section is reported under the full name. The parser, the template check and the tests read one list of section names.
 - **Warn mode.** `TICKET_CHECK_MODE=warn` (the default): the ticket is planned, and each gap becomes an open question in the
-  plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). `strict` is accepted but
-  checked as warn (strict arrives in 1.20.0), with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet and no needs-info
-  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (strict arrives in 1.20.0; until then it is checked as warn, so a Needs-info ticket is listed and planned like any warn-mode ticket, behind human approval; nothing moves it).
+  plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). The check writes nothing to
+  Jira (apart from the In Progress move at the start of a build) and makes no needs-info stub; a ticket blocked by an unfinished one still gets a blocked stub.
+- **Strict mode.** `TICKET_CHECK_MODE=strict` (since 1.20.0): an incomplete ticket is not planned. It gets a needs-info stub,
+  one questions comment in Jira and a move to `STATUS_NEEDS_INFO`; see [Strict mode](#strict-mode). `jira-mine.sh` adds
+  `STATUS_NEEDS_INFO` to its search in strict mode, so a ticket that was asked and answered is found again.
 - **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line: `PLAN pass`, `PLAN warn <n> missing: <names>`,
-  `PLAN unblocked` or `PLAN cleared` (a stub was removed, see below), or `BLOCKED <KEY>, <KEY>` (do not plan). `sections <KEY>`
+  `PLAN unblocked` or `PLAN cleared` (a stub was removed, see below), or `BLOCKED <KEY>, <KEY>` (do not plan). In strict mode also `NEEDS_INFO new|changed <names>`, `NEEDS_INFO same` and `PLAN answered <n> missing, <m> new comments`, each followed by `NEXT` lines. `sections <KEY>`
   prints one `<name> filled|empty` line per section: canonical template names, ticket keys and counts only, never a heading
   the reporter typed and never ticket text. The text goes to the planner in `context.md`.
 - **A writer's rules file.** `templates/tickets/ai-writer-rules.md` is for your own agents or tools that write tickets: use the
@@ -299,13 +302,74 @@ A ticket that is blocked gets a stub, `plans/<KEY>.plan.md`, instead of a plan. 
   `jira-context.sh fetch` and `build` let a real stub through (the stub and any `.prev` stay where they are) but still refuse a
   plan in either state that has no `stub:` line.
 
+### Strict mode
+
+Set `TICKET_CHECK_MODE=strict` and an incomplete ticket (a required section missing or empty) is asked about instead of
+planned. The check itself only prints a verdict and `NEXT` lines; the orchestrator (`/asdlc:jira-run`) does the Jira writes.
+
+- **First run.** `ticket-check.sh run` writes a needs-info stub (`plan-state.sh stub`), saves `plans/<KEY>/ticket-check.json`
+  with a pending move to Needs info, and prints `NEEDS_INFO new <names>` then `NEXT comment` and `NEXT transition :needs-info`.
+  The blocker check does not run for a ticket that fails the template: questions come first.
+- **The questions comment.** `/asdlc:jira-run` shows you the command and waits for your go, every time. Over REST it runs
+  `jira-notify.sh --questions <KEY>`; over MCP, `jira-notify.sh --questions-adf <KEY>`, the `addCommentToJiraIssue` call you
+  confirm, then `jira-notify.sh --from-mcp <KEY>`. The body starts with `PIPELINE_COMMENT_MARKER`, asks one fixed question per
+  missing section, and ends with the line `asdlc-check: <tag>`. It mentions nobody, adds no watcher, needs no
+  `NOTIFY_ACCOUNT_IDS`, and holds no text from the ticket. If the call is declined or fails, it is not retried or replaced by another comment; the run reports "questions not posted" and asks again next run.
+- **The move is automatic, after the comment.** The transition to Needs info runs only after the questions step printed
+  `COMMENT <id>` or `ALREADY_POSTED <id>`. Any other outcome means "not posted", whatever the exit code, and the ticket is
+  not moved. Moves are automatic and reported; the comment is confirmed each time.
+- **De-dup and the tag.** The tag is the first 8 hex characters of the sha256 of the sorted missing names. `jira-notify.sh` records the
+  posted comment's id in `ticket-check.json` itself (`unknown` when the MCP hook kept none), so a crash between posting and
+  saving cannot post twice. Before it asks for a comment, the check also scans the fetched comments for the current tag line
+  and records a match as posted (the state file is lost, or the crash came before the record). A repeat prints
+  `ALREADY_POSTED <id>`, exit 0, and posts nothing. If the REST post gets no answer (HTTP 000), the comment may have been
+  posted: the next run finds it by its tag, and nobody should post it again by hand. Any Jira user can suppress one questions comment by
+  posting the tag line themselves; that is the same trust as the marker. A changed missing list makes a new tag and so one new comment.
+- **A move is pending until Jira shows it.** The state file holds `move: {want, done}`. Each run compares the fetched status
+  with the pending target and records `done` when they match; until then it prints `NEXT transition` again, and the move
+  to Needs info waits until the tag is posted. `ticket-check.sh moved <KEY> <:todo|:needs-info>` records a move the orchestrator
+  made (a false claim is corrected at the next re-check, which reads the real status). `ticket-check.sh pending` lists
+  `<KEY> :todo|:needs-info` for every undone move whose plan is not a stub (a cleared or answered ticket whose move to
+  To Do failed); Phase B starts by retrying them.
+- **Answers.** A human comment, one that does not start with the marker and holds no `asdlc-check:` line, that the state
+  has not seen counts as an answer. Automation comments (a merge bot, a workflow rule) must start with the marker, or they count as answers.
+  A comment holding an `asdlc-check:` line never counts as an answer, so changing `PIPELINE_COMMENT_MARKER` no longer
+  turns old questions comments into answers (it still makes every approved plan STALE once).
+
+The re-run table (strict, a stub exists or not; the blocker check runs on every `PLAN` row and a block turns it into `BLOCKED`):
+
+| Now | Verdict | Writes | NEXT lines |
+|---|---|---|---|
+| new ticket fails | `NEEDS_INFO new <names>` | needs-info stub; state; move to Needs info pending | `NEXT comment` (unless posted), `NEXT transition :needs-info` |
+| stub, still failing, new human comments | `PLAN answered <n> missing, <m> new comments` | stub removed; move to To Do pending unless the status is already To Do | `NEXT transition :todo` |
+| stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment`, `NEXT transition :needs-info` |
+| stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the move is not done |
+| stub, now passes | `PLAN cleared` | stub removed; move to To Do pending | `NEXT transition :todo` |
+
+`NEXT transition :needs-info` is printed only once the tag is posted; with the comment unposted only `NEXT comment` is printed
+and the move waits. A fixed description (the stub's ticket now passes) is planned as a new ticket and moved back to To Do.
+
+- **`/asdlc:jira-run`.** For `NEXT comment` it posts the questions comment as above; for `NEXT transition` it moves the ticket
+  (`jira-transition.sh <KEY> :needs-info|:todo`, or the MCP transition steps) and runs `ticket-check.sh moved`. A failed move is
+  reported ("not moved to <status>; retried next run") and the run goes on. Phase B starts by retrying every `ticket-check.sh pending` line.
+  The report lists "needs info" tickets with their gap count, tickets "answered in comments, planned, moved to To Do", and tickets "back to To Do and planned".
+
+### Turning strict on
+
+1. A Jira admin adds the status (`STATUS_NEEDS_INFO`, default `Needs info`) to the project's workflow, with transitions into it from the statuses a new ticket can be in and out of it to `STATUS_TODO`.
+2. Someone with a Jira login (`JIRA_EMAIL` and `JIRA_TOKEN`) runs `jira-setup.sh check` once. It reads the project's statuses and confirms the name.
+3. Then set `TICKET_CHECK_MODE=strict` in `.asdlc/jira.conf`.
+
+`jira-setup.sh check` with `TICKET_CHECK_MODE=strict` FAILs when the REST status list lacks `STATUS_NEEDS_INFO`, and FAILs whenever it cannot confirm the status, MCP-only included
+("strict needs a Jira login once, to confirm STATUS_NEEDS_INFO exists"). In warn mode a missing status is only a warning.
+
 ### The state file
 
-`plans/<KEY>/ticket-check.json` is written (atomically, never through a symbolic link) only when a stub is written or removed.
+`plans/<KEY>/ticket-check.json` is written (atomically, never through a symbolic link) when a stub is written or removed and on every strict run.
 It holds `{v, key, checked_at, mode, template, verdict, missing, not_sure, blockers, seen_comment_ids, comment, move}`:
-canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` and `move` stay `null` (strict arrives in 1.20.0: it posts the questions comment and moves a ticket in Jira). `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
+canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` is `{tag, id}` once the questions comment is posted (else `null`), and `move` is `{want, done}` while a move is pending (else `null`); both are set only in strict mode. `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
 line per state file whose move is not done and whose plan is not a stub, and `moved <KEY> <:todo|:needs-info>` records a move
-as done; both print nothing useful (a move is set by strict, which arrives in 1.20.0). A state file is the run's own record, not an approval.
+as done. A state file is the run's own record, not an approval.
 
 ## Transport
 Jira is reached two ways, chosen by `JIRA_TRANSPORT` in `.asdlc/jira.conf`:
@@ -443,7 +507,7 @@ next step it names a real script command (`jira-context.sh fetch|check|mcp-reque
 |---|---|---|
 | `fetch`, `check` | `jira-context.sh mcp-request <KEY> --for fetch\|check` | `jira-context.sh fetch --source mcp` and `check` (`mcp_consume`, then the request is closed) |
 | `transition` | `jira-transition.sh --mcp-args` | `jira-transition.sh --from-mcp` (the request stays open for the write), then `--verify-args` (one more status read) and `--verify-from-mcp` (reads it, closes the request; `MOVED`, or `NOT MOVED` and exit 3) |
-| `comment` | `jira-notify.sh --adf` | `jira-notify.sh --from-mcp` |
+| `comment` | `jira-notify.sh --adf` or `--questions-adf` | `jira-notify.sh --from-mcp` |
 | `search` | `jira-mine.sh --mcp-args` | `jira-mine.sh --from-mcp` |
 | `bb` | `bb-open-pr.sh --mcp-args <branch> …` or `bb-pr-comment.sh --mcp-args <pr-id> …` | the same script with `--from-mcp` and the same branch (`bb-open-pr.sh --from-mcp <branch>`) or PR id (`bb-pr-comment.sh --from-mcp <pr-id>`) |
 
@@ -456,7 +520,7 @@ another kind or expired is refused with the reason on stderr.
 link, and 1 for a failed write, a missing config, a `JIRA_BASE_URL` that is unset or refused (the REST rule:
 `https://<host>`, an allowed host; 1.17.0, it was 2 for unset and an `http://` URL was let through) or a bad
 `PIPELINE_COMMENT_MARKER` (empty, blank or more than one line: 1 wherever the marker is read).
-`jira-transition.sh --mcp-args` and `jira-notify.sh --adf` pass its code on. `jira-mine.sh --mcp-args`
+`jira-transition.sh --mcp-args` and `jira-notify.sh --adf` and `--questions-adf` pass its code on. `jira-mine.sh --mcp-args`
 exits 2 for no session, a bad server name or `JIRA_TRANSPORT=rest`, and 1 for the other setup problems
 (`JIRA_BASE_URL` unset or refused, no project key) and a request it could not write, a symbolic link
 included. The `bb` openers: see their rows under [Exit codes](#exit-codes). The `--from-mcp` readers and
@@ -945,7 +1009,7 @@ confirm a merge or empty the review queue.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment; `--questions` / `--questions-adf` post the strict-mode questions comment (no mention, no watcher, de-duplicated by its tag line).
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
-- `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers (warn mode), prints a verdict word and canonical section names, never ticket text; `run` writes or removes a blocked stub and `plans/<KEY>/ticket-check.json`; `pending` and `moved` are inert (strict, which sets a move, arrives in 1.20.0).
+- `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers, prints a verdict word, `NEXT` lines (strict) and canonical section names, never ticket text; `run` writes or removes a blocked or needs-info stub and `plans/<KEY>/ticket-check.json`; `pending` lists moves still to do and `moved` records one.
 - `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.
 
 The Jira search endpoint used is `/rest/api/2/search/jql` (`/rest/api/3/search` returns 410), and
@@ -954,7 +1018,7 @@ KEY, not its display name — JQL accepts either.
 
 ## Exit codes
 
-What each script's exit code means (1.19.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
+What each script's exit code means (1.20.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
 
 ### `jira/scripts/`
 
@@ -973,13 +1037,15 @@ What each script's exit code means (1.19.0). Common to nearly every script and n
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
 | `jira-context.sh meta <KEY>` | `0` always (an empty line when nothing is saved); `2` usage |
 | `jira-context.sh transport` | `0` printed; `2` usage, `JIRA_TRANSPORT` not auto/mcp/rest, or a bad `ASDLC_JIRA_MCP_SERVER` |
-| `jira-context.sh mcp-request <KEY> --for …` | `0` request opened, prints the call; `1` request write failed, config missing, bad `PIPELINE_COMMENT_MARKER`, or `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; the same rule as REST and `jira-mine.sh --mcp-args`); `2` usage, bad server name, no session, a symbolic link in the path |
+| `jira-context.sh mcp-request <KEY> --for … [--tag <8 hex>]` | `0` request opened (`--tag`, for `--for comment` only, stores `questions_tag` in the request so `jira-notify.sh --from-mcp` records the comment id), prints the call; `1` request write failed, config missing, bad `PIPELINE_COMMENT_MARKER`, or `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; the same rule as REST and `jira-mine.sh --mcp-args`); `2` usage, bad server name, no session, a symbolic link in the path |
 | `jira-mine.sh [selection]` (REST) | `0` prints the ticket list (JSON); `1` config or the search failed; `2` unknown option |
 | `jira-mine.sh --mcp-args <selection>` | `0` request opened, prints the call; `1` a setup problem: no config, `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed), no project key and none given; or the request could not be written (a symbolic link in its path included); `2` `JIRA_TRANSPORT=rest` or not valid, bad server name, no session, unknown option |
 | `jira-mine.sh --from-mcp <selection>` | `0` prints the ticket list; `1` no open request, a different selection, or no valid capture (or a setup problem, as `--mcp-args`); `2` no session, `JIRA_TRANSPORT=rest` or not valid, unknown option |
 | `jira-notify.sh <KEY> [note]` (REST) | `0` watchers added (failures only warn) and comment posted; `1` config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, marker, bad key, `NOTIFY_ACCOUNT_IDS` unset, or the comment call failed |
 | `jira-notify.sh --adf <KEY> [note]` | `0` prints the ADF body; `1` config, `JIRA_BASE_URL` unset or refused, marker, bad key, or `NOTIFY_ACCOUNT_IDS` unset; otherwise `jira-context.sh mcp-request`'s code (`1` write failed or config; `2` no session or bad setup) |
-| `jira-notify.sh --from-mcp <KEY>` | `0` prints `COMMENT <id>`; `1` no valid capture (check the ticket before posting again), `JIRA_BASE_URL` unset or refused, or a bad key |
+| `jira-notify.sh --from-mcp <KEY>` | `0` prints `COMMENT <id>` (and records the id when the request carried a questions tag); `1` no valid capture (check the ticket before posting again), `JIRA_BASE_URL` unset or refused, or a bad key |
+| `jira-notify.sh --questions <KEY>` (REST) | `0` prints `COMMENT <id>` (posted, id recorded) or `ALREADY_POSTED <id>` (this tag is already recorded, nothing posted); `1` config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, marker, bad key, or the comment call failed (HTTP 000: it may have been posted, the next run finds it by its tag; never post it by hand); `2` refused: no pending questions (no state file, nothing missing, a template that is not bug or feature), or the plan-worktree rule. Only `COMMENT <id>` or `ALREADY_POSTED <id>` on stdout means posted |
+| `jira-notify.sh --questions-adf <KEY>` | `0` prints the ADF body (the call on stderr), or `ALREADY_POSTED <id>` on stdout with no request; `1` config, `JIRA_BASE_URL` unset or refused, marker, bad key, or the request could not be written; `2` no pending questions, no session or a bad setup (never "already posted") |
 | `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; checked with or without a login), bad key, or `NOTIFY_ACCOUNT_IDS` unset |
 | `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` a setup problem (no config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, no project key and none given), or Jira refused the call |
 | `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
@@ -990,8 +1056,8 @@ What each script's exit code means (1.19.0). Common to nearly every script and n
 | `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no open request or valid capture (no session included), or no transition to the target |
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
-| `ticket-check.sh run <KEY>` | `0` printed `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked`, `PLAN cleared` or `BLOCKED <keys>`; `10` another session holds the plan's claim, nothing written; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
-| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none: strict, which sets a move, arrives in 1.20.0); `2` usage |
+| `ticket-check.sh run <KEY>` | `0` printed `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked`, `PLAN cleared` or `BLOCKED <keys>`; strict also `NEEDS_INFO new|changed <names>`, `NEEDS_INFO same` and `PLAN answered <n> missing, <m> new comments`, each with its `NEXT` lines; `10` another session holds the plan's claim, nothing written; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
+| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none when no move is pending; moves are set in strict mode); `2` usage |
 | `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |

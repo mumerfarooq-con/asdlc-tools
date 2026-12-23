@@ -4,6 +4,40 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.20.0] - 2026-12-23
+
+Strict mode: an incomplete ticket is asked about instead of planned. Set `TICKET_CHECK_MODE=strict` to turn it on; warn projects change nothing.
+
+### Added
+
+- **Strict mode in `ticket-check.sh run`.** An incomplete ticket gets a needs-info stub and `NEEDS_INFO new|changed|same`, with `NEXT comment` and `NEXT transition` lines for the orchestrator. In strict an incomplete ticket gets questions before the blocker check runs.
+- **`PLAN answered`.** When a human comments on a needs-info ticket, the stub is removed, the ticket is planned and moved back to To Do.
+- **The questions comment.** `jira-notify.sh --questions <KEY>` (REST) and `--questions-adf <KEY>` (MCP) post it. It needs no `NOTIFY_ACCOUNT_IDS`, adds no watcher and mentions nobody. The body is built from the ticket-check state (one fixed question per missing required section, no ticket text) and ends with an `asdlc-check: <tag>` line.
+- **De-dup.** `jira-notify.sh` records the posted comment id itself, so a crash between posting and saving never posts twice. A repeat prints `ALREADY_POSTED <id>` (exit 0); only `COMMENT <id>` or `ALREADY_POSTED <id>` means posted. The check also finds a posted comment by its tag line.
+- **`jira-context.sh mcp-request <KEY> --for comment --tag <8 hex>`** stores `questions_tag` in the request, and `jira-notify.sh --from-mcp` records the id when the request has it.
+- **Pending moves.** A move is pending until Jira shows it: every run reprints `NEXT transition` until then, and `ticket-check.sh pending` and `moved` are live.
+- **`/asdlc:jira-run` strict flow.** It retries pending moves at the start of Phase B, posts the questions comment (confirmed each time), and moves the ticket to Needs info automatically, and only after `COMMENT <id>` or `ALREADY_POSTED <id>`; moves are reported. Answered and cleared tickets move back to To Do.
+- `plan-state.sh stub-kind <plan>` (read-only) prints `needs-info` or `blocked` for a stub and nothing for any other file. `check` says on stderr whether a NEEDS_INFO or BLOCKED plan is "a stub, not a plan" or "set by hand, not a stub". `/asdlc:jira-run` uses it instead of an extra `get` step and no longer names SKIP (parked) plans in its report.
+
+### Changed
+
+- **`jira-setup.sh check` FAILs strict** when `STATUS_NEEDS_INFO` is missing, and also when it cannot be read (MCP only). Warn mode is unchanged.
+- **`jira-notify.sh`** checks `NOTIFY_ACCOUNT_IDS` only in the mention modes (REST, `--adf`, `--watchers`).
+- **A comment holding an `asdlc-check:` line never counts as a human answer**, even if `PIPELINE_COMMENT_MARKER` changes. Changing the marker still makes approved plans STALE once.
+- A ticket headed "Acceptance criteria" counts as the feature template's "Examples" section (same matching, reported as "Examples", satisfies the either-or; Goal is still required). With both headings the first is the section and the later one is an unknown section.
+- `ticket-check.sh run` looks at the plan's claim before refreshing `ticket-check.json` for an unchanged blocked stub (exit 10 under another session's claim, nothing written), and rewrites the stub when its reason changes with the same keys (unfinished and status unknown).
+- Internal: the `ticket-check.json` state functions moved from `ticket-lib.sh` into `ticket-state-lib.sh`.
+
+### Fixed
+
+- Two test asserts that were silently skipped (`assert_same`).
+
+### Upgrading
+
+- Nothing for warn projects.
+- Before switching to strict, have a Jira admin add the Needs info status, run `jira-setup.sh check` once with a Jira login (it FAILs strict whenever it cannot confirm the status, MCP-only included), then set `TICKET_CHECK_MODE=strict`.
+- Jira automation comments must start with `PIPELINE_COMMENT_MARKER`, or they count as human answers.
+
 ## [1.19.0] - 2026-12-23
 
 Blocked tickets get a stub instead of a plan, and the ticket-section parser reads more of what people actually write.
