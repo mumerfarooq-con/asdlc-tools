@@ -224,7 +224,7 @@ assert_contains "$ERR" "PROJ-1: pr 'https://github.com/acme/widgets/pull/5' is n
 assert_contains "$ERR" "PROJ-2: pr" "other workspace"; assert_contains "$ERR" "PROJ-3: pr" "suffix"
 assert_eq "$(requests | jq length)" "0" "no request"
 
-t "1.16.1: a pr URL whose id is 0 or has a leading zero is skipped with a warning (asdlc_pr_id_ok), never asked for"
+t "1.17.0: a pr URL whose id is 0 or has a leading zero is skipped with a warning (asdlc_pr_id_ok), never asked for"
 qbox; branch feature/PROJ-1-x; H1="$HEAD40"
 plan PROJ-1 "$RAW/007" feature/PROJ-1-x; plan PROJ-2 "$RAW/0"; plan PROJ-3 "$RAW/7"
 pr_fx 7 OPEN "${H1:0:12}"; comments_fx 7 "" ""; cp "$PRD/7.json" "$PRD/007.json"

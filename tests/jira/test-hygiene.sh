@@ -187,7 +187,7 @@ assert_contains "$fm" "plan-state.sh replan:*" "replan"
 assert_eq "$(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/plan-state\.sh ([a-z-]+):\*\)$/\1/' | sort | tr '\n' ' ')" \
   "check diff-approved replan validate " "plan.md pre-approves only validate, replan and the read-only check and diff-approved"
 
-t "1.16.1: /asdlc:plan approve shows diff-approved's diff for an EDITED plan before it runs plan-approve.sh"
+t "1.17.0: /asdlc:plan approve shows diff-approved's diff for an EDITED plan before it runs plan-approve.sh"
 dl="$(grep -n 'plan-state.sh diff-approved <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
 al="$(grep -n 'scripts/plan-approve.sh <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
 [ -n "$dl" ] && [ -n "$al" ] && [ "$dl" -lt "$al" ] && ok || nok "diff-approved ($dl) is not run before plan-approve.sh ($al)"
@@ -601,7 +601,7 @@ printf '%s\n' '<!-- asdlc' 'ticket: A-2' 'status: done' 'branch: feature/A-2-y' 
 printf '%s\n' '<!-- asdlc' 'ticket: A-3' 'status: pending' 'branch:' 'pr:' '-->' '# body' > plans/A-3.plan.md
 run "$PS" find-pr 7; assert_eq "$CODE/$OUT" "0/plans/A-1.plan.md" "a match prints the one plan"
 run "$PS" find-pr 17; assert_eq "$CODE/$OUT" "0/plans/A-2.plan.md" "a trailing slash on the recorded pr still matches"
-run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "2/" "a leading zero is refused, not read as the number (1.16.1: the one PR id rule)"
+run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "2/" "a leading zero is refused, not read as the number (1.17.0: the one PR id rule)"
 run "$PS" find-pr 1; assert_eq "$CODE/$OUT" "1/" "17 is not 1, and 7 is not 17: no match"
 run "$PS" find-pr 8; assert_eq "$CODE/$OUT" "1/" "a pr line in the body is not read"
 for bad in "" -7 7a 0 "1234567890123456789" "$(printf '7\n')x"; do
@@ -1616,7 +1616,7 @@ assert_not_contains "$(head -n1 "$SHARED/test-env-lib.sh")" "#!" "test-env-lib.s
 assert_contains "$(cat "$SHARED/test-env-lib.sh")" 'case "/$f/" in */node_modules/*) continue ;; esac' "asdlc_test_env_refs skips node_modules"
 assert_contains "$(cat "$SHARED/test-env-lib.sh")" '[ -f "$tree/$f" ] && [ ! -L "$tree/$f" ] || continue' "asdlc_test_env_refs skips symbolic links"
 
-t "1.16.1: a script's '# Exit codes' header names every literal exit code in its code"
+t "1.17.0: a script's '# Exit codes' header names every literal exit code in its code"
 # The literal codes: exit N, die N, FAIL_CODE=N, asdlc_die (1) and die2 (2), outside full-line comments.
 # A code passed on from elsewhere (exit $?, a variable) is not literal and not checked here.
 # Prints each literal code its header paragraph (from '# Exit codes' to the first non-comment line) leaves out.
@@ -1647,7 +1647,7 @@ for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugin
   assert_eq "$(exit_codes_unlisted "$f" | tr '\n' ' ')" "" "${f#"$ROOT"/plugins/}: codes missing from its Exit codes header"
 done
 [ "$ec_n" -ge 36 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 36"
-# the sourced libraries whose codes are their callers' are checked too (gc-lib.sh moved out of run-state.sh in 1.16.1)
+# the sourced libraries whose codes are their callers' are checked too (gc-lib.sh moved out of run-state.sh in 1.17.0)
 for lib in asdlc/scripts/gc-lib.sh asdlc/scripts/tree-lib.sh asdlc/scripts/plan-lib.sh asdlc/scripts/claim-lib.sh asdlc/jira/scripts/lib.sh; do
   assert_contains "$ec_seen " " $lib " "the Exit codes check covers $lib"
 done

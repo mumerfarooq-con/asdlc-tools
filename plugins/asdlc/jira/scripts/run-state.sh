@@ -24,7 +24,7 @@
 #
 # The plan worktree code (start-branch, tree-path, tree-status, main-status, stage) lives in
 # scripts/tree-lib.sh since 1.16.0, and gc, gc --remove and cleanup-plan (gc's worktree half and
-# cleanup-plan's links included) in scripts/gc-lib.sh since 1.16.1; this header stays the specification
+# cleanup-plan's links included) in scripts/gc-lib.sh since 1.17.0; this header stays the specification
 # of these verbs.
 #
 # force-unlock is deliberately not a prefix of any other subcommand, so a permission rule
@@ -40,7 +40,7 @@
 #             no-op; a resumed session (same id, recorded PID dead) takes its registration back. No
 #             session (no live CLAUDE_PID and no claude ancestor) -> refused (2). It prints the run id,
 #             the session's label (8 characters of the session id @ the short host name). A new
-#             registration prints "warn: plans/.runs/ is not git-ignored; …" on stderr (1.16.1) when git
+#             registration prints "warn: plans/.runs/ is not git-ignored; …" on stderr (1.17.0) when git
 #             check-ignore says so, and still exits 0.
 #   The version-2 sentinel. lock also makes plans/.jira-run.lock/ (the 1.12.x lock directory) holding
 #             a file "version" that reads "version: 2", if it is absent, and never removes it, so a
@@ -201,12 +201,12 @@
 # main checkout, after the ticket transition and before it deletes the branch. It may be pre-approved
 # (`run-state.sh cleanup-plan:*`). <plan> is plans/<ID>.plan.md in this checkout, or a bare <ID>; its
 # status must be done or waiting (a failed, skipped or blocked plan keeps its worktree for a human: gc lists
-# it), and a waiting plan must record a pr (plan-state.sh get <plan> pr; 1.16.1): with none, no PR of it
+# it), and a waiting plan must record a pr (plan-state.sh get <plan> pr; 1.17.0): with none, no PR of it
 # can have merged, so it is exit 2 and nothing is done (a done plan needs none). First, before anything
 # changes: another session's claim on the plan (live, other-host, or unknown: being written or
 # unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's worktree (2: the
 # session would lose its directory) and a recorded branch that fails start-branch's rules (2). The
-# plan's tree is tree_of_plan's (tree-path). The claim is read once more just before step 1 (1.16.1):
+# plan's tree is tree_of_plan's (tree-path). The claim is read once more just before step 1 (1.17.0):
 # taken by another session since the first check, it is exit 10 and nothing is done, so that session
 # keeps its test env file. Then, in order, one stdout line per action:
 #   1. test-env.sh clear <plan> --tree <tree>, where <tree> is the plan's tree, else the tree its claim
@@ -347,7 +347,7 @@ sentinel_ensure() {
 }
 # The registration paths of this session (claim_me first).
 reg_paths() { CLAIM_KIND=run; CL_PARENT="$RUNS"; CL_DIR="$RUNS/$ME_SID"; CL_ID="$ME_SID"; }
-# A new registration warns once when plans/.runs/ is not git-ignored (1.16.1; check-ignore exit 1; 128,
+# A new registration warns once when plans/.runs/ is not git-ignored (1.17.0; check-ignore exit 1; 128,
 # no repository, says nothing), as plan-state.sh claim does for plans/<ID>/: the record names the session.
 reg_ignore_warn() {
   local rc=0

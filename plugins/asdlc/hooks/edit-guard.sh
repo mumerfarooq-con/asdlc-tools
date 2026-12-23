@@ -19,7 +19,7 @@
 #              ".." after a link climbs out of the link's target), and the deepest existing directory
 #              is resolved with pwd -P; a symlink that points into <MAIN> is caught. When ".." and
 #              "." folded first (lexically) give another physical path, as with <WT>/link/../f, that
-#              path is judged too and both must be allowed (1.16.1): whichever of the two the write
+#              path is judged too and both must be allowed (1.17.0): whichever of the two the write
 #              lands on, it is not the main checkout.
 #   Session    the input's session_id (it wins over CLAUDE_CODE_SESSION_ID) and CLAUDE_PID, through
 #              session-lib.sh and claim-lib.sh as every claim script sees them. A subagent's call

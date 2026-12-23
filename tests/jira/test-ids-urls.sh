@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 1.16.1: one rule for a Bitbucket PR id (asdlc_pr_id_ok, review-lib.sh) and one check of JIRA_BASE_URL
+# 1.17.0: one rule for a Bitbucket PR id (asdlc_pr_id_ok, review-lib.sh) and one check of JIRA_BASE_URL
 # (asdlc_jira_url_ok / asdlc_need_jira_base, lib.sh) in every script that takes them, REST or MCP.
 # Offline: fixtures, the curl stub, a synthetic session; no network.
 . "$(dirname "$0")/helpers.sh"
@@ -21,6 +21,25 @@ for id in "${GOOD_IDS[@]}"; do assert_eq "$(okid "$id")/$(okid2 "$id")" "0/0" "a
 for id in "${BAD_IDS[@]}"; do assert_eq "$(okid "$id")/$(okid2 "$id")" "1/1" "refused: [$(pr "$id")]"; done
 assert_eq "$(LC_ALL=en_US.UTF-8 okid '١')" "1" "a non-ASCII digit is refused in a UTF-8 locale too"
 assert_eq "$( ( set +e; . "$S/lib.sh"; asdlc_pr_id_ok; echo $? ) )" "1" "no argument: refused, no unbound-variable crash"
+
+t "every copy of the PR id rule agrees: review-lib's asdlc_pr_id_ok, plan-state.sh's find-pr, mcp-lib's MCP_FILTER_BB and the capture hook"
+# The rule is written four times (bash in review-lib.sh and plan-state.sh, which sources no jira lib; jq in
+# mcp-lib.sh and in the hook, which sources nothing). Each pattern is read from its file, so editing one
+# copy alone fails here.
+re_of() { grep -oE "$2" "$1" | head -n1; }
+P_LIB="$(re_of "$S/review-lib.sh" '\^\[1-9\][^ ]*\$' )"
+P_PS="$(re_of "$SHARED/plan-state.sh" "re_ok \"\\\$fb\" '\\^\\[1-9\\][^']*'" | sed -E "s/^re_ok \"\\\$fb\" '(.*)'$/\1/")"
+J_LIB="$(re_of "$S/mcp-lib.sh" 'test\("[^"]*\[1-9\][^"]*"\)')"
+J_HOOK="$(re_of "$HOOK" 'test\("[^"]*\[1-9\][^"]*"\)')"
+for v in P_LIB P_PS J_LIB J_HOOK; do [ -n "${!v}" ] && ok || nok "could not read the $v pattern"; done
+assert_eq "$P_PS" "$P_LIB" "plan-state.sh's pattern is review-lib's"
+assert_eq "$J_HOOK" "$J_LIB" "the hook's jq test is mcp-lib's"
+bash_ok() { ( LC_ALL=C; [[ $2 =~ $1 ]] ) && echo 1 || echo 0; }
+jq_ok() { jq -rn --arg i "$2" "if (\$i | $1) then 1 else 0 end"; }
+for id in "${GOOD_IDS[@]}" "${BAD_IDS[@]}"; do
+  want="$( ( . "$S/review-lib.sh"; asdlc_pr_id_ok "$id" ) && echo 1 || echo 0)"
+  assert_eq "$(bash_ok "$P_PS" "$id")/$(jq_ok "$J_LIB" "$id")/$(jq_ok "$J_HOOK" "$id")" "$want/$want/$want" "id [$(pr "$id")]: every copy says $want"
+done
 
 t "the MCP slot: pr-<id> takes the same rule (asdlc_bb_slot_pr exits 2, asdlc_bb_slot_ok refuses)"
 sandbox
@@ -99,7 +118,7 @@ done
 bbhook "$(hook_in "$CT" "$(jq -c .args "plans/.mcp/bb/pr-7@$SID/request.json")" '{"id": 501}')"
 run "$S/bb-pr-comment.sh" --from-mcp 7; assert_eq "$CODE/$OUT" "0/Posted comment to PR 7" "a plain id still goes through"
 
-t "an old slot named pr-007@<session> (state from before 1.16.1): refused or ignored, never a crash"
+t "an old slot named pr-007@<session> (state from before 1.17.0): refused or ignored, never a crash"
 sandbox 'BB_TRANSPORT=mcp'
 "$S/bb-pr-comment.sh" --mcp-args 7 "[asdlc] hi" >/dev/null
 mv "plans/.mcp/bb/pr-7@$SID" "plans/.mcp/bb/pr-007@$SID"
@@ -172,7 +191,7 @@ assert_contains "$out" "/1" "http: exit 1"; assert_not_contains "$out" "s3cr3t" 
 t "each rule is written once: the PR id pattern in review-lib.sh (the hook's jq copy, the id it stores, equals mcp-lib's), the URL check in lib.sh"
 P="$ROOT/plugins/asdlc"
 hits="$(grep -rnE '\[0-9\]\{1,18\}|\[1-9\]\[0-9\]\{0,17\}|pr-\[0-9\]' "$P" --include='*.sh' \
-        | grep -vE '^[^:]*/jira/scripts/review-lib\.sh:[0-9]+:asdlc_pr_id_ok\(\)|^[^:]*/jira/scripts/mcp-lib\.sh:[0-9]+:MCP_FILTER_BB=|^[^:]*/hooks/mcp-capture\.sh:' || true)"
+        | grep -vE '^[^:]*/jira/scripts/review-lib\.sh:[0-9]+:asdlc_pr_id_ok\(\)|^[^:]*/jira/scripts/mcp-lib\.sh:[0-9]+:MCP_FILTER_BB=|^[^:]*/hooks/mcp-capture\.sh:|^[^:]*/scripts/plan-state\.sh:[0-9]+: +re_ok "\$fb(_id)?" ' || true)"   # plan-state sources no jira lib; the test above pins its copy
 assert_eq "$hits" "" "a second copy of the PR id pattern"
 jqpat() { grep -F '{id: (if $i != null' "$1" | grep -oE 'test\("\\\\A[^"]*\\\\z"\)'; }
 assert_eq "$(jqpat "$P/hooks/mcp-capture.sh")" "$(grep '^MCP_FILTER_BB=' "$P/jira/scripts/mcp-lib.sh" | grep -oE 'test\("\\\\A[^"]*\\\\z"\)')" "the hook's id pattern is mcp-lib's"

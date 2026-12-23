@@ -186,7 +186,7 @@ run "$RS" reset-executing; assert_eq "$CODE" "11" "exit"
 assert_contains "$OUT" "PROJ-14: executing but EDITED — delete the extra progress line"
 run "$RS" list; assert_contains "$OUT" "EDITED (executing)"
 
-t "1.16.1: reset-executing says a plan executing over a stamp hash was never approved, not that it changed"
+t "1.17.0: reset-executing says a plan executing over a stamp hash was never approved, not that it changed"
 git_sandbox; plan PROJ-18
 printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' PROJ-19 > plans/PROJ-19.plan.md
 "$PS" stamp plans/PROJ-19.plan.md >/dev/null; human_status plans/PROJ-19.plan.md executing   # never approved

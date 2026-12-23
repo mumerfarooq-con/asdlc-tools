@@ -209,7 +209,7 @@ RACE
 }
 raced() { as_a env PATH="$SB/racebin:$PATH" "$BASH" "$RS" "$@"; }
 held_by_b() { grep -qx "session: $SID_B" "plans/$1/.run.lock/owner" 2>/dev/null && grep -qx "pid: $PID_B" "plans/$1/.run.lock/owner"; }
-t "claimed by another session after the first check, before step 1: 10, nothing done, its env file kept (1.16.1)"
+t "claimed by another session after the first check, before step 1: 10, nothing done, its env file kept (1.17.0)"
 cu_sandbox
 built as_b P1 env; WT="$W/P1"; claim_dead P1         # a dead claim is no refusal at the first check
 racegit P1 "worktree list"                           # tree_of_plan's read, between the first check and step 1
@@ -341,7 +341,7 @@ waiting_built() {
   as_a ps_ release "$id" >/dev/null
 }
 
-t "1.16.1 (council Nit 4): a waiting plan with no pr recorded is refused (2), nothing done"
+t "1.17.0 (council Nit 4): a waiting plan with no pr recorded is refused (2), nothing done"
 cu_sandbox
 waiting_built WN
 assert_eq "$(ps_ get plans/WN.plan.md status)/$(ps_ get plans/WN.plan.md pr)" "waiting/" "waiting, no pr"
@@ -354,7 +354,7 @@ assert_eq "$(snap)" "$before" "nothing done"
 assert_eq "$(sed -n 's/^ASDLC_RUN_KEY=//p' "$W/WN/.asdlc/test.env")" "WN" "its test env file is kept"
 [ -d "$W/WN" ] && ok || nok "the worktree is kept"
 
-t "1.16.1: a waiting plan with its pr recorded is cleaned up as before; a done plan still needs no pr"
+t "1.17.0: a waiting plan with its pr recorded is cleaned up as before; a done plan still needs no pr"
 waiting_built WP "https://bitbucket.org/acme/widgets/pull-requests/9"
 run as_a rs_ cleanup-plan WP
 assert_eq "$CODE" "0" "exit"

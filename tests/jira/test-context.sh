@@ -171,7 +171,7 @@ assert_contains "$(cat plans/PROJ-1/context.md)" "### 104" "the default marker n
 ctx_sandbox 'PIPELINE_COMMENT_MARKER='; run "$JC" fetch PROJ-1
 assert_eq "$CODE" "1" "empty marker exit"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER"; assert_eq "$(requests)" "[]" "no request"
 
-t "1.16.1: a bad marker exits 1 from fingerprint and mcp-request too (the documented code), with nothing opened"
+t "1.17.0: a bad marker exits 1 from fingerprint and mcp-request too (the documented code), with nothing opened"
 ctx_sandbox; run "$JC" fetch PROJ-1; assert_eq "$CODE" "0" "fetch"
 for m in '' '  '; do
   conf_set PIPELINE_COMMENT_MARKER "$m"

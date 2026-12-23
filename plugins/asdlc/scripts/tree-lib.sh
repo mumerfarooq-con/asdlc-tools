@@ -5,7 +5,7 @@
 # run-state.sh in 1.16.0, to keep that script readable: the verbs, their output and their exit codes are
 # unchanged, and run-state.sh's header stays their specification ("Plan worktrees", tree-path,
 # main-status, stage). The worktree half of gc and the links cleanup-plan removes moved on to gc-lib.sh
-# in 1.16.1, with gc and cleanup-plan themselves.
+# in 1.17.0, with gc and cleanup-plan themselves.
 # The sourcing script owns the shell options and has already sourced jira/scripts/lib.sh (the config:
 # TARGET_BRANCH, ACCESS_RULES_PATH, WORKTREE_LINKS; worktree-lib.sh's asdlc_linked_worktree and
 # asdlc_worktree_list) and plan-lib.sh (die, re_ok, has_eol, sha), and set PS to plan-state.sh. This

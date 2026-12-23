@@ -296,7 +296,7 @@ assert_contains "$ERR" "the approved part of the plan changed since it was appro
 assert_same plans/PROJ-1.plan.md "$SB/before" "plan"; assert_eq "$(requests | jq -r 'length')" "0" "no request"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md status)" "waiting" "still waiting"
 
-t "1.16.1: next-slice says a waiting plan over a stamp hash was never approved (11), not that it changed"
+t "1.17.0: next-slice says a waiting plan over a stamp hash was never approved (11), not that it changed"
 git_box; pr_state MERGED
 stamped PROJ-1 3 "$ROWS3"; human_status plans/PROJ-1.plan.md waiting; "$PS" set PROJ-1 pr "$URL" >/dev/null
 cp plans/PROJ-1.plan.md "$SB/before"
@@ -449,10 +449,10 @@ sandbox
 pid() { ( set +e; . "$S/lib.sh"; BB_WORKSPACE=acme; BB_REPO=widgets; asdlc_pr_id_from_url "$1"; echo "/$?" ); }
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/7)" "7/0" "good URL"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/7/)" "7/0" "trailing slash"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/007)" "/1" "1.16.1: a leading zero is refused, not read as 7"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/0)" "/1" "1.16.1: PR 0 is refused"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/000000000)" "/1" "1.16.1: all zeros are refused"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/123456789012345678)" "123456789012345678/0" "1.16.1: 18 digits, as bb-pr-comment.sh takes"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/007)" "/1" "1.17.0: a leading zero is refused, not read as 7"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/0)" "/1" "1.17.0: PR 0 is refused"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/000000000)" "/1" "1.17.0: all zeros are refused"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/123456789012345678)" "123456789012345678/0" "1.17.0: 18 digits, as bb-pr-comment.sh takes"
 assert_eq "$(pid https://bitbucket.org/acme/other/pull-requests/7)" "/1" "another repo"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/abc)" "/1" "non-numeric id"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/1234567890123456789)" "/1" "over the 18-digit cap"

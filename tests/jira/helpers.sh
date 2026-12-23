@@ -75,7 +75,7 @@ requests() { jq -s '.' "$ASDLC_FIXTURE_LOG"; }
 # What plan-approve.sh writes, without its checks (most test plans are not complete plans, so the
 # script itself would refuse them): the approval hash of the approved part, computed here on its own
 # (sha256 of "asdlc-plan-v2\n" + the part above the progress line; the whole body when there is no
-# line), as approved-sha256:<hex>, then the status (default approved). Since 1.16.1 a hand edit of
+# line), as approved-sha256:<hex>, then the status (default approved). Since 1.17.0 a hand edit of
 # the status line no longer approves a stamped plan (stamp's hash is of another kind), so a test that
 # needs an approved plan, or one that moved on from approved (executing, waiting...), uses this.
 approve_plan() {  # <plan> [status]

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # gc and cleanup-plan: what crashed or finished builds left behind (run-state.sh gc, gc --remove), and
 # the cleanup after a plan's PR merged (run-state.sh cleanup-plan, D-P10). Sourced by
-# jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.16.1 (with gc's worktree half
+# jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.17.0 (with gc's worktree half
 # and cleanup-plan's links, which were in tree-lib.sh), to keep that script readable: the verbs, their
 # output and their exit codes are unchanged, and run-state.sh's header stays their specification ("gc",
 # "gc --remove", "cleanup-plan").
@@ -572,7 +572,7 @@ cleanup_plan() {
     done|waiting) ;;
     *) die 2 "refusing: $CP_ID is ${st:-without a status}, not done or waiting; cleanup-plan cleans up after a merged PR. A failed, skipped or blocked plan keeps its worktree for a human (run-state.sh gc lists it); nothing done" ;;
   esac
-  # A waiting plan has opened its slice PR (1.16.1): with no pr recorded, no PR of it can have merged.
+  # A waiting plan has opened its slice PR (1.17.0): with no pr recorded, no PR of it can have merged.
   if [ "$st" = waiting ]; then
     pr="$("$PS" get "$plan" pr 2>/dev/null)" || pr=""
     [ -n "$pr" ] || die 2 "refusing: $CP_ID is waiting but records no pr, so no PR of it can have merged; cleanup-plan cleans up after a merged PR. Record its slice PR (plan-state.sh set $plan pr <url>) and run it again; nothing done"
@@ -590,7 +590,7 @@ cleanup_plan() {
     esac
   fi
   CP_KEPT=""; CP_FINAL=0
-  # The claim again, just before the first change (1.16.1): a session that took it since the check above
+  # The claim again, just before the first change (1.17.0): a session that took it since the check above
   # keeps everything, its test env file included. From here on, test-env.sh clear judges the claim itself.
   cp_claim
   [ "$CP_HELD" = 0 ] || die 10 "refusing: $CP_ID was claimed by $(claim_holder) ($CL_STATE) meanwhile; only that session cleans it up — nothing done"

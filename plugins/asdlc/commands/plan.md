@@ -29,7 +29,7 @@ every problem line it prints, word for word. Nothing else.
    - Exit 1 → that output is the diff from the text I approved to the text I would approve now.
    - Exit 0 → say "the approved text is unchanged (only the header changed)".
    - Exit 2 → relay its reason and say: there is no approved copy to compare with (the plan was approved
-     before 1.16.1, or the copy is missing or does not match), so read the whole plan before confirming.
+     before 1.17.0, or the copy is missing or does not match), so read the whole plan before confirming.
    For any other word, go straight to step 4. Run each command on its own; do not chain them.
 4. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh <ID>`. This is not
    pre-approved on purpose: the harness asks me to confirm it, and only my confirmation approves

@@ -44,7 +44,7 @@ Add these lines to `.gitignore`: `plans/.jira-run.lock`, `plans/*.plan.md`, `pla
 `plans/*.plan.prev.md` and `prds/`. Plans and PRDs hold ticket text, `plans/<ID>/impact.md` can
 quote code, and `.plan.prev.md` holds an old plan. A run stages only the files the executor
 reports, never these. `plans/*/` also covers the claims and run registrations (`plans/<ID>/.run.lock`,
-`plans/.runs/`) and the copy of each approved plan (`plans/<ID>/.approved.md`, 1.16.1). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.16.1), as a new build claim does for `plans/<ID>/`.
+`plans/.runs/`) and the copy of each approved plan (`plans/<ID>/.approved.md`, 1.17.0). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.17.0), as a new build claim does for `plans/<ID>/`.
 
 ### Where your token goes
 Your Jira token is sent only to `JIRA_BASE_URL`, so that URL is checked before every call. It must
@@ -54,7 +54,7 @@ never in the repo:
 ```bash
 export ASDLC_JIRA_ALLOWED_HOSTS="jira.example.com"   # comma-separated; shell profile only
 ```
-Under MCP no token is sent by the plugin at all, but the same check runs (1.16.1): the host becomes the
+Under MCP no token is sent by the plugin at all, but the same check runs (1.17.0): the host becomes the
 `cloudId` the model is told to call, so every script, REST or MCP, refuses the same URLs (exit 1).
 A committed config can't grant itself a host: this variable is not a config key, and putting it
 in `.asdlc/jira.conf` only produces an "unknown key" warning. `jira-setup.sh check` prints the host
@@ -76,7 +76,7 @@ After a planning run, open `./plans/<KEY>.plan.md`:
 4. Run `/asdlc:plan validate <KEY>` any time to see what is still missing.
 5. Run `/asdlc:plan approve <KEY>`. It validates first, then runs `plan-approve.sh`, which
    the harness asks you to confirm. That confirmation is the approval: the script is never
-   pre-approved, and editing the `status:` line approves nothing (since 1.16.1 the plan then stays
+   pre-approved, and editing the `status:` line approves nothing (since 1.17.0 the plan then stays
    `PENDING`, see below). `plan-state.sh` has no `approve` command any more. `approve` refuses a plan
    whose check says `STALE` (the ticket changed): re-plan it instead. `plan-approve.sh` keeps a copy
    of the text you approved in `plans/<KEY>/.approved.md`; when you re-approve an edited plan,
@@ -103,7 +103,7 @@ plan_hash: stamped-sha256:...    <-- tool-managed, don't touch (approve writes a
 - The contract: everything you sign off is above the line, Critic notes and Open-question answers
   included. Only the machine run log is below it, and it is never a source of work. `stamp` owns
   the line: it adds it, and refuses a plan that already contains one.
-- Two kinds of hash (1.16.1). `stamp` writes `stamped-sha256:`, a hash of the plan in its own domain:
+- Two kinds of hash (1.17.0). `stamp` writes `stamped-sha256:`, a hash of the plan in its own domain:
   it records what was stamped but never approves. `plan-approve.sh` writes `approved-sha256:`, the
   approval hash, and only a plan whose approval hash matches is `RUNNABLE`. A plan whose `status:`
   line was changed to `approved` by hand, over a stamp hash, checks `PENDING`, and `check` says on
@@ -114,7 +114,7 @@ plan_hash: stamped-sha256:...    <-- tool-managed, don't touch (approve writes a
   plans, or approve them, after upgrading.
 - `check` words: `EDITED` means the plan above the line no longer matches its approval hash (someone
   edited it after approval): run `/asdlc:plan approve <KEY>` again. It shows you the diff from the
-  text you approved before you confirm (a plan approved before 1.16.1 has no copy, so read the whole
+  text you approved before you confirm (a plan approved before 1.17.0 has no copy, so read the whole
   plan). `STALE` means the ticket changed after approval (`status: stale`, set by the stale check
   below): re-plan it. `NEEDS_INFO` and `BLOCKED` are likewise set from outside. All of these
   fail closed: the plan is skipped and reported.
@@ -129,8 +129,10 @@ plan_hash: stamped-sha256:...    <-- tool-managed, don't touch (approve writes a
 
 Trust model of the approval gate: it stops an honest agent and an accidental edit. No command an
 agent runs can approve (`plan-approve.sh` is never pre-approved, so the harness asks you), a hand edit
-of the header never makes a plan runnable, and an edit of an approved plan stops it until you
-re-approve it over the diff. It is **not a security control** against an agent that deliberately
+of a never-approved plan's header does not make it runnable, and an edit of an approved plan stops it until you
+re-approve it over the diff. One case by design: a plan you approved once keeps its approval hash, so
+if it is set back to pending and its status line is edited to approved again, with its approved text
+unchanged, it is runnable again: that is the text you approved. It is **not a security control** against an agent that deliberately
 forges an approval with its own shell, for example by recomputing the approval hash and writing it
 into the file: the hash is a checksum, not a signature, and the files live in your working tree.
 Against that, Claude Code's permission prompts are the control: don't pre-approve shell or write
@@ -368,7 +370,7 @@ another kind or expired is refused with the reason on stderr.
 
 **Exit codes.** `jira-context.sh mcp-request` exits 2 for bad usage, a bad server name, no session or a symbolic
 link, and 1 for a failed write, a missing config, a `JIRA_BASE_URL` that is unset or refused (the REST rule:
-`https://<host>`, an allowed host; 1.16.1, it was 2 for unset and an `http://` URL was let through) or a bad
+`https://<host>`, an allowed host; 1.17.0, it was 2 for unset and an `http://` URL was let through) or a bad
 `PIPELINE_COMMENT_MARKER` (empty, blank or more than one line: 1 wherever the marker is read).
 `jira-transition.sh --mcp-args` and `jira-notify.sh --adf` pass its code on. `jira-mine.sh --mcp-args`
 exits 2 for no session, a bad server name or `JIRA_TRANSPORT=rest`, and 1 for the other setup problems
@@ -466,10 +468,10 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   database names the run used (`test database to drop: <name>`, then `test database suffix: <suffix>`).
   asdlc never drops a database: `/asdlc:merged` lists them for you to drop by hand. A worktree with
   changes, a real file where a link should be, or a test env file it could not clear is kept (exit 12),
-  links and all. Another session's claim on the plan stops it before anything changes (exit 10); it reads the claim again just before it clears the test env file (1.16.1), so a session that claimed the plan in the meantime keeps everything, and one that claims it later still keeps its worktree (exit 10). It
+  links and all. Another session's claim on the plan stops it before anything changes (exit 10); it reads the claim again just before it clears the test env file (1.17.0), so a session that claimed the plan in the meantime keeps everything, and one that claims it later still keeps its worktree (exit 10). It
   refuses a plan that is not `done` or `waiting`: a failed, skipped or blocked plan keeps its worktree
   until you remove it, and `gc` lists it. A `waiting` plan must record its slice PR (`pr` in the plan
-  header; 1.16.1): with none, no PR of it can have merged, so it is refused (exit 2) and nothing is done.
+  header; 1.17.0): with none, no PR of it can have merged, so it is refused (exit 2) and nothing is done.
 - **Leftovers: `run-state.sh gc`.** Read-only, and pre-approvable as the exact rule `run-state.sh gc`.
   It prints one finding per line, a kind first: `orphan-worktree <path>` (a clean plan worktree whose
   branch no plan records, or whose plan is done and merged), `dirty-worktree <path>` (changes, and no
@@ -489,7 +491,7 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   recorded tree is a plan worktree, a write to a file of the main checkout outside `plans/`, `prds/`
   and that worktree is refused, and the message names the worktree. The path is resolved physically,
   so a write through a `WORKTREE_LINKS` link (which points into the main checkout) is refused too:
-  change a linked `.env` from the main checkout, not through a build. The path is walked one part at a time, as the OS walks it, so a `..` after a symlink leaves the link's target (1.16.1); when folding `..` first would give another path, both must be allowed. With the guard off (the
+  change a linked `.env` from the main checkout, not through a build. The path is walked one part at a time, as the OS walks it, so a `..` after a symlink leaves the link's target (1.17.0); when folding `..` first would give another path, both must be allowed. With the guard off (the
   default), no build claim in a plan worktree, or a legacy build, it allows everything; a build claim
   with no worktree recorded yet does not lift the guard of another one that has one, and another
   session's claim never affects this session. A claim whose worktree was removed still guards; the
@@ -680,7 +682,7 @@ make skipping it visible. None of them blocks a merge: jira-run never merges.
 ### The review queue and `REVIEW_QUEUE_MAX`
 `review-queue.sh` counts the PRs this plugin opened (every plan with a recorded Bitbucket `pr`
 in `BB_WORKSPACE`/`BB_REPO`), not every PR you authored. One rule for a PR id holds in every script
-(1.16.1): digits only, no leading zero, at most 18; a `pr` URL ending in `/pull-requests/0` or `/007` is
+(1.17.0): digits only, no leading zero, at most 18; a `pr` URL ending in `/pull-requests/0` or `/007` is
 skipped with a warning, and `run-state.sh next-slice` refuses it (19). A PR is **waiting** when it is open (or its
 state is unknown), has no human-review record at its current head commit, and no participant other
 than its author has approved it on Bitbucket. It leaves the queue when it is merged or declined, when
@@ -867,7 +869,7 @@ KEY, not its display name — JQL accepts either.
 
 ## Exit codes
 
-What each script's exit code means (1.16.1). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
+What each script's exit code means (1.17.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
 
 ### `jira/scripts/`
 
@@ -943,7 +945,7 @@ What each script's exit code means (1.16.1). Common to nearly every script and n
 | `plan-state.sh replan <plan>` | `0` moved to `<ID>.plan.prev.md`; `2` no such plan, not `*.plan.md`, or executing; `10` another session holds the plan |
 | `plan-state.sh get <plan> <field>` | `0` printed (empty when the field is absent); `2` the plan file cannot be read |
 | `plan-state.sh validate <plan>` | `0` VALID; `20` INVALID; `2` no such plan |
-| `plan-state.sh diff-approved <plan>` | read-only. `0` no change since approval; `1` changed, prints the unified diff (approved, then current); `2` refused: usage, no such plan, not `*.plan.md`, no single `plan_hash` line, no approval hash (never approved), no copy (approved before 1.16.1), a symlinked copy or `plans/<ID>`, or a copy that is not what the approval hash covers; `16` no header block |
+| `plan-state.sh diff-approved <plan>` | read-only. `0` no change since approval; `1` changed, prints the unified diff (approved, then current); `2` refused: usage, no such plan, not `*.plan.md`, no single `plan_hash` line, no approval hash (never approved), no copy (approved before 1.17.0), a symlinked copy or `plans/<ID>`, or a copy that is not what the approval hash covers; `16` no header block |
 | `plan-state.sh progress <plan>` | `0` printed; `2` no such plan |
 | `plan-state.sh slice <plan>` | `0` prints `SLICE <k>/<n> …`; `2` no such plan, or bad slice header or slices section; `16` no header block |
 | `plan-state.sh report-id <plan>` | `0` printed; `2` no such plan, or bad slice header; `16` no header block |

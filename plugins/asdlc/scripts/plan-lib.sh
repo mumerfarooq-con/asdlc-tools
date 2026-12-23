@@ -67,12 +67,12 @@ hash_body() {
   else approved_part | sha; fi
 }
 
-# The kinds of plan_hash value (1.16.1). The prefix only names the kind; what binds is the digest.
-#   approved-sha256:<v2>   written by plan-approve.sh (1.16.1 on): the approval hash (hash_body).
-#   stamped-sha256:<hex>   written by stamp (1.16.1 on): sha256 of "asdlc-plan-stamp-v1\n" + the approved
+# The kinds of plan_hash value (1.17.0). The prefix only names the kind; what binds is the digest.
+#   approved-sha256:<v2>   written by plan-approve.sh (1.17.0 on): the approval hash (hash_body).
+#   stamped-sha256:<hex>   written by stamp (1.17.0 on): sha256 of "asdlc-plan-stamp-v1\n" + the approved
 #                          part. A different domain, so it never equals an approval hash: editing the
-#                          status line of a stamped plan to "approved" does not make it RUNNABLE. It
-#                          still binds the stamped text (an edit after stamping changes it).
+#                          status line of a stamped plan to "approved" does not make it RUNNABLE.
+#                          Nothing compares it today: it only records what was stamped.
 #   sha256:<hex>           written by stamp AND plan-approve.sh up to 1.16.0, which used one formula
 #                          for both. It is read as an approval hash, so plans approved under 1.16.0 stay
 #                          RUNNABLE. The known limitation: a plan stamped by 1.16.0 or earlier and still

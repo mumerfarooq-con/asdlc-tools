@@ -135,7 +135,7 @@ hook "$WT/shared/a.txt"; expect_deny "a link in the worktree that points into ma
 ln -s "$OUTSIDE" "$MAIN/outlink"
 hook "$MAIN/outlink/x.txt"; expect_allow "a link in main that points outside"
 rm -f "$MAIN/outlink" "$WT/shared"
-t "a .. after a symlinked part climbs out of the link's target, as the OS walks it (1.16.1)"
+t "a .. after a symlinked part climbs out of the link's target, as the OS walks it (1.17.0)"
 # $WT/deep -> $MAIN/src: the OS reads $WT/deep/../README.md as $MAIN/README.md; folded first, it reads $WT/README.md.
 ln -s "$MAIN/src" "$WT/deep"
 hook "$WT/deep/../README.md"; expect_deny "a planted link, then .., lands in the main checkout"

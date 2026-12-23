@@ -4,13 +4,14 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.16.1] - 2026-12-23
+## [1.17.0] - 2026-12-23
 
 Hardening after the parallel-builds work: the human plan approval can no longer be skipped by editing one header line, every Bitbucket PR id and Jira URL goes through one check, and every script's exit codes are documented and pinned.
 
 ### Security
 
 - **Only `/asdlc:plan approve` makes a plan runnable.** `stamp` wrote the same hash that approval writes, so changing a stamped plan's `status:` line from `pending` to `approved` made it `RUNNABLE` without `plan-approve.sh` or your confirmation. `stamp` now writes `plan_hash: stamped-sha256:<hex>`, a hash in its own domain that records what was stamped but never approves; `plan-approve.sh` writes `approved-sha256:<hex>` (the approval formula is unchanged). A plan whose header says `approved` over a stamp hash checks `PENDING`, and `check` says on stderr that it was never approved. `run-state.sh reset-executing` and `next-slice` refuse (exit 11) a plan with no approval hash, and say it was never approved.
+- **`plan-approve.sh` warns** when `plans/<ID>/` is not git-ignored, since the approved copy could otherwise be committed.
 - **You see what changed before re-approving an edited plan.** `plan-approve.sh` keeps the approved text in `plans/<ID>/.approved.md` (git-ignored with `plans/*/`). The new read-only `plan-state.sh diff-approved <plan>` prints a unified diff from that copy to the current text (`0` no change, `1` changed, `2` refused or no copy, `16` no header). `/asdlc:plan approve` shows it for an `EDITED` plan before it asks you to confirm `plan-approve.sh`; `/asdlc:implement-prd` shows it at its gate, and `/asdlc:jira-run`'s `EDITED` reports point to it. `plan-approve.sh` is still never pre-approved.
 - **`jira-notify.sh --watchers` no longer sends the Jira token to a URL the other scripts refuse.** It only checked that `JIRA_BASE_URL` was set; it now runs the full check (https, an `atlassian.net` or allowed host), with or without a login, and `asdlc_curl_args` checks again before the token reaches curl.
 - **One `JIRA_BASE_URL` check in every script** (`asdlc_jira_url_ok`, `asdlc_check_jira_url`, `asdlc_need_jira_base` in `jira/scripts/lib.sh`). `jira-context.sh mcp-request` no longer takes an `http://` URL (it turned `http://x` into the cloud id `http`), and now exits 1, not 2, when the URL is unset or refused, as every other Jira script does.
@@ -21,7 +22,7 @@ Hardening after the parallel-builds work: the human plan approval can no longer 
 
 - **`run-state.sh cleanup-plan`** reads the plan's claim again just before it clears the test env file (a session that claimed the plan in the meantime keeps everything, exit 10, nothing done), and refuses a `waiting` plan that records no `pr` (exit 2, nothing done).
 - **`run-state.sh lock`** warns once when `plans/.runs/` is not git-ignored, as a new build claim does for `plans/<ID>/`.
-- **gc and cleanup-plan moved** out of `run-state.sh` into `scripts/gc-lib.sh`, with gc's worktree half and cleanup-plan's links from `tree-lib.sh`. Every verb, its output and its exit codes are unchanged (`run-state.sh` 1253 → 780 lines).
+- **gc and cleanup-plan moved** out of `run-state.sh` into `scripts/gc-lib.sh`, with gc's worktree half and cleanup-plan's links from `tree-lib.sh`. Every verb, its output and its exit codes are unchanged (`run-state.sh` 1253 → 793 lines).
 
 ### Fixed
 
@@ -30,7 +31,8 @@ Hardening after the parallel-builds work: the human plan approval can no longer 
 
 ### Upgrade
 
-- Plans approved under 1.16.0 or earlier (`plan_hash: sha256:`) stay runnable. A plan stamped by 1.16.0 or earlier and still pending has the same kind of hash, so a hand edit of its status line still makes it runnable: re-plan or approve such plans after upgrading. Downgrading to 1.16.0 makes plans approved under 1.16.1 check `EDITED`; re-approve them there.
+- Plans approved under 1.16.0 or earlier (`plan_hash: sha256:`) stay runnable. A plan stamped by 1.16.0 or earlier and still pending has the same kind of hash, so a hand edit of its status line still makes it runnable: re-plan or approve such plans after upgrading. Downgrading to 1.16.0 makes plans approved under 1.17.0 check `EDITED`; re-approve them there.
+- A plan you approved once keeps its approval hash: set back to pending and hand-edited to approved again, with its approved text unchanged, it is runnable again (that is the text you approved).
 - The approval gate stops an honest agent and an accidental edit. It is not a security control against an agent that forges the approval hash with its own shell; Claude Code's permission prompts are the control there (both READMEs now say so).
 
 ## [1.16.0] - 2026-12-22

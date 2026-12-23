@@ -10,7 +10,7 @@ bodyhash() { body | shasum -a 256 | awk '{print $1}'; }
 PROGRESS='<!-- asdlc:progress -->'
 # plan_hash is sha256("asdlc-plan-v2\n" + approved part), computed here independently.
 approvedhash() { { printf 'asdlc-plan-v2\n'; body; echo; } | shasum -a 256 | awk '{print $1}'; }
-# stamp's own hash (1.16.1): another domain over the same part, so it is never an approval hash.
+# stamp's own hash (1.17.0): another domain over the same part, so it is never an approval hash.
 stampedhash() { { printf 'asdlc-plan-stamp-v1\n'; body; echo; } | shasum -a 256 | awk '{print $1}'; }
 stamped_body() { body; echo; echo "$PROGRESS"; echo "## Progress"; }
 # Edit the approved part: insert a line just above the progress line (or append if none).
@@ -640,14 +640,14 @@ t "approve: no header block -> 16, nothing written"
 vplan A; cp "$P" "$SB/orig"; run "$PA" A
 assert_eq "$CODE" "16" "exit"; assert_same "$P" "$SB/orig" "plan"
 
-# ---- 1.16.1: only plan-approve.sh makes a plan RUNNABLE; the approved copy; diff-approved ------
+# ---- 1.17.0: only plan-approve.sh makes a plan RUNNABLE; the approved copy; diff-approved ------
 apart() { sed '1,/^-->$/d' "$1" | awk -v p="$PROGRESS" '$0==p {exit} {print}'; }   # the approved part
 v2of() { { printf 'asdlc-plan-v2\n'; apart "$1"; } | shasum -a 256 | awk '{print $1}'; }
 set_hash() {  # <plan> <plan_hash value>: a hand edit of the plan_hash line
   H="$2" awk '!d && /^plan_hash:/ {print "plan_hash: " ENVIRON["H"]; d=1; next} {print}' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
-t "1.16.1: the status line of a stamped plan edited to approved is PENDING (10), not RUNNABLE, and nothing builds it"
+t "1.17.0: the status line of a stamped plan edited to approved is PENDING (10), not RUNNABLE, and nothing builds it"
 vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" approved
 run "$PS" check "$P"; assert_eq "$OUT/$CODE" "PENDING/10" "flipped"
 assert_contains "$ERR" "never approved with /asdlc:plan approve" "says it was never approved"
@@ -669,13 +669,13 @@ cp "$P" "$SB/orig"; run "$PS" reset-executing "$P"
 assert_eq "$CODE" "11" "reset-executing refused"; assert_contains "$ERR" "no approval hash" "message"
 assert_same "$P" "$SB/orig" "plan after refused reset-executing"
 
-t "1.16.1: plan-approve.sh makes the flipped plan RUNNABLE, with an approved-sha256: v2 hash"
+t "1.17.0: plan-approve.sh makes the flipped plan RUNNABLE, with an approved-sha256: v2 hash"
 vplan A; "$PS" stamp "$P" >/dev/null; human_status "$P" approved
 run "$PA" A; assert_eq "$CODE" "0" "approve the hand-flipped plan (PENDING)"
 run "$PS" check "$P"; assert_eq "$OUT/$CODE" "RUNNABLE/0" "after plan-approve"
 assert_eq "$("$PS" get "$P" plan_hash)" "approved-sha256:$(v2of "$P")" "the approval hash, computed here"
 
-t "1.16.1: a 1.16.0-approved plan (sha256:<v2>, no approved- prefix, no copy) stays RUNNABLE"
+t "1.17.0: a 1.16.0-approved plan (sha256:<v2>, no approved- prefix, no copy) stays RUNNABLE"
 vplan A; "$PS" stamp "$P" >/dev/null; rm -rf plans/A
 set_hash "$P" "sha256:$(v2of "$P")"; human_status "$P" approved
 run "$PS" check "$P"; assert_eq "$OUT/$CODE" "RUNNABLE/0" "1.16.0 approval"
@@ -690,7 +690,7 @@ run "$PA" A; assert_eq "$CODE" "0" "re-approved"
 assert_contains "$("$PS" get "$P" plan_hash)" "approved-sha256:" "now carries the approved- prefix"
 assert_file plans/A/.approved.md
 
-t "1.16.1 known limitation (pinned so a change is deliberate): a plan stamped by 1.16.0 and still pending can be flipped"
+t "1.17.0 known limitation (pinned so a change is deliberate): a plan stamped by 1.16.0 and still pending can be flipped"
 vplan A; "$PS" stamp "$P" >/dev/null
 set_hash "$P" "sha256:$(v2of "$P")"      # what 1.16.0's stamp wrote: one formula for stamp and approval
 run "$PS" check "$P"; assert_eq "$OUT" "PENDING" "pending"
@@ -699,7 +699,7 @@ run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "indistinguishable from a 1.16
 "$PS" stamp "$P" >/dev/null; human_status "$P" approved
 run "$PS" check "$P"; assert_eq "$OUT" "PENDING" "a re-stamp closes it"
 
-t "1.16.1: plan-approve.sh writes plans/<ID>/.approved.md, the approved part it approved, and replaces it at each approval"
+t "1.17.0: plan-approve.sh writes plans/<ID>/.approved.md, the approved part it approved, and replaces it at each approval"
 vplan A; rm -rf plans/A; "$PS" stamp "$P" >/dev/null; log_progress "$P" "- Task 1: EXECUTOR DONE — x"
 "$PA" A >/dev/null
 assert_file plans/A/.approved.md
@@ -709,8 +709,13 @@ edit_approved "$P" "- an extra risk the human added"; "$PA" A >/dev/null
 assert_eq "$(cat plans/A/.approved.md)" "$(apart "$P")" "replaced by the re-approval"
 assert_contains "$(cat plans/A/.approved.md)" "an extra risk the human added" "has the edit"
 assert_eq "$(ls -A plans/A | tr '\n' ' ')" ".approved.md " "no temp file left"
+edit_approved "$P" "- a second edit"; run "$PA" A
+assert_eq "$CODE" "0" "not git-ignored: still approved"
+assert_contains "$ERR" "warn: plans/A/ is not git-ignored, so the approved copy could be committed: add plans/*/ to .gitignore" "not git-ignored: warns"
+printf 'plans/*/\n' >> .gitignore; edit_approved "$P" "- a third edit"; run "$PA" A
+assert_eq "$CODE" "0" "git-ignored: approved"; assert_not_contains "$ERR" "git-ignored" "git-ignored: no warning"
 
-t "1.16.1: diff-approved: 0 no change, 1 the diff after an edit, read-only"
+t "1.17.0: diff-approved: 0 no change, 1 the diff after an edit, read-only"
 vplan A; rm -rf plans/A; "$PS" stamp "$P" >/dev/null; "$PA" A >/dev/null
 log_progress "$P" "- Task 1: TEST PASS — below the line"
 run "$PS" diff-approved A; assert_eq "$OUT/$CODE" "no change since approval/0" "unchanged (the log is not the approved part)"
@@ -730,7 +735,7 @@ run "$PS" check "$P"; assert_eq "$OUT" "EDITED" "still EDITED"
 run "$PA" A; assert_eq "$CODE" "0" "re-approved after the diff"
 run "$PS" diff-approved A; assert_eq "$OUT/$CODE" "no change since approval/0" "nothing to show after re-approval"
 
-t "1.16.1: diff-approved refuses (2) or says no header (16), and writes nothing"
+t "1.17.0: diff-approved refuses (2) or says no header (16), and writes nothing"
 run "$PS" diff-approved; assert_eq "$CODE" "2" "no argument"
 run "$PS" diff-approved A extra; assert_eq "$CODE" "2" "two arguments"
 run "$PS" diff-approved plans/none.plan.md; assert_eq "$CODE" "2" "no such plan"
@@ -748,7 +753,7 @@ mkdir -p "$SB/elsewhere"; apart "$P" > "$SB/elsewhere/.approved.md"; rm -rf plan
 run "$PS" diff-approved A; assert_eq "$CODE" "2" "a symlinked plans/<ID>"
 rm plans/A
 
-t "1.16.1: plan-approve.sh refuses a symlinked plans/<ID> or copy, and approves nothing"
+t "1.17.0: plan-approve.sh refuses a symlinked plans/<ID> or copy, and approves nothing"
 vplan A; "$PS" stamp "$P" >/dev/null; mkdir -p "$SB/elsewhere2"; rm -rf plans/A; ln -s "$SB/elsewhere2" plans/A
 cp "$P" "$SB/orig"; run "$PA" A
 assert_eq "$CODE" "2" "symlinked directory"; assert_same "$P" "$SB/orig" "plan"
@@ -757,7 +762,7 @@ run "$PA" A; assert_eq "$CODE" "2" "symlinked copy"; assert_same "$P" "$SB/orig"
 assert_eq "$(ls -A "$SB/elsewhere2" | wc -l | tr -d ' ')" "0" "nothing written through the link"
 rm -rf plans/A
 
-t "1.16.1: a plan path not ending .plan.md is approved with a warning and no copy"
+t "1.17.0: a plan path not ending .plan.md is approved with a warning and no copy"
 vbody None > plans/other.md; "$PS" stamp plans/other.md A >/dev/null
 run "$PA" plans/other.md; assert_eq "$CODE" "0" "exit"; assert_contains "$ERR" "no approved copy is kept" "warning"
 run "$PS" check plans/other.md; assert_eq "$OUT" "RUNNABLE" "runnable"
@@ -1050,7 +1055,7 @@ assert_eq "$(ls -A plans | tr '\n' ' ')" "AW.plan.md AX.plan.md AY.plan.md " "no
 chmod 755 "$NOTMP"
 
 
-t "1.16.1: find-pr takes the one PR id rule (no leading zero, at most 18 digits) and compares ids as written"
+t "1.17.0: find-pr takes the one PR id rule (no leading zero, at most 18 digits) and compares ids as written"
 sandbox; mkdir plans
 U=https://bitbucket.org/acme/widgets/pull-requests
 printf '%s\n' '<!-- asdlc' 'ticket: B-1' 'status: waiting' 'branch: feature/B-1-x' "pr: $U/007" '-->' '# body' > plans/B-1.plan.md

@@ -95,17 +95,17 @@
 # any line matching: optional blanks, <!--, asdlc:progress, -->, optional blanks or CR.
 # Re-stamping is a new approval and a new run, so it empties the log.
 # stamp's own hash is of another kind (stamped-sha256:, a different domain; plan-lib.sh read_plan_hash):
-# it binds the stamped text but is never an approval hash, so a plan becomes RUNNABLE only once
+# it records what was stamped but is never an approval hash, so a plan becomes RUNNABLE only once
 # plan-approve.sh has written the approval hash (approved-sha256:). A header that says approved over a
 # stamp hash checks PENDING, with a message. Hashes written up to 1.16.0 (sha256:) are read as approval
 # hashes; see plan-lib.sh for the one limitation that leaves.
 #
-# diff-approved (1.16.1, read-only) prints a unified diff of plans/<ID>/.approved.md, the copy of the
+# diff-approved (1.17.0, read-only) prints a unified diff of plans/<ID>/.approved.md, the copy of the
 # approved part plan-approve.sh keeps at each approval, against the approved part now ("approved" and
 # "current" labels). The copy is used only if it hashes to the plan's stored approval hash, so the diff
 # is always against the text that approval covers. /asdlc:plan approve shows it before an EDITED plan is
 # re-approved. Exit 0 no change (prints "no change since approval"), 1 changed (the diff), 2 refused:
-# bad input, no approval hash (never approved), no copy (approved before 1.16.1, or not a *.plan.md
+# bad input, no approval hash (never approved), no copy (approved before 1.17.0, or not a *.plan.md
 # path), a symlinked copy or directory, or a copy that is not what the stored hash covers; 16 no header.
 #
 # Approval is a human act: "set status approved" is refused, and approving lives in its own
@@ -185,7 +185,7 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     case "$fb" in -*) die 2 "refusing: a branch cannot start with '-'" ;; esac
     re_ok "$fb" '^[^[:cntrl:]]*$' || die 2 "refusing: the branch contains a control character"
   else
-    # The one PR id rule of 1.16.1, asdlc_pr_id_ok in jira/scripts/review-lib.sh (which this script does not
+    # The one PR id rule of 1.17.0, asdlc_pr_id_ok in jira/scripts/review-lib.sh (which this script does not
     # source): ASCII digits, no leading zero, at most 18; re_ok checks under LC_ALL=C. A non-canonical id
     # (0, 007) is refused, never rewritten, and ids are compared as strings, so one PR has one name.
     re_ok "$fb" '^[1-9][0-9]{0,17}$' || die 2 "refusing: a PR id is a number: digits, no leading zero, at most 18"
@@ -392,7 +392,7 @@ case "$cmd" in
           fp_lines="$(read_fingerprint "$fpf")" || die 2 "refusing: $fpf is malformed (want ticket_fingerprint: sha256:<64 hex>, fingerprint_at: <ISO UTC>, fingerprint_source: ${FP_SOURCES// /|}); nothing written"
         fi ;;
     esac
-    # The stamp's hash (stamped-sha256:): binds the text, never approves it (plan-lib.sh read_plan_hash).
+    # The stamp's hash (stamped-sha256:): records the text, never approves it (plan-lib.sh read_plan_hash).
     h="$(stamp_hash_body < "$btmp")"
     now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     otmp="$(plan_tmp)"
@@ -556,7 +556,7 @@ case "$cmd" in
     [ -n "$STORED_HASH" ] || die 2 "$plan has no approval hash (never approved with /asdlc:plan approve): there is no approved text to compare with — read the whole plan"
     da_dir="${plan%.plan.md}"; da_copy="$da_dir/.approved.md"
     [ ! -L "$da_dir" ] && [ ! -L "$da_copy" ] || die 2 "refusing: $da_dir or $da_copy is a symbolic link"
-    [ -f "$da_copy" ] || die 2 "no approved copy at $da_copy (plans approved before 1.16.1 have none): read the whole plan"
+    [ -f "$da_copy" ] || die 2 "no approved copy at $da_copy (plans approved before 1.17.0 have none): read the whole plan"
     # Either approval formula (v2 with a progress line, legacy without): the copy is the approved part.
     if [ "$(hash_body 1 < "$da_copy")" != "$STORED_HASH" ] && [ "$(hash_body 0 < "$da_copy")" != "$STORED_HASH" ]; then
       die 2 "$da_copy is not the text this plan's approval hash covers (an older approval, or edited): read the whole plan"

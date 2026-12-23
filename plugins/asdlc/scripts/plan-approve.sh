@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # HUMAN ONLY. The one place a plan becomes approved: validate, keep a copy of the approved part,
 # write the approval hash (approved-sha256:, plan-lib.sh read_plan_hash), status=approved. stamp's own
-# hash is of another kind, so no plan is RUNNABLE until this script has run on it (1.16.1).
+# hash is of another kind, so no plan is RUNNABLE until this script has run on it (1.17.0).
 # It is in its own script so that "never pre-approved" is one plain rule: no command's
 # allowed-tools may mention plan-approve.sh (tests/jira/test-hygiene.sh checks every command). /asdlc:plan approve is its only caller, so the harness asks the human to
 # confirm each call. Nothing an agent runs may call it, and plan-state.sh has no approve.
 # Usage: plan-approve.sh <plan>   (<plan> is a path, or a bare id meaning ./plans/<ID>.plan.md)
-# The copy (1.16.1): plans/<ID>/.approved.md, next to plans/<ID>.plan.md (the per-plan directory, which
+# The copy (1.17.0): plans/<ID>/.approved.md, next to plans/<ID>.plan.md (the per-plan directory, which
 # should be git-ignored, as plans/*/), is replaced at each approval with the approved part just
 # approved. 'plan-state.sh diff-approved' diffs it against the plan, and /asdlc:plan approve shows that
 # diff before re-approving an EDITED plan. A plan path not ending .plan.md gets no copy (a warning).
 # A symlinked plans/<ID>, or a copy that is a symbolic link or a directory, refuses the approval.
+# A copy that is not git-ignored is kept with a warning on stderr (exit 0 all the same).
 # Exit codes: 0 approved; 2 refused or bad input (also: the copy could not be written, or the plan
 # changed while it was being approved; the plan is not approved then); 16 no header block; 20 plan
 # INVALID (nothing written).
@@ -65,7 +66,10 @@ case "$plan" in
     [ "$(hash_body "$(progress_count "$plan")" < "$btmp")" = "$CUR_HASH" ] \
       || die 2 "refusing: $plan changed while it was being approved; nothing approved — run approve again"
     mv -f "$btmp" "$ap_dir/.approved.md" || die 2 "could not write $ap_dir/.approved.md; nothing approved"
-    btmp="" ;;
+    btmp=""
+    # Warn (and go on) when the copy is not git-ignored (check-ignore exit 1; 128, no repository, says nothing).
+    ap_rc=0; git -C "$ap_dir" check-ignore -q .approved.md 2>/dev/null || ap_rc=$?
+    [ "$ap_rc" != 1 ] || echo "warn: plans/$(basename "$ap_dir")/ is not git-ignored, so the approved copy could be committed: add plans/*/ to .gitignore" >&2 ;;
   *) echo "warn: $plan does not end .plan.md, so no approved copy is kept (diff-approved cannot show a later edit)" >&2 ;;
 esac
 write_field plan_hash "$APPROVED_PREFIX$CUR_HASH"
