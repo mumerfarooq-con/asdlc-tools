@@ -9,9 +9,9 @@ t "no project-specific values in plugin files outside templates"
 # locally (never commit them here): ASDLC_HYGIENE_WORDS="NAME,KEY" tests/jira/run.sh
 words="develop"
 [ -n "${ASDLC_HYGIENE_WORDS:-}" ] && words="$words|$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')"
-hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)"
+hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)"   # the shipped ticket templates are checked too
 assert_eq "$hits" "" "project-specific words"
-hits="$(grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates | grep -vE 'your-team|example' || true)"
+hits="$( { grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates; grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P/jira/templates/tickets"; } | grep -vE 'your-team|example' || true)"
 assert_eq "$hits" "" "real Jira site URLs"
 
 t "no secret-looking values in the Jira leg"
@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -440,7 +440,11 @@ while IFS= read -r ref; do
   ok
   case "$arg" in
     --*|fetch|check|build|mcp-request|fingerprint|transport|guard|bb)
-      grep -q -- "$arg" "$found" && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
+      # The subcommand's case arm (<arg>) or <arg>|) at the start of a code line or after a ;, or a mode test
+      # ([ "$MODE" = <arg> ]), not the bare word: a renamed subcommand whose old name stays in a comment must
+      # fail.
+      { grep -v '^[[:space:]]*#' "$found" | grep -qE -- "(^|;)[[:space:]]*([A-Za-z-]+\|)*${arg}(\|[A-Za-z-]+)*\)" ||
+        grep -qE -- "\"\\\$MODE\" = ${arg}( |\\])" "$found"; } && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
   esac
 done < <(grep -oE '[a-z][a-z-]*\.sh( (--)?[a-z-]+)?' "$HOOK" | sort -u)
 [ "$n" -ge 6 ] && ok || nok "found only $n script references in the hook"
@@ -1123,7 +1127,7 @@ assert_contains "$bl" 'A `TEST FAIL` whose note starts with `environment:`' "the
 assert_contains "$bl" 'code'"'"'s fault: do not re-invoke `prd-executor`.' "an environment FAIL is never retried by the executor"
 assert_contains "$bl" 'plan-state.sh reset-executing <plan>`, so the plan is approved again' "Execute puts the plan back to approved"
 env_ln="$(printf '%s\n' "$bl" | grep -n 'whose note starts with `environment:`' | cut -d: -f1)"
-oth_ln="$(printf '%s\n' "$bl" | grep -n 'On any other `TEST: FAIL`' | cut -d: -f1)"
+oth_ln="$(printf '%s\n' "$bl" | grep -n 'On any other `TEST FAIL`' | cut -d: -f1)"
 if [ -n "$env_ln" ] && [ -n "$oth_ln" ] && [ "$env_ln" -lt "$oth_ln" ]; then ok; else nok "the environment rule comes before the retry rule"; fi
 assert_contains "$(sed -n '/^allowed-tools:/p' "$P/commands/implement-prd.md")" 'plan-state.sh reset-executing:*' "implement-prd pre-approves reset-executing"
 wu="$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")"
@@ -1639,7 +1643,7 @@ exit_codes_unlisted() {  # <script>
 ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
-    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh)
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
   esac
@@ -1657,4 +1661,99 @@ assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is
 printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 2\n' > "$ec"
 assert_eq "$(exit_codes_unlisted "$ec")" "no '# Exit codes' header" "a script with no header is reported"
 rm -f "$ec"
+t "M4b S1-4: ticket-lib.sh is sourced and sets no options; the generic ticket templates ship"
+assert_not_contains "$(head -n1 "$P/jira/scripts/ticket-lib.sh")" "#!" "ticket-lib.sh is sourced, not run"
+assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$P/jira/scripts/ticket-lib.sh")" "0" "ticket-lib.sh sets no shell options"
+bash -n "$P/jira/scripts/ticket-lib.sh" && ok || nok "ticket-lib.sh syntax"
+for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
+assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
+t "M4b S1-1: one verdict spelling, no colon forms"
+for f in agents/prd-executor.md agents/prd-reviewer.md agents/prd-tester.md commands/implement-prd.md commands/jira-run.md; do
+  if grep -qE '(^|[^A-Z])(REVIEW|TEST):' "$P/$f"; then nok "$f has no REVIEW: or TEST: colon verdict"; else ok; fi
+done
+brl="$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")"
+assert_contains "$brl" 'On `REVIEW CHANGES_REQUESTED`, re-invoke' "the build loop routes on REVIEW CHANGES_REQUESTED"
+assert_contains "$brl" 'On `REVIEW APPROVED`, invoke `prd-tester`' "the build loop routes on REVIEW APPROVED"
+assert_contains "$brl" 'On any other `TEST FAIL`, re-invoke' "the build loop routes on TEST FAIL"
+assert_contains "$brl" 'On `TEST PASS`, proceed' "the build loop routes on TEST PASS"
+assert_contains "$(cat "$P/agents/prd-reviewer.md")" 'spelled `<ROLE> <VERDICT> — <note>` for every plan, stamped or not' "the reviewer spells one verdict for every plan"
+assert_contains "$(cat "$P/agents/prd-tester.md")" 'Spell it `<ROLE> <VERDICT> — <note>` for every plan, stamped or not' "the tester spells one verdict for every plan"
+for v in '`REVIEW APPROVED — <note>`' '`REVIEW CHANGES_REQUESTED — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-reviewer.md")" "$v" "the reviewer lists $v"; done
+for v in '`TEST PASS — <note>`' '`TEST FAIL — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-tester.md")" "$v" "the tester lists $v"; done
+t "M4b S1-3: the plan-only flow is named after the flow, has an Inputs line, a neutral step 9 and says the Edit prompts"
+fl3="$(cat "$P/docs/plan-only-flow.md")"
+assert_contains "$fl3" '## Plan-only flow — produce a plan and STOP' "the flow's heading names the flow, not one caller's flag"
+assert_not_contains "$fl3" '## Plan-only mode' "the old flow heading is gone"
+assert_contains "$fl3" 'Inputs: the PRD path' "the flow has an Inputs line"
+assert_contains "$(sed -n '/^5\. /,/^6\. /p' "$P/docs/plan-only-flow.md")" 'this insert prompts for confirmation on purpose' "step 5 says the critic-row Edit prompts on purpose"
+assert_not_contains "$(sed -n '/Approval stop/,$p' "$P/docs/plan-only-flow.md")" 'also runs approved plans for Jira tickets' "step 9 does not name jira-run as the flow's own caller"
+assert_contains "$(cat "$P/jira/README.md")" 'measured on Claude Code 2.1.294' "the README records the Glob/Grep measurement version"
+
+t "M4b S1-2: no request carries purpose, and every request field the hook reads is written by an opener"
+HOOK="$P/hooks/mcp-capture.sh"; JS="$P/jira/scripts"
+assert_eq "$(grep -c 'purpose' "$JS/mcp-lib.sh")" "0" "mcp-lib.sh has no purpose field"
+assert_contains "$(grep -B4 '^mcp_pick_capture()' "$JS/mcp-lib.sh")" "must be an" "mcp_pick_capture says its filter must be an MCP_FILTER_* constant"
+# What the hook reads from a request: the fields of its `jq -r '[.v, .kind, ...]'` lines, its rq '.x' reads and its $r[0].x reads.
+hook_reads="$({ grep -E "jq -r '\[\.v," "$HOOK" | grep -oE '\.[a-z_]+' | sed 's/^\.//'
+               grep -oE "rq '\.[a-z_]+" "$HOOK" | sed "s/^rq '\.//"
+               grep -oE '\$r\[0\]\.[a-z_]+' "$HOOK" | sed 's/^.*\]\.//'; } | sort -u)"
+# What the openers write: the base fields of mcp_request_open and each opener's extra-json object.
+opener_writes="$({ sed -n '/^mcp_request_open()/,/^}/p' "$JS/mcp-lib.sh"
+                   for f in "$JS/mcp-lib.sh" "$JS/jira-mine.sh" "$JS/lib.sh"; do sed -n '/extra="\$(jq/,/'"')\""'/p' "$f"; done; } | grep -oE '(^|[{ ,(])[a-z_]+:' | tr -d '{ ,(:' | sort -u)"
+assert_eq "$(printf '%s\n' "$hook_reads" | grep -c '^kind$')" "1" "the extraction finds the hook's kind read"
+[ "$(printf '%s\n' "$hook_reads" | wc -l)" -ge 9 ] && ok || nok "found only $(printf '%s\n' "$hook_reads" | wc -l) request fields in the hook"
+for fld in $hook_reads; do
+  printf '%s\n' "$opener_writes" | grep -qx "$fld" && ok || nok "the hook reads request field '$fld', which no opener writes"
+done
+
+t "M4b S1-5: context.md carries the Ticket check and the sections; a bad override template is exit 4"
+jcs="$P/jira/scripts/jira-context.sh"
+assert_contains "$(cat "$jcs")" '. "$(dirname "$0")/ticket-lib.sh"' "jira-context.sh sources ticket-lib.sh"
+assert_contains "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs")" "4 an override ticket template" "the header names exit 4 for fetch"
+assert_eq "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs" | grep -c '4 a bad override ticket template')" "1" "the header names exit 4 for build"
+assert_eq "$(grep -c 'FAIL_CODE=4 fail' "$jcs")" "2" "exit 4 is raised in one place (two messages)"
+assert_eq "$(grep -c 'guard_plan "\$KEY"; check_templates' "$jcs")" "2" "fetch and build check the templates right after the plan guard, before any write"
+assert_not_contains "$(cat "$jcs")" '"### Description"' "the whole-description block is gone"
+assert_contains "$(cat "$jcs")" '(not binding; Written by:' "the guess sections say not binding"
+
+t "M4b S1-6: ticket-check.sh (warn), Phase B runs it before the plan-only flow, the planner and critic rules, setup templates"
+tcs="$P/jira/scripts/ticket-check.sh"; jrm="$P/commands/jira-run.md"; jrfm6="$(sed -n '/^---$/,/^---$/p' "$jrm" | grep '^allowed-tools:')"
+assert_contains "$(sed -n '/^# Exit codes/,/^set -euo/p' "$tcs")" "1 an unexpected failure" "ticket-check.sh header names exit 1"
+assert_contains "$jrfm6" 'jira/scripts/ticket-check.sh run:*)' "jira-run pre-approves ticket-check.sh run"
+assert_contains "$jrfm6" 'jira/scripts/ticket-check.sh sections:*)' "jira-run pre-approves ticket-check.sh sections"
+assert_eq "$(printf '%s' "$jrfm6" | tr ',' '\n' | grep -c 'ticket-check.sh')" "2" "exactly two ticket-check.sh rules"
+assert_not_contains "$jrfm6" 'ticket-check.sh:*' "no broader ticket-check.sh rule"
+assert_not_contains "$jrfm6" 'ticket-check.sh)' "no bare ticket-check.sh rule"
+for cf in "$P"/commands/*.md; do
+  case "$(basename "$cf")" in jira-run.md) continue ;; esac
+  assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$cf" | grep -E '^allowed-tools:' || true)" "ticket-check.sh" "$(basename "$cf") does not pre-approve ticket-check.sh"
+done
+step1="$(awk '/^  1\. Fetch the ticket/ {on=1} /^  1b\. Ticket check/ {on=0} on' "$jrm")"
+step1b="$(awk '/^  1b\. Ticket check/ {on=1} /^  2\. Read/ {on=0} on' "$jrm")"
+assert_contains "$step1" "Exit 4" "step 1 handles exit 4"
+assert_contains "$step1" "STOP Phase B" "exit 4 stops Phase B"
+assert_contains "$step1" "Exit 4 → the ticket templates are invalid" "exit 4 is read as invalid templates"
+assert_not_contains "$step1" "Exit 4 → skip" "exit 4 is not read as skip"
+assert_not_contains "$step1" "Exit 2 or 4" "exit 4 does not share the exit 2 meaning"
+assert_contains "$step1" "ticket templates invalid:" "exit 4 is reported with the script's message"
+assert_contains "$step1" "never skip it quietly" "exit 4 is never skipped quietly"
+assert_contains "$step1" "Exit 2 → skip it quietly" "exit 2 keeps its meaning"
+assert_contains "$step1b" 'ticket-check.sh run <KEY>' "step 1b runs the check"
+assert_contains "$step1b" "never plan an unchecked ticket" "step 1b never plans unchecked"
+assert_contains "$step1b" "ticket check failed" "step 1b reports a failed check"
+assert_contains "$step1b" "go to step 4" "step 1b releases on a failure"
+assert_contains "$step1b" 'a first word that is not `PLAN`' "step 1b fails closed on an unknown verdict word"
+assert_contains "$(grep -n '1b\. Ticket check\|^  2\. Read' "$jrm" | tr '\n' ' ')" "1b. Ticket check" "step 1b exists"
+assert_eq "$(awk '/^  1b\. Ticket check/ {a=NR} /^  2\. Read/ {b=NR} END {print (a > 0 && b > a) ? "ok" : "bad"}' "$jrm")" "ok" "step 1b comes before the plan-only flow step"
+assert_not_contains "$(grep -n 'ticket-check.sh' "$jrm" | grep -v '^[0-9]*:allowed-tools:' || true)" "plan-approve" "ticket-check.sh is never mentioned with plan-approve.sh"
+assert_contains "$(sed -n '/^### Planner rules/,/^In this mode/p' "$P/agents/prd-planner.md")" '13. Under `## Ticket check` in context.md, each missing section becomes an open question, unless a comment answers it: then cite the comment id under Context used.' "planner rule 13"
+assert_contains "$(cat "$P/agents/prd-planner.md")" 'Sections labelled not binding are hypotheses (rule 3).' "planner rule 13 ties to rule 3"
+assert_contains "$(sed -n '/^## Check/,/^## Severity/p' "$P/agents/plan-critic.md")" "12. Every missing section and every \"Not sure\" in context.md's Ticket check is an open question or is answered by a cited comment." "critic check 12"
+jsm="$P/commands/jira-setup.md"
+assert_contains "$(cat "$jsm")" "jira-setup.sh templates" "/asdlc:jira-setup mentions the templates step"
+assert_eq "$(grep -c 'jira-setup.sh templates' "$jsm")" "1" "the step is mentioned once"
+assert_contains "$(sed -n '1,/^# Exit codes/p' "$P/jira/scripts/jira-setup.sh")" "jira-setup.sh templates" "jira-setup.sh header lists templates"
+assert_contains "$(cat "$P/jira/README.md")" '`ticket-check.sh` —' "the README script list names ticket-check.sh"
+assert_contains "$(cat "$P/jira/README.md")" '`init | check | docs | templates`' "the README lists the templates subcommand"
+
 finish

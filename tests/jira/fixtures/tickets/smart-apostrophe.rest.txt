@@ -1,0 +1,11 @@
+h2. What’s wrong (required)
+The page crashes.
+
+h2. What should happen
+It loads.
+
+h2. How to reproduce
+Open the page.
+
+h2. Must still work
+The home page.

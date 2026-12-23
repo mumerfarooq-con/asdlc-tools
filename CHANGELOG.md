@@ -4,6 +4,35 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.18.0] - 2026-12-23
+
+The ticket check: a Jira ticket is read against a bug or feature template before it is planned, and each gap becomes an open question in the plan.
+
+### Added
+
+- **Generic ticket templates** (`jira/templates/tickets/bug.md`, `feature.md`), chosen by issue type (`TEMPLATE_BUG_TYPES`, default `Bug`), and an override directory, `.asdlc/ticket-templates/`, for your team's own text. An override must keep every canonical heading.
+- **A section parser** (`jira/scripts/ticket-lib.sh`). It splits a description by its headings, wiki markup for a REST read (only `h1.` to `h6.` lines are headings) and Markdown for an MCP read, with an optional rule for bold-only heading lines (`TICKET_BOLD_HEADINGS=0` turns it off), and tells which required sections are missing or empty.
+- **The ticket check, in warn mode** (`jira/scripts/ticket-check.sh run|sections`). It prints canonical template names and counts only, never ticket text. `TICKET_CHECK_MODE=strict` is accepted and checked as warn until 1.20.0, with a note on stderr.
+- **`jira-setup.sh templates`** copies the shipped templates to `.asdlc/ticket-templates/` (existing files are left unchanged); `jira-setup.sh check` validates the overrides.
+- **`templates/tickets/ai-writer-rules.md`**, rules for your own agents or tools that write tickets. No agent of this plugin writes tickets.
+- **Planner rule 13 and critic check 12:** the planner raises each gap as an open question, and the critic flags a gap the plan drops.
+
+### Changed
+
+- **One verdict spelling.** The executor, reviewer and tester agents reply `EXECUTOR DONE`, `REVIEW APPROVED`, `REVIEW CHANGES_REQUESTED`, `TEST PASS`, `TEST FAIL` (`<ROLE> <VERDICT> — <note>`), for stamped and unstamped plans alike; the `REVIEW:` and `TEST:` colon forms are gone.
+- **`context.md`** has a `## Ticket check` block and `## Ticket sections` in place of the single `### Description` fence. Section text is kept exactly as written. An unknown heading shows as `### Other: <name>` (control characters removed, cut at 80 characters); after 20 of them the rest is one line, "N more unknown sections".
+- **`jira-context.sh fetch` and `build`** exit 4 when an override ticket template is invalid (a canonical heading is missing); nothing is written. A directory or symlink at an override path is ignored and the shipped template is used.
+- **`/asdlc:jira-run`** Phase B has a step 1b, the ticket check, and stops Phase B on exit 4 with the message instead of skipping the ticket.
+- **MCP ticket requests no longer carry `purpose`** (it repeated `kind`), and a capture is written to its final names without a temp directory.
+- **The plan-only flow** heading is `## Plan-only flow — produce a plan and STOP`, and its steps name both callers.
+
+### Upgrading
+
+- Plans, approvals and fingerprints are unchanged; no plan goes stale.
+- A custom agent that returns `REVIEW:` or `TEST:` verdicts must switch to the spelling above.
+- To use your team's ticket templates, run `jira-setup.sh templates` and paste your text into `.asdlc/ticket-templates/`, keeping the canonical headings.
+- `strict` is checked as warn until 1.20.0: no ticket is moved to `STATUS_NEEDS_INFO` yet.
+
 ## [1.17.0] - 2026-12-23
 
 Hardening after the parallel-builds work: the human plan approval can no longer be skipped by editing one header line, every Bitbucket PR id and Jira URL goes through one check, and every script's exit codes are documented and pinned.

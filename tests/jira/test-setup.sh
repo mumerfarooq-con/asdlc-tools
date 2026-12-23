@@ -180,4 +180,29 @@ assert_not_contains "$OUT" "Bitbucket: acme" "no Bitbucket REST call"
 assert_not_contains "$OUT" "BITBUCKET_TOKEN" "no Bitbucket token check"
 assert_eq "$(requests | jq '[.[] | select(.path | test("/repositories/"))] | length')" "0" "no Bitbucket request"
 
+t "templates: copies the shipped ticket templates once and never overwrites; check validates an override"
+sandbox 'JIRA_PROJECT_NAME=Widgets' 'STATUS_DEFAULT=To Do,Idea'; use_fixtures basic
+TPLD="$ROOT/plugins/asdlc/jira/templates/tickets"
+run "$SETUP" templates
+assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "created: .asdlc/ticket-templates/bug.md"; assert_contains "$OUT" "created: .asdlc/ticket-templates/feature.md"
+assert_contains "$OUT" "Paste your team's exact template text over these files" "says what to do next"
+assert_eq "$(cmp "$TPLD/bug.md" .asdlc/ticket-templates/bug.md && echo same)" "same" "bug copy is the shipped file"
+assert_eq "$(cmp "$TPLD/feature.md" .asdlc/ticket-templates/feature.md && echo same)" "same" "feature copy is the shipped file"
+echo "# team text" >> .asdlc/ticket-templates/bug.md
+run "$SETUP" templates
+assert_contains "$OUT" "exists: .asdlc/ticket-templates/bug.md (left unchanged)"; assert_contains "$(cat .asdlc/ticket-templates/bug.md)" "# team text" "never overwritten"
+"$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "0" "check passes with the copies"; assert_contains "$OUT" "ok    ticket template override: .asdlc/ticket-templates/bug.md keeps every required heading"
+grep -v '^## Goal' "$TPLD/feature.md" > .asdlc/ticket-templates/feature.md
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "1" "an override without Goal fails"; assert_contains "$OUT" 'FAIL  ticket template override: ticket template: '; assert_contains "$OUT" 'has no "Goal" heading'
+rm .asdlc/ticket-templates/feature.md; ln -s "$TPLD/feature.md" .asdlc/ticket-templates/feature.md
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "1" "a symlinked override fails"; assert_contains "$OUT" "FAIL  ticket template override feature.md is a symbolic link"
+sandbox; rm -rf .asdlc/x; mkdir -p "$SB/real"; ln -s "$SB/real" .asdlc/ticket-templates
+run "$SETUP" templates; assert_eq "$CODE" "1" "templates refuses a symlinked directory"; assert_eq "$(ls "$SB/real" | wc -l | tr -d ' ')" "0" "and writes nothing through it"
+sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check; assert_contains "$OUT" "ok    ticket templates: the shipped generic ones are used" "no override: said once"
+
 finish

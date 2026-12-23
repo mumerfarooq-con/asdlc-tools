@@ -1,0 +1,15 @@
+h2. What's wrong
+The page crashes.
+
+h2. What should happen
+It loads.
+
+h2. How to reproduce
+Open the page.
+
+h2. Must still work
+The home page.
+
+h2. Reporter's guess (optional, not binding)
+A null check is missing.
+*Written by:* AI | *Confidence:* High

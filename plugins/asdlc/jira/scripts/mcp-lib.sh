@@ -96,13 +96,13 @@ asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
   mcp_ticket_slot "$key" || return 2
   host="$(asdlc_mcp_cloud)" || { MCP_WHY="JIRA_BASE_URL is refused, so no MCP cloudId (see above)"; return 2; }
   server="$(asdlc_mcp_server)" || { MCP_WHY="ASDLC_JIRA_MCP_SERVER must be letters, digits, _ and - only"; return 2; }
-  extra="$(jq -nc --arg key "$key" --arg purpose "$kind" --arg cloud "$host" --arg marker "$PIPELINE_COMMENT_MARKER" \
+  extra="$(jq -nc --arg key "$key" --arg kind "$kind" --arg cloud "$host" --arg marker "$PIPELINE_COMMENT_MARKER" \
         --arg ifields "$ifields" --arg pfields "$MCP_PARENT_FIELDS" '
       def md($f): {fields: $f, format: "markdown"};
-      {key: $key, purpose: $purpose, cloud_id: $cloud, marker: $marker,
-       calls: (if $purpose == "fetch" then {getJiraIssue: md(($ifields | split(",")) + ["comment"]), parent: md($pfields | split(","))}
-               elif $purpose == "check" then {getJiraIssue: md(($ifields | split(",")) + ["comment"])}
-               elif $purpose == "transition" then {getJiraIssue: md(["status"]), getTransitionsForJiraIssue: {}, transitionJiraIssue: {}}
+      {key: $key, cloud_id: $cloud, marker: $marker,
+       calls: (if $kind == "fetch" then {getJiraIssue: md(($ifields | split(",")) + ["comment"]), parent: md($pfields | split(","))}
+               elif $kind == "check" then {getJiraIssue: md(($ifields | split(",")) + ["comment"])}
+               elif $kind == "transition" then {getJiraIssue: md(["status"]), getTransitionsForJiraIssue: {}, transitionJiraIssue: {}}
                else {addCommentToJiraIssue: {}} end),
        allow_keys: [$key]}')" || { MCP_WHY="could not write the request"; return 1; }
   mcp_request_open "$MCP_DIR" "$kind" "$server" "$extra" || return $?
@@ -136,7 +136,8 @@ mcp_request_load() {
 # Print the file of the newest valid capture in <dir> (nothing if none). Valid means: an object with
 # the request's <nonce>, the <tool> name and <role>, taken no earlier than the request's <created>
 # epoch, and satisfying <filter>, a jq condition over the capture (it may use $want). Ties on the
-# second go to the later file name. Never exits.
+# second go to the later file name. <filter> is spliced into the jq program as text, so it must be an
+# MCP_FILTER_* constant (below), never a string built from input. Never exits.
 mcp_pick_capture() {  # <dir> <nonce> <created> <tool> <role> <want> <filter>
   local dir="$1" nonce="$2" created="$3" tool="$4" role="$5" want="$6" filter="$7" f e best="" beste=-1
   for f in "$dir"/cap-*.json; do
@@ -152,7 +153,9 @@ mcp_pick_capture() {  # <dir> <nonce> <created> <tool> <role> <want> <filter>
   printf '%s' "$best"
 }
 
-# Capture filters (jq conditions for mcp_pick_capture).
+# Capture filters (jq conditions for mcp_pick_capture). The <filter> argument of mcp_pick_capture is
+# spliced into the jq program as text, so it must always be one of these MCP_FILTER_* constants, never
+# a string built from input.
 MCP_FILTER_ANY='(.response | type) != "null"'
 MCP_FILTER_ISSUE='(.response | type) == "object" and ((.response.issues.nodes // []) | length) == 1
   and (.response.issues.nodes[0].fields | type) == "object" and .response.issues.nodes[0].key == $want'
@@ -161,38 +164,43 @@ MCP_FILTER_SEARCH='(.response.issues.nodes | type) == "array"'
 # digits. \A and \z, not ^ and $: in jq, $ also matches before a final newline ("12\n").
 MCP_FILTER_BB='(.response.id | type) == "string" and (.response.id | test("\\A[1-9][0-9]{0,17}\\z"))'
 
-# Read the captures of this session's plans/<KEY>/.mcp/<session> for <kind> into <outdir>/<role>.json (the stored response
-# of each role: "issue" and "parent" are getJiraIssue nodes, any other role is the tool's own name
+# Read the captures of this session's plans/<KEY>/.mcp/<session> for <kind> into <outdir>/<role>.json, or
+# into <outdir>/<file> for a role given as <role>=<file> (the stored response of each role: "issue" and "parent" are getJiraIssue nodes, any other role is the tool's own name
 # and its whole response). The request must be of <kind>, be about <KEY> and not have expired; a
 # capture counts only if its nonce is the request's, it came from the request's server and tool,
 # it is not older than the request, and (issue) it is for <KEY>. Role "parent" is optional: it is
 # the capture of the parent the issue names, if there is one. The newest valid capture per role
 # wins. The captures are deleted once read (use once); the request stays, for asdlc_mcp_close.
 # Never exits: returns 1 with MCP_WHY set. On success MCP_SERVER is the request's server name.
-asdlc_mcp_take() {  # <KEY> <kind> <outdir> <role>...
-  local key="$1" kind="$2" out="$3" dir role tool best want filter pk
+asdlc_mcp_take() {  # <KEY> <kind> <outdir> <role>[=<file>]...
+  local key="$1" kind="$2" out="$3" dir role file tool best want filter pk arg written=()
+  local issuefile="issue.json"
   shift 3
   mcp_ticket_slot "$key" || return 1
   dir="$MCP_DIR"
   mcp_request_load "$dir/request.json" "MCP request for $key" "$kind" "with jira-context.sh mcp-request $key --for $kind" "$key" || return 1
   mkdir -p "$out"
-  for role in "$@"; do
+  for arg in "$@"; do
+    role="${arg%%=*}"; file="$role.json"; case "$arg" in *=*) file="${arg#*=}" ;; esac
+    [ "$role" != issue ] || issuefile="$file"
     tool="mcp__${MCP_SERVER}__$role"; want="$key"; filter="$MCP_FILTER_ANY"
     case "$role" in
       issue|parent) tool="mcp__${MCP_SERVER}__getJiraIssue"; filter="$MCP_FILTER_ISSUE" ;;
     esac
     if [ "$role" = parent ]; then
-      pk="$(jq -r '.fields.parent.key // "" | tostring' "$out/issue.json" 2>/dev/null)" || pk=""
+      pk="$(jq -r '.fields.parent.key // "" | tostring' "$out/$issuefile" 2>/dev/null)" || pk=""
       asdlc_is_key "$pk" || continue
       want="$pk"
     fi
     best="$(mcp_pick_capture "$dir" "$MCP_NONCE" "$MCP_CREATED" "$tool" "$role" "$want" "$filter")"
     if [ -z "$best" ]; then
       [ "$role" != parent ] || continue
-      MCP_WHY="no valid $role capture of $key under the open MCP request (make the call the request printed, with exactly those args; a capture from another or an older request is ignored)"; return 1
+      MCP_WHY="no valid $role capture of $key under the open MCP request (make the call the request printed, with exactly those args; a capture from another or an older request is ignored)"
+      [ "${#written[@]}" = 0 ] || rm -f "${written[@]}"; return 1
     fi
-    case "$role" in issue|parent) jq -c '.response.issues.nodes[0]' "$best" > "$out/$role.json" 2>/dev/null ;; *) jq -c '.response' "$best" > "$out/$role.json" 2>/dev/null ;; esac ||
-      { MCP_WHY="could not read the $role capture of $key"; return 1; }
+    written+=("$out/$file")
+    case "$role" in issue|parent) jq -c '.response.issues.nodes[0]' "$best" > "$out/$file" 2>/dev/null ;; *) jq -c '.response' "$best" > "$out/$file" 2>/dev/null ;; esac ||
+      { MCP_WHY="could not read the $role capture of $key"; rm -f "${written[@]}"; return 1; }
   done
   rm -f "$dir"/cap-*.json
 }

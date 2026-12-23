@@ -1,0 +1,20 @@
+h2. What's wrong
+The list page shows an empty table after saving a record.
+
+h2. What should happen
+The saved record appears in the table.
+
+h2. How to reproduce
+# Log in as an admin
+# Save a new record
+Environment: staging | Logs or request ID: req-123
+
+h2. Who is affected
+Admins.
+
+h2. Must still work
+Saving an existing record.
+
+h2. Reporter's guess (optional, not binding)
+The cache is not cleared.
+Written by: human | Confidence: medium

@@ -1,0 +1,11 @@
+## What’s wrong (required)
+The page crashes.
+
+## What should happen
+It loads.
+
+## How to reproduce
+Open the page.
+
+## Must still work
+The home page.

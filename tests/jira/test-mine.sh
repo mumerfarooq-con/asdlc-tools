@@ -18,7 +18,7 @@ assert_eq "$(jq -r '.[1].priority' <<<"$OUT")" "None" "null priority"
 assert_eq "$(jq -c 'map(keys)|.[0]' <<<"$OUT")" '["key","labels","priority","status","summary","type","url"]'
 
 t "descriptions are neither requested nor printed (ticket text stays out of the orchestrator)"
-assert_not_contains "$OUT" "badge says Enrolled" "description text"
+assert_not_contains "$OUT" "badge shows the wrong label" "description text"
 assert_not_contains "$OUT" "description" "description key"
 assert_not_contains "$(requests | jq -r '.[0].args | map(select(startswith("fields="))) | .[0]')" "description" "fields requested"
 

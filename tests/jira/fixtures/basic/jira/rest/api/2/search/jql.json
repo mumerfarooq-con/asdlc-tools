@@ -16,7 +16,7 @@
         "labels": [
           "web"
         ],
-        "description": "h2. What's wrong\nThe badge says Enrolled for guests.\n\nh2. Must still work\nNot sure"
+        "description": "h2. What's wrong\nThe badge shows the wrong label for guests.\n\nh2. Must still work\nNot sure"
       }
     },
     {

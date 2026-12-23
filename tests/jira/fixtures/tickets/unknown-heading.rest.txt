@@ -1,0 +1,16 @@
+Context for the reader.
+
+h2. What's wrong
+The page crashes.
+
+h2. What should happen
+It loads.
+
+h2. Rollout notes
+Ship on Friday.
+
+h2. How to reproduce
+Open the page.
+
+h2. Must still work
+The home page.

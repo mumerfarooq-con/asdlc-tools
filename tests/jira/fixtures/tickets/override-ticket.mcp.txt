@@ -1,0 +1,14 @@
+## What's wrong
+The page crashes.
+
+## What should happen
+Describe the expected result in one sentence.
+
+## How to reproduce
+Open the page.
+
+## Must still work
+The home page.
+
+## Rollout plan
+Next release.

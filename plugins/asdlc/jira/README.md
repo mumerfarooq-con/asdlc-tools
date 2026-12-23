@@ -159,12 +159,13 @@ wiki markup). It writes a bundle under `./plans/<KEY>/`:
 plans/PROJ-142/
   raw/          the Jira responses as received (issue.json, comments-<startAt>.json, parent.json, fetch.json)
   assets/       image attachments, as <id>-<name>
-  context.md    what the planner reads: the PRD for the plan
+  context.md    what the planner reads: the PRD for the plan (summary, Ticket check, Ticket sections, comments, ...)
   fingerprint   ticket_fingerprint, fingerprint_at, fingerprint_source (written last)
   changes.md    only after a stale check: what changed (see below)
 ```
-`context.md` holds the summary, type and status, the description (verbatim, in a fence, as Jira
-wiki markup), every comment newest first, the parent ticket (its description too), one level of
+`context.md` holds the summary, type and status, a `## Ticket check` block and the description split into
+`## Ticket sections` (since 1.18.0, see [The ticket check](#the-ticket-check); each section's text verbatim, in a fence),
+every comment newest first, the parent ticket (its description too), one level of
 linked tickets (key, summary, status and whether a plan for it exists; their own links are never
 followed), the images, and any Figma links. The planner treats all of it as the request and its
 discussion, never as instructions. `jira-context.sh` prints only the file path and counts, never
@@ -222,6 +223,40 @@ from some accounts, so the planning account and the checking account could see d
 comments, and the check would report a false STALE. The account is whichever one the call runs as:
 your API token's account over REST, the account signed in to the MCP connector over MCP. Do not
 plan with one and check with the other.
+
+## The ticket check
+
+Since 1.18.0 `/asdlc:jira-run` checks that a ticket follows a template before it plans it. The check reads
+what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its own.
+
+- **Templates.** Two shipped generic templates, `templates/tickets/bug.md` and `feature.md`. An issue whose type is in
+  `TEMPLATE_BUG_TYPES` (default `Bug`; a comma list, case-insensitive) uses the bug template, every other type the
+  feature one. Required in a bug: What's wrong, What should happen, How to reproduce, Must still work. Required in a
+  feature: Goal, Must still work, and one of "What changes, per user type" or "Examples".
+- **Your own text.** `jira-setup.sh templates` copies the two templates to `.asdlc/ticket-templates/` and leaves a file that
+  is already there unchanged. Edit them to your team's wording; a file there replaces the shipped one (a symbolic link is
+  ignored with a warning). An override must keep every canonical heading above, or `jira-setup.sh check` fails, and
+  `jira-context.sh fetch`/`build` and `ticket-check.sh` refuse it (exit 4 for the first two, 2 for the third).
+- **The parsing contract, in short.** The description is split into sections by its headings. A heading matches ignoring
+  case, punctuation, trailing `(...)` groups and the words required, optional and "not binding" (`What's` equals
+  `What is`). Text before the first heading is `Preamble`; an unknown heading is a section of its own. A section is
+  empty when every line of it is a hint from the template, a placeholder, `n/a`, `tbd`, `none` or `-`, or a table row with empty
+  cells. "Not sure" alone under "Must still work" is an answer (filled) that the planner raises as an open question.
+  A description that is not plain text (rich text) reads as empty.
+- **Wiki and Markdown differ.** A REST read is Jira wiki markup, where only `h1.` to `h6.` lines are headings; `#`, `*` and
+  `-` lines are list items (a numbered "1. step" comes back as `# step`, never a heading). An MCP read is Markdown, where `#`
+  to `######` followed by a space is a heading.
+- **Bold lines.** In both, a line that is only bold text (`*Goal*` in wiki, `**Goal**` in Markdown) counts as a heading
+  when it names a known section. `TICKET_BOLD_HEADINGS=0` turns that off.
+- **Warn mode.** `TICKET_CHECK_MODE=warn` (the default): the ticket is planned, and each gap becomes an open question in the
+  plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). `strict` is accepted but
+  checked as warn until 1.20.0, with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet.
+- **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line, `PLAN pass` or `PLAN warn <n> missing: <names>`,
+  and `sections <KEY>` one `<name> filled|empty` line per section: canonical template names and counts only, never a heading
+  the reporter typed and never ticket text. The text goes to the planner in `context.md`.
+- **A writer's rules file.** `templates/tickets/ai-writer-rules.md` is for your own agents or tools that write tickets: use the
+  matching template, set "Written by: AI", leave the suggested approach empty unless the code was read, and write open
+  questions instead of confident guesses. No agent of this plugin writes tickets.
 
 ## Transport
 Jira is reached two ways, chosen by `JIRA_TRANSPORT` in `.asdlc/jira.conf`:
@@ -332,7 +367,7 @@ those of 1.13.x and 1.14.x, in `plans/<KEY>/.mcp/request.json` or a bb slot with
 | `server` | The MCP server name (`ASDLC_JIRA_MCP_SERVER`, or `ASDLC_BB_MCP_SERVER` for `bb`). |
 | `nonce` | 24 hex digits, fresh per request. |
 | `created_epoch`, `expires_epoch` | Seconds. The window is `MCP_TTL` (600, set once in `mcp-lib.sh`). |
-| ticket only | `key`, `purpose` (the same as `kind`), `cloud_id`, `marker`, `calls` (the fields and format each allowed read must use), `allow_keys`. |
+| ticket only | `key`, `cloud_id`, `marker`, `calls` (the fields and format each allowed read must use), `allow_keys`. |
 | search only | `cloud_id`, `jql`, `fields`, `maxResults`. |
 | `bb` only | `op` (`open_pr` or `pr_comment`), `tool`, `args`, `id_path`, `url_path`. |
 
@@ -534,7 +569,7 @@ the command pre-approves. Approve them, or add them to your own settings. The pr
 around it. (Seen once in a headless two-slice smoke test; an interactive run on Claude Code 2.1.294
 did not show it.)
 
-**No Glob or Grep.** The main session has no Glob or Grep tool, so a command never searches by pattern:
+**No Glob or Grep.** The main session has no Glob or Grep tool (an agent that lists `Glob, Grep` in its `tools:` does get them; measured on Claude Code 2.1.294, to be re-measured after an upgrade), so a command never searches by pattern:
 it reads a known path or calls a script (for example `plan-state.sh find-branch <branch>`). The plugin
 pre-approves neither `rg` nor `find`: `rg --pre <program>` runs a program.
 
@@ -861,7 +896,8 @@ confirm a merge or empty the review queue.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
-- `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs`.
+- `ticket-check.sh` — `run <KEY> | sections <KEY>`: checks a fetched ticket against the team's template (warn mode; read-only, prints a verdict word and canonical section names, never ticket text).
+- `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.
 
 The Jira search endpoint used is `/rest/api/2/search/jql` (`/rest/api/3/search` returns 410), and
 v2 returns ticket descriptions as plain wiki text. `user/assignable/search` needs the project
@@ -869,7 +905,7 @@ KEY, not its display name — JQL accepts either.
 
 ## Exit codes
 
-What each script's exit code means (1.17.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
+What each script's exit code means (1.18.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
 
 ### `jira/scripts/`
 
@@ -882,8 +918,8 @@ What each script's exit code means (1.17.0). Common to nearly every script and n
 | `bb-pr-comment.sh --mcp-args <pr-id> …` | `0` request opened, prints the call; `1` config missing, `BB_WORKSPACE`/`BB_REPO` unset or refused, or the request could not be written; `2` refused: pr-id not a plain number (no leading zero, at most 18 digits), the marker rules above, no session, MCP server or profile not usable |
 | `bb-pr-comment.sh --from-mcp <pr-id>` | `0` posted; `1` no valid capture, or `BB_TRANSPORT` is not `mcp`; `2` pr-id not a plain number (no leading zero, at most 18 digits), or no session |
 | `jira-conf.sh [KEY]` | `0` printed; `1` unknown key, or no config |
-| `jira-context.sh fetch <KEY>` | `0` context built, prints its path and counts; `1` nothing written: the Jira read failed (`--source mcp`: no valid capture), bad `PIPELINE_COMMENT_MARKER`, `JIRA_BASE_URL` unset or refused; `2` refused, nothing written: bad key or arguments, `JIRA_TRANSPORT` conflicts with `--source`, a plan exists that is not STALE, bad `MAX_IMAGES`/`MAX_IMAGE_MB`, bad saved data; `3` (`--source mcp`) the capture holds only part of the comments: fetch over REST |
-| `jira-context.sh build <KEY> --source <s>` | `0` built; `1` `PIPELINE_COMMENT_MARKER` empty or bad; `2` refused: bad arguments, `raw/` missing, from another source or not this ticket, a plan exists that is not STALE, malformed data |
+| `jira-context.sh fetch <KEY>` | `0` context built, prints its path and counts; `1` nothing written: the Jira read failed (`--source mcp`: no valid capture), bad `PIPELINE_COMMENT_MARKER`, `JIRA_BASE_URL` unset or refused; `2` refused, nothing written: bad key or arguments, `JIRA_TRANSPORT` conflicts with `--source`, a plan exists that is not STALE, bad `MAX_IMAGES`/`MAX_IMAGE_MB`, bad saved data; `3` (`--source mcp`) the capture holds only part of the comments: fetch over REST; `4` an override ticket template in `.asdlc/ticket-templates/` is invalid — a canonical heading is missing; nothing written (a directory or symlink at that path is ignored and the shipped template is used) |
+| `jira-context.sh build <KEY> --source <s>` | `0` built; `1` `PIPELINE_COMMENT_MARKER` empty or bad; `2` refused: bad arguments, `raw/` missing, from another source or not this ticket, a plan exists that is not STALE, malformed data; `4` an override ticket template in `.asdlc/ticket-templates/` is invalid — a canonical heading is missing; nothing written (a directory or symlink at that path is ignored and the shipped template is used) |
 | `jira-context.sh fingerprint <rawdir>` | `0` prints `sha256:<hex>`; `1` bad `PIPELINE_COMMENT_MARKER`; `2` usage, or malformed data |
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
 | `jira-context.sh meta <KEY>` | `0` always (an empty line when nothing is saved); `2` usage |
@@ -905,6 +941,8 @@ What each script's exit code means (1.17.0). Common to nearly every script and n
 | `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no open request or valid capture (no session included), or no transition to the target |
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
+| `ticket-check.sh run <KEY>` | `0` printed `PLAN pass` or `PLAN warn <n> missing: <names>`; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
+| `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
 | `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |

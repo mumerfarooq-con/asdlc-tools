@@ -22,6 +22,10 @@ Atlassian MCP connector does the Jira work (`JIRA_TRANSPORT=mcp`, or `auto` with
 2. **Docs.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh docs`. It creates the access-rules
    and known-traps files (paths from the config) from templates if they're missing. Filling them is
    a human task; don't add entries.
+2b. **Ticket templates.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh templates`. It copies the plugin's
+   generic bug and feature ticket templates to `.asdlc/ticket-templates/` when they are absent (it never
+   overwrites). Tell me to paste my team's exact template text over those files, keep the headings, and commit
+   them; `check` fails on a file that lost a required heading. Don't write template text yourself.
 3. **Check.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh check`. It verifies the config, that
    the token env vars are set, makes one Jira and one Bitbucket test call, and checks every
    configured status exists in the project's workflow.

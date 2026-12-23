@@ -6,8 +6,10 @@ The caller passes the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`). 
 the flow ends there and the caller carries on.
 Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 
-## Plan-only mode (the default, or --plan-only) — produce a plan and STOP
-Nothing is implemented in this mode. Approval is never yours and never interactive: the user answers
+## Plan-only flow — produce a plan and STOP
+Inputs: the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`); optionally the `.prev` plan and
+`./plans/<ID>/changes.md` of a re-plan, which step 1 finds.
+Nothing is implemented in this flow. Approval is never yours and never interactive: the user answers
 the open questions in the plan file, then approves with `/asdlc:plan approve <ID>`.
 You write files only where a step says so. Never edit the plan except to insert the critic's rows
 in step 5; every other change to it is the planner's.
@@ -38,7 +40,8 @@ in step 5; every other change to it is the planner's.
    `./plans/<ID>/impact.md`, the access-rules and known-traps paths from impact.md's header, and
    `./plans/<ID>/changes.md` on a re-plan that has one. Pass nothing else, and never the
    planner's notes. Insert its rows, unchanged, into the plan's "Critic notes" table with Edit
-   (replace the placeholder row if the table has one). Do not touch any other line.
+   (replace the placeholder row if the table has one). Do not touch any other line. Neither caller
+   pre-approves Edit, so this insert prompts for confirmation on purpose: a human sees what goes into the plan.
 6. Invoke `prd-planner` with step `revise` and the plan path. It fixes the plan for each critic row
    and fills each row's Planner response.
 7. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <ID>` and show the result. INVALID is
@@ -55,6 +58,7 @@ in step 5; every other change to it is the planner's.
    - answer each open question in the file: `- [x] <question> -> Answer: <answer>`;
    - for any critic blocker the planner disagreed with, add `human accepted: <reason>` to its
      Planner response, or fix the plan;
-   - then run `/asdlc:plan approve <ID>`, and `/asdlc:implement-prd ./plans/<ID>.plan.md --execute`
-     (`/asdlc:jira-run` also runs approved plans for Jira tickets).
+   - then run `/asdlc:plan approve <ID>`, and run the approved plan with
+     `/asdlc:implement-prd ./plans/<ID>.plan.md --execute` (a calling command that runs approved plans
+     itself, such as `/asdlc:jira-run`, does so on its next run).
    STOP.

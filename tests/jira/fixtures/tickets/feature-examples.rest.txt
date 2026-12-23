@@ -1,0 +1,9 @@
+h2. Goal
+Let users export a report, so that support can stop sending them by hand.
+
+h2. Examples (how we know it's done)
+* An admin clicks Export \-> gets a CSV file
+* A viewer opens the report \-> sees no Export button (this should NOT change)
+
+h2. Must still work
+Viewing the report on screen.

@@ -1,0 +1,8 @@
+## Goal
+TBD
+
+## Who depends on this
+The web app.
+
+## Suggested approach (optional, not binding)
+Written by: AI | Confidence: low

@@ -1,0 +1,12 @@
+## Goal
+Show the owner on the list page.
+
+## What changes, per user type (required if users are involved)
+| User type | Today | After |
+|-----------|-------|-------|
+| Admin | no owner column | owner column |
+| Viewer | no owner column | no change |
+| <user type> | | |
+
+## Must still work
+Sorting the list.

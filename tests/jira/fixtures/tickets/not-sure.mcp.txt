@@ -1,0 +1,12 @@
+## What's wrong
+The export is slow.
+
+## What should happen
+It finishes in seconds.
+
+## How to reproduce
+1. Log in as an admin
+2. Export a large report
+
+## Must still work
+"Not sure."

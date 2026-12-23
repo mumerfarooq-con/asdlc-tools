@@ -1,0 +1,214 @@
+# shellcheck shell=bash
+# Ticket templates and the section parser (M4b). Sourced by the ticket check; not meant to be run
+# on its own. It sets no shell options and reads no config: the caller loads the config and
+# TEMPLATE_BUG_TYPES (default "Bug") is read from the environment as the caller left it.
+# Offline: no network call. Written for bash 3.2 and jq 1.6 to 1.8.
+#
+# Functions:
+#   ticket_template_for <issue type>      prints "bug" when the type equals one of TEMPLATE_BUG_TYPES
+#                                         (comma list, trimmed, case-insensitive), else "feature"
+#   ticket_template_file <bug|feature>    prints the template to use: .asdlc/ticket-templates/<t>.md
+#                                         in the project when it is a regular file and not a symlink
+#                                         (a symlink is ignored with a warning), else the shipped one
+#   ticket_template_ok <file> <bug|feature>   0 when every canonical heading of <t> is in <file>;
+#                                         otherwise prints the first missing name on stderr, returns 2
+#   ticket_parse <issue.json> <template.md> <out.json> [wiki|md]
+#                                         the 4th argument is the description's markup: wiki for a
+#                                         REST read (Jira wiki markup), md for an MCP read (Markdown).
+#                                         Omitted, it is detected: wiki when any line is "h1." to "h6.",
+#                                         else md.
+#                                         parses .fields.description by the template's headings and
+#                                         writes (atomically):
+#     {v:1, template, nonstring, sections:[{name, canonical|null, known, empty, body}],
+#      missing:[canonical names, in template order], not_sure,
+#      guesses:{reporters_guess:{written_by, confidence}|null, suggested_approach:{...}|null}}
+#      (the first section of each kind; null when the ticket has none; values outside the fixed
+#      vocabulary are "unknown" and never echoed)
+#   Returns 0, 2 (unreadable input, or <out> is a symlink) or 1 (jq failed). Ticket text is only
+#   in .sections[].body and in the name of an unknown section: the caller keeps the file under
+#   plans/<KEY>/ or a temp dir and never prints it.
+#
+# The parsing contract:
+#   - Lines: "\r" dropped. The text kept in .body is otherwise exactly as written. Heading, hint,
+#     empty and Written-by/Confidence checks read a cleaned copy: Markdown backslash escapes undone,
+#     wiki \[ \] and \- undone. In Markdown, "\# x" is text, not a heading.
+#   - A heading depends on the markup. Wiki: only "h1." to "h6." lines ("#", "##", "*" and "-" are
+#     list items there, so "1. step" typed in Jira comes back as "# step"). Markdown: "#" to "######"
+#     then a space. In both, a line that is only bold text counts as a heading only when it names a
+#     known section; set TICKET_BOLD_HEADINGS=0 to turn that off (it is on by default).
+#   - Heading match ignores case, punctuation, trailing "(...)" groups and the words required,
+#     optional and "not binding"; "What's" equals "What is".
+#   - Text before the first heading is "Preamble"; an unknown heading starts a section of its own.
+#   - A section is empty when every non-blank line is a hint of the template's same section, a
+#     placeholder-only line, a table row with empty cells after the first, or n/a, tbd, none, -.
+#   - "Not sure" as the only content of "Must still work" is an answer: filled, not_sure true.
+#   - A null description is empty; a description that is neither string nor null (rich text)
+#     sets nonstring and reads as empty.
+#   - Required: bug = What's wrong, What should happen, How to reproduce, Must still work.
+#     Feature = Goal, Must still work, and one of "What changes, per user type" or "Examples"
+#     (reported as one name, "What changes, per user type / Examples").
+
+ASDLC_TICKET_TEMPLATES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../templates/tickets" && pwd)"
+
+# Every heading an override template must keep (the shipped ones), one per line.
+TICKET_CANON_BUG="What's wrong
+What should happen
+How to reproduce
+Who is affected
+Must still work
+Reporter's guess
+Visual reference"
+TICKET_CANON_FEATURE="Goal
+Who depends on this
+What changes, per user type
+Examples
+Must still work
+Out of scope
+Open questions
+Suggested approach
+Visual reference"
+
+# jq definitions shared by the parser and the template check. No single quotes in here.
+TICKET_JQ_DEFS='
+def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+def isin($a): . as $x | any($a[]; . == $x);
+def fix(f): . as $x | ($x | f) as $y | if $y == $x then $x else ($y | fix(f)) end;
+def nn: ascii_downcase | gsub("[^a-z0-9]+"; " ") | trim;
+def cname: fix(trim | sub("\\s*:\\s*$"; "") | sub("\\s*\\([^()]*\\)$"; ""));
+def hn: cname | nn | (" " + . + " " | gsub(" what s "; " what is ") | trim)
+        | fix(sub(" (required|optional|not binding)$"; ""));
+def lines: (. // "") | gsub("\r"; "") | split("\n");
+def unesc($s): if $s == "md" then gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c)
+               else gsub("\\\\(?<c>[\\[\\]-])"; .c) end;
+def blanklines: until(length == 0 or ((.[0] | trim) != ""); .[1:])
+                | until(length == 0 or ((.[-1] | trim) != ""); .[:-1]);
+def hline($known; $bold; $src):
+  trim as $l
+  | if $src == "md" and ($l | test("^#{1,6}\\s+\\S")) then
+      ($l | sub("^#+\\s+"; "") | sub("\\s+#+$"; "") | trim | unesc($src))
+    elif $src == "wiki" and ($l | test("^h[1-6]\\.\\s+\\S"; "i")) then ($l | sub("^h[1-6]\\.\\s+"; ""; "i") | trim | unesc($src))
+    elif $bold and ($l | test("^(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*)$")) then
+      ($l | sub("^\\*+"; "") | sub("\\*+$"; "") | trim | unesc($src)) as $t
+      | if ($t | hn | isin($known)) then $t else null end
+    else null end;
+def sections($known; $bold; $src):
+  lines as $ls
+  | reduce $ls[] as $l ([{h: null, lines: []}];
+      ($l | hline($known; $bold; $src)) as $h
+      | if $h != null then . + [{h: $h, lines: []}] else .[-1].lines += [$l] end);
+def hnormline: sub("^\\s*([-*#]+|[0-9]+\\.)\\s+"; "") | gsub("<[^>]*>"; " ") | nn;
+def trow: trim | if test("^\\|") and (test("^\\|\\|") | not) then
+    (split("|")[1:] | if length > 0 and ((.[-1] | trim) == "") then .[:-1] else . end) as $c
+    | ($c[1:] | all(.[]; (. | trim) == ""))
+  else false end;
+def ishint($hints): . as $l | ($l | hnormline) as $n
+  | ($l | trow) or $n == "" or ($n | isin(["n a", "na", "tbd", "none"])) or ($n | isin($hints));
+'
+
+# The parser proper. Input (--arg/--rawfile): tmpl, kind, bold, desc, nonstring.
+TICKET_JQ_PARSE='
+def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to reproduce", "Must still work"]
+          else ["Goal", "Must still work"] end;
+($tmpl | sections([]; false; "md") | map(select(.h != null))
+  | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
+| ($ts | map(.n)) as $known
+| (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])) as $hints
+| (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end)) as $canon
+| ($desc | sections($known; $bold; $src)
+   | map(
+       (.lines | blanklines) as $rl
+       | ($rl | map(unesc($src))) as $bl
+       | (if .h == null then null else (.h | hn) end) as $n
+       | ($n != null and ($n | isin($known))) as $k
+       | (if $n == null then [] else ($hints[$n] // []) end) as $hs
+       | {name: (if .h == null then "Preamble" elif $k then $canon[$n] else (.h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim) end),
+          canonical: (if $k then $canon[$n] else null end),
+          known: ($k or .h == null),
+          n: $n,
+          empty: ($bl | all(.[]; ((. | trim) == "") or ishint($hs))),
+          body: ($rl | join("\n")),
+          cbody: ($bl | join("\n")),
+          bl: $bl, hs: $hs})
+   | map(select(.n != null or .cbody != ""))) as $secs
+| def present($n): any($secs[]; .n == $n and (.empty | not));
+  ($secs | map(select(.n == "must still work")
+          | .hs as $h | [.bl[] | select((. | trim) != "") | select(ishint($h) | not)]
+          | length > 0 and all(.[]; hnormline == "not sure")) | any) as $notsure
+| def gv($b; $k; $vals): ([$b | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
+  def guess($n): ([$secs[] | select(.n == $n)] | .[0]) as $g
+    | if $g == null then null else
+        ($g.cbody | gsub("[*_]"; "")) as $b
+        | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
+      end;
+  ("What changes, per user type / Examples") as $combo
+| (reduce $ts[] as $t ([];
+    if ($t.n | isin(reqs | map(hn))) then (if present($t.n) then . else . + [$t.canon] end)
+    elif $kind == "feature" and ($t.n | isin(["what changes per user type", "examples"])) then
+      (if present("what changes per user type") or present("examples") or any(.[]; . == $combo) then . else . + [$combo] end)
+    else . end)) as $missing
+| {v: 1, template: $kind, nonstring: $nonstring,
+   sections: ($secs | map({name, canonical, known, empty, body})),
+   missing: $missing, not_sure: $notsure,
+   guesses: {reporters_guess: guess("reporter s guess"), suggested_approach: guess("suggested approach")}}
+'
+
+ticket_template_for() {  # <issue type> -> bug | feature
+  local want t list item
+  want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; want="${want#"${want%%[![:space:]]*}"}"; want="${want%"${want##*[![:space:]]}"}"
+  list="${TEMPLATE_BUG_TYPES-Bug},"
+  while [ -n "$list" ]; do
+    item="${list%%,*}"; list="${list#*,}"
+    item="$(printf '%s' "$item" | tr '[:upper:]' '[:lower:]')"
+    item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+    if [ -n "$item" ] && [ "$item" = "$want" ]; then echo bug; return 0; fi
+  done
+  echo feature
+}
+
+ticket_template_file() {  # <bug|feature>
+  case "$1" in bug|feature) ;; *) echo "ticket template: unknown template '$1'" >&2; return 2 ;; esac
+  local top ov
+  top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  ov="$top/.asdlc/ticket-templates/$1.md"
+  if [ -L "$ov" ] || [ -L "$top/.asdlc/ticket-templates" ] || [ -L "$top/.asdlc" ]; then
+    echo "warn: ignoring the symlinked ticket template $ov; using the shipped one" >&2
+  elif [ -f "$ov" ]; then
+    printf '%s\n' "$ov"; return 0
+  fi
+  printf '%s\n' "$ASDLC_TICKET_TEMPLATES/$1.md"
+}
+
+ticket_template_ok() {  # <file> <bug|feature>
+  local canon miss
+  case "$2" in bug) canon="$TICKET_CANON_BUG" ;; feature) canon="$TICKET_CANON_FEATURE" ;; *) echo "ticket template: unknown template '$2'" >&2; return 2 ;; esac
+  [ -f "$1" ] && [ ! -L "$1" ] || { echo "ticket template: $1 is not a regular file" >&2; return 2; }
+  miss="$(jq -rn --rawfile tmpl "$1" --argjson canon "$(printf '%s\n' "$canon" | jq -R . | jq -s .)" \
+    "$TICKET_JQ_DEFS"'
+    ($tmpl | sections([]; false; "md") | map(select(.h != null) | .h | hn)) as $have
+    | $canon | map(select((. | hn | isin($have)) | not)) | .[0] // empty' 2>/dev/null)" || { echo "ticket template: cannot read $1" >&2; return 2; }
+  if [ -n "$miss" ]; then echo "ticket template: $1 has no \"$miss\" heading" >&2; return 2; fi
+  return 0
+}
+
+ticket_parse() {  # <issue.json> <template.md> <out.json>
+  local issue="$1" tmpl="$2" out="$3" src="${4:-}" type kind bold tmp ns
+  [ -f "$issue" ] && [ -f "$tmpl" ] || { echo "ticket_parse: unreadable input" >&2; return 2; }
+  [ ! -L "$out" ] || { echo "ticket_parse: refusing a symbolic link at $out" >&2; return 2; }
+  case "$src" in
+    wiki|md) ;;
+    "") if jq -e '.fields.description | type == "string" and test("(^|\n)\\s*h[1-6]\\.\\s"; "i")' "$issue" >/dev/null 2>&1; then src=wiki; else src=md; fi ;;
+    *) echo "ticket_parse: unknown markup '$src' (wiki or md)" >&2; return 2 ;;
+  esac
+  type="$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$issue" 2>/dev/null)" || { echo "ticket_parse: $issue is not valid JSON" >&2; return 2; }
+  kind="$(ticket_template_for "$type")"
+  bold=true; [ "${TICKET_BOLD_HEADINGS:-1}" != 0 ] || bold=false
+  ns="$(jq -r '.fields.description | if . == null or type == "string" then "false" else "true" end' "$issue")" || return 2
+  tmp="$(mktemp "$(dirname "$out")/.ticket-parse.XXXXXX")" || return 1
+  if jq -n --rawfile tmpl "$tmpl" --arg kind "$kind" --arg src "$src" --argjson bold "$bold" --argjson nonstring "$ns" \
+        --slurpfile issue "$issue" \
+        "$TICKET_JQ_DEFS"'($issue[0].fields.description | if type == "string" then . else "" end) as $desc | '"$TICKET_JQ_PARSE" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$out" || { rm -f "$tmp"; return 1; }
+  else
+    rm -f "$tmp"; echo "ticket_parse: could not parse $issue" >&2; return 1
+  fi
+}

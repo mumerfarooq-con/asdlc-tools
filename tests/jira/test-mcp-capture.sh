@@ -75,12 +75,12 @@ assert_eq "$(printf '%s' "$OUT" | jq -r '.tool')" "$TOOL" "tool"
 assert_eq "$(printf '%s' "$OUT" | jq -c '.args')" "$(jq -nc --argjson f "$FIELDS" '{cloudId: "example.atlassian.net", issueIdOrKey: "PROJ-1", fields: $f, responseContentFormat: "markdown", updateHistory: false}')" "args"
 R=plans/PROJ-1/.mcp/$SESS/request.json        # this session's slot of the ticket
 assert_file "$R"
-assert_eq "$(jq -r '[.v, .key, .purpose, .server, (.nonce | test("\\A[0-9a-f]{24}\\z")), (.expires_epoch - .created_epoch), .allow_keys[0], .marker] | join(" ")' "$R")" "1 PROJ-1 fetch $SERVER true 600 PROJ-1 [asdlc]" "request fields"
+assert_eq "$(jq -r '[.v, .key, .kind, .server, (.nonce | test("\\A[0-9a-f]{24}\\z")), (.expires_epoch - .created_epoch), .allow_keys[0], .marker] | join(" ")' "$R")" "1 PROJ-1 fetch $SERVER true 600 PROJ-1 [asdlc]" "request fields"
 assert_eq "$(jq -c '.calls.getJiraIssue.fields' "$R")" "$FIELDS" "request asks for the issue fields plus comment"
 assert_eq "$(jq -c '.calls.parent.fields' "$R")" "$PFIELDS" "request asks for the parent fields"
 assert_not_contains "$(cat "$R")" "$HOME" "no personal path"
 old="$(jq -r .nonce "$R")"
-open_req PROJ-1 check; assert_eq "$(jq -r '[.purpose, .nonce != "'"$old"'", (.calls | has("parent"))] | join(" ")' "$R")" "check true false" "a new request replaces the old"
+open_req PROJ-1 check; assert_eq "$(jq -r '[.kind, .nonce != "'"$old"'", (.calls | has("parent"))] | join(" ")' "$R")" "check true false" "a new request replaces the old"
 run "$JC" mcp-request PROJ-1 --for bogus; assert_eq "$CODE" "2" "bad purpose"
 run "$JC" mcp-request "../x" --for fetch; assert_eq "$CODE" "2" "bad key"
 run "$JC" mcp-request PROJ-1; assert_eq "$CODE" "2" "no --for"
@@ -255,7 +255,7 @@ sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here")")" guard
 assert_eq "$CODE" "0" "no request yet: not blocked"
 run "$S/jira-notify.sh" --adf PROJ-1 "Ready." ; assert_eq "$CODE" "0" "notify --adf exit"; ADF="$OUT"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request purpose"
+assert_eq "$(jq -r '.kind' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request purpose"
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "no marker here")")" guard
 assert_eq "$CODE" "2" "unmarked body now blocked"
 hook "$(guard_in addCommentToJiraIssue "$(comment_in md "x" '{"commentId":"5"}')")" guard
@@ -692,8 +692,8 @@ hook "$(guard_in editJiraIssue '{"issueIdOrKey":"10001","fields":{}}')" guard; a
 t "D9: each session's ticket slot is separate: opening one never touches the other's"
 sandbox; open_req PROJ-1 fetch; N1="$(jq -r .nonce "$(slotreq PROJ-1 "$SESS")")"
 open_req2 PROJ-1 check; N2="$(jq -r .nonce "$(slotreq PROJ-1 sess-2)")"
-assert_eq "$(jq -r '[.purpose, .nonce] | join(" ")' "$(slotreq PROJ-1 "$SESS")")" "fetch $N1" "session 1's request untouched"
-assert_eq "$(jq -r .purpose "$(slotreq PROJ-1 sess-2)")" "check" "session 2's request"
+assert_eq "$(jq -r '[.kind, .nonce] | join(" ")' "$(slotreq PROJ-1 "$SESS")")" "fetch $N1" "session 1's request untouched"
+assert_eq "$(jq -r .kind "$(slotreq PROJ-1 sess-2)")" "check" "session 2's request"
 [ "$N1" != "$N2" ] && ok || nok "two requests, two nonces"
 issue_call PROJ-1; assert_contains "$(receipt_text)" "asdlc captured PROJ-1 (fetch)" "session 1's call: its own request speaks"
 for ss in "$SESS $N1" "sess-2 $N2"; do

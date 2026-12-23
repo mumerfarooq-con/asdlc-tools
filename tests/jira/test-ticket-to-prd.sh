@@ -16,7 +16,7 @@ cat > expected.md <<'EOF'
 ## Description / Requirements
 
 h2. What's wrong
-The badge says Enrolled for guests.
+The badge shows the wrong label for guests.
 
 h2. Must still work
 Not sure

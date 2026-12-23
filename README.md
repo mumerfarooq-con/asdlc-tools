@@ -161,6 +161,8 @@ Before the first task, the tester runs your test suite once and records its coun
 
 Each approved ticket gets its own `feature/<KEY>-<slug>` branch, a Bitbucket PR and a review. You merge it yourself. Before each plan runs, the ticket is checked: if it changed after you approved the plan, the plan is marked stale and re-planned in the same run, and you approve it again. Each plan is claimed by one Claude Code session, so several sessions can share the main checkout, and since 1.15.0 each can build a different plan at the same time (see [Parallel builds](#parallel-builds)). Runs resume after a crash, and a crashed session's claims are taken over on the same machine. The [Jira leg guide](plugins/asdlc/jira/README.md) covers configuration, crash recovery and the merge-to-Testing automation.
 
+Since 1.18.0 each ticket is also checked against a bug or feature template (`jira-setup.sh templates` copies them to `.asdlc/ticket-templates/` for your team's wording). In the default `warn` mode the ticket is planned and each gap becomes an open question; `strict` is checked as warn until 1.20.0. See [The ticket check](plugins/asdlc/jira/README.md#the-ticket-check).
+
 #### Parallel builds
 
 Since 1.15.0 two or more sessions can build different approved plans at once. Open a second Claude Code session in the same main checkout and run `/asdlc:jira-run` in each (or `--key PROJ-142` to pick the plan). Each session claims the next plan nobody else holds.

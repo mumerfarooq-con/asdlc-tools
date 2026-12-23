@@ -1,0 +1,12 @@
+h2. What's wrong
+The export is slow.
+
+h2. What should happen
+It finishes in seconds.
+
+h2. How to reproduce
+# Log in as an admin
+# Export a large report
+
+h2. Must still work
+"Not sure."

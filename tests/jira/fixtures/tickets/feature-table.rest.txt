@@ -1,0 +1,11 @@
+h2. Goal
+Show the owner on the list page.
+
+h2. What changes, per user type (required if users are involved)
+||User type||Today||After||
+|Admin|no owner column|owner column|
+|Viewer|no owner column|no change|
+|<user type>| | |
+
+h2. Must still work
+Sorting the list.
