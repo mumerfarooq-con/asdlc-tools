@@ -27,8 +27,9 @@
 #   check        0 FRESH, 17 STALE, 21 UNCHECKED, 2 not applicable
 #   meta         0 always (an empty line when nothing is saved); 2 usage
 #   transport    0 printed; 2 usage, bad JIRA_TRANSPORT or ASDLC_JIRA_MCP_SERVER
-#   mcp-request  0 opened; 1 the marker, no config, the request could not be written; 2 usage,
-#                JIRA_BASE_URL unset or no usable host, bad server name, no session, a symbolic link
+#   mcp-request  0 opened; 1 the marker, no config, JIRA_BASE_URL unset or refused (not https://<host>,
+#                a host not allowed: the REST rule), the request could not be written; 2 usage,
+#                bad server name, no session, a symbolic link
 # Called from a plan worktree whose main checkout it cannot enter: 2 (check: UNCHECKED, 21, like
 # every other way it ends without a verdict).
 set -euo pipefail
@@ -71,11 +72,8 @@ guard_plan() {  # <KEY>
   PLAN_WAS="$st"
 }
 
-# What an MCP read needs from the config: where the site is. No token.
-need_jira_base() {
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
-}
+# What an MCP read needs from the config: where the site is (set and allowed, as for REST). No token.
+need_jira_base() { asdlc_need_jira_base; }
 
 need_inputs() {
   asdlc_need_marker
@@ -653,7 +651,7 @@ cmd_mcp_request() {
     FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment"
   KEY="$key"
   asdlc_need_marker
-  [ -n "$JIRA_BASE_URL" ] || FAIL_CODE=2 fail "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
+  need_jira_base     # unset or refused (not https://<host>, a host not allowed): 1, as every other Jira script
   asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" || FAIL_CODE=$? fail "$MCP_WHY"
 }
 

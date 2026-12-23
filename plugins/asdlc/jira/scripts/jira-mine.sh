@@ -29,8 +29,7 @@ asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 MCP=""
 for a in "$@"; do case "$a" in --mcp-args) MCP=args ;; --from-mcp) MCP=from ;; esac; done
 if [ -n "$MCP" ]; then
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
+  asdlc_need_jira_base
   case "${JIRA_TRANSPORT:-auto}" in auto|mcp) ;; rest) echo "JIRA_TRANSPORT=rest: refusing to search over MCP" >&2; exit 2 ;;
     *) echo "JIRA_TRANSPORT must be auto, mcp or rest" >&2; exit 2 ;; esac
 else

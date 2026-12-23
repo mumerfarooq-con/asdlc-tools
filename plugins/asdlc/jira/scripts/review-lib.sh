@@ -29,13 +29,20 @@ asdlc_need_dir() {
   printf '%s' "plans/$1"
 }
 
-# <pull-request URL> -> prints the numeric id (at most 9 digits, a trailing / allowed), or fails. The URL
-# must be a pull request of BB_WORKSPACE/BB_REPO on bitbucket.org.
+# asdlc_pr_id_ok <id>: the one rule for a Bitbucket PR id, wherever one is taken (bb-pr-comment.sh, the MCP
+# slot pr-<id>, review-record.sh, a plan's pr URL): ASCII digits only, no leading zero, at most 18 (so it
+# fits a 64-bit number). A non-canonical id (0, 007) is refused, never rewritten, so one PR never has two
+# names in a URL path, a slot directory or a record. Checked under LC_ALL=C in a subshell, so [0-9] is
+# ASCII only whatever the caller's locale; ^...$ never matches across a newline in [[ =~ ]].
+asdlc_pr_id_ok() { ( LC_ALL=C; [[ ${1:-} =~ ^[1-9][0-9]{0,17}$ ]] ); }
+
+# <pull-request URL> -> prints the PR id (asdlc_pr_id_ok; a trailing / allowed), or fails. The URL must be
+# a pull request of BB_WORKSPACE/BB_REPO on bitbucket.org. A URL whose id is 0 or has a leading zero fails.
 asdlc_pr_id_from_url() {
   local url="${1:-}" id
   id="${url#"https://bitbucket.org/${BB_WORKSPACE:-}/${BB_REPO:-}/pull-requests/"}"; id="${id%/}"
-  [ "$id" != "$url" ] && [[ $id =~ ^[0-9]{1,9}$ ]] || return 1
-  printf '%s' "$((10#$id))"
+  [ "$id" != "$url" ] && asdlc_pr_id_ok "$id" || return 1
+  printf '%s' "$id"
 }
 
 # asdlc_valid_hunk <path:start-end>: the grammar of a hunk in a review record. Sets HUNK_PATH, HUNK_START,

@@ -20,7 +20,7 @@ case "${1:-}" in
     shift
     KEY="${1:-}"; PR="${2:-}"; SHA="${3:-}"; shift 3 2>/dev/null || die2 "usage: review-record.sh add <KEY> <PR_ID> <sha40> <path:start-end>..."
     asdlc_need_key "$KEY"
-    [[ $PR =~ ^[0-9]{1,18}$ ]] || die2 "PR id must be a number"
+    asdlc_pr_id_ok "$PR" || die2 "PR id must be a number (digits, no leading zero, at most 18)"
     [[ $SHA =~ $SHA_RE ]] || die2 "sha must be 40 lowercase hex characters"
     [ $# -gt 0 ] || die2 "give at least one hunk (path:start-end)"
     for h in "$@"; do asdlc_valid_hunk "$h" || die2 "bad hunk '$(printf '%s' "$h" | tr -cd '[:print:]')': want path:start-end, a relative path with no '..', no leading '-', no spaces or commas"; done
@@ -37,7 +37,7 @@ case "${1:-}" in
   last)
     KEY="${2:-}"; PR="${3:-}"
     asdlc_need_key "$KEY"
-    [ -z "$PR" ] || [[ $PR =~ ^[0-9]{1,18}$ ]] || die2 "PR id must be a number"
+    [ -z "$PR" ] || asdlc_pr_id_ok "$PR" || die2 "PR id must be a number (digits, no leading zero, at most 18)"
     D="$(asdlc_need_dir "$KEY")"
     [ -f "$D/human-review.jsonl" ] || exit 0
     # Newest = last line. Lines that don't parse, or lack a 40-hex sha, are skipped.

@@ -97,7 +97,7 @@ slice_info || die2 "the plan's slice header or PR slices section is invalid"
 
 ASDLC_CONF_OPTIONAL=1 asdlc_load_conf   # no config: no link, never an error
 link=""
-if [ -n "$JIRA_BASE_URL" ] && ( asdlc_check_jira_url "$JIRA_BASE_URL" ) 2>/dev/null; then
+if [ -n "$JIRA_BASE_URL" ] && asdlc_jira_url_ok "$JIRA_BASE_URL" 2>/dev/null; then
   link="$JIRA_BASE_URL/browse/$KEY"
 fi
 

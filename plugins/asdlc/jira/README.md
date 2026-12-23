@@ -54,7 +54,8 @@ never in the repo:
 ```bash
 export ASDLC_JIRA_ALLOWED_HOSTS="jira.example.com"   # comma-separated; shell profile only
 ```
-This applies to the REST path only. Under MCP no token is sent by the plugin at all.
+Under MCP no token is sent by the plugin at all, but the same check runs (1.16.1): the host becomes the
+`cloudId` the model is told to call, so every script, REST or MCP, refuses the same URLs (exit 1).
 A committed config can't grant itself a host: this variable is not a config key, and putting it
 in `.asdlc/jira.conf` only produces an "unknown key" warning. `jira-setup.sh check` prints the host
 it signed in to.
@@ -365,8 +366,9 @@ tool, it is not older than the request, and its content fits (the issue is the r
 valid capture wins; the captures are deleted once read. A request that is missing, unreadable, of
 another kind or expired is refused with the reason on stderr.
 
-**Exit codes.** `jira-context.sh mcp-request` exits 2 for bad usage, a `JIRA_BASE_URL` that is unset or has no
-usable host, a bad server name, no session or a symbolic link, and 1 for a failed write, a missing config or a bad
+**Exit codes.** `jira-context.sh mcp-request` exits 2 for bad usage, a bad server name, no session or a symbolic
+link, and 1 for a failed write, a missing config, a `JIRA_BASE_URL` that is unset or refused (the REST rule:
+`https://<host>`, an allowed host; 1.16.1, it was 2 for unset and an `http://` URL was let through) or a bad
 `PIPELINE_COMMENT_MARKER` (empty, blank or more than one line: 1 wherever the marker is read).
 `jira-transition.sh --mcp-args` and `jira-notify.sh --adf` pass its code on. `jira-mine.sh --mcp-args`
 exits 2 for no session, a bad server name or `JIRA_TRANSPORT=rest`, and 1 for the other setup problems
@@ -676,7 +678,9 @@ make skipping it visible. None of them blocks a merge: jira-run never merges.
 
 ### The review queue and `REVIEW_QUEUE_MAX`
 `review-queue.sh` counts the PRs this plugin opened (every plan with a recorded Bitbucket `pr`
-in `BB_WORKSPACE`/`BB_REPO`), not every PR you authored. A PR is **waiting** when it is open (or its
+in `BB_WORKSPACE`/`BB_REPO`), not every PR you authored. One rule for a PR id holds in every script
+(1.16.1): digits only, no leading zero, at most 18; a `pr` URL ending in `/pull-requests/0` or `/007` is
+skipped with a warning, and `run-state.sh next-slice` refuses it (19). A PR is **waiting** when it is open (or its
 state is unknown), has no human-review record at its current head commit, and no participant other
 than its author has approved it on Bitbucket. It leaves the queue when it is merged or declined, when
 a human-review record matches its head, or when a teammate approves.
@@ -868,7 +872,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 
 | Script (verb) | Exit codes |
 |---|---|
-| `bb-open-pr.sh <branch> <title> [dest]` (REST) | `0` PR opened, prints `<id> <url>`; `1` config missing or Bitbucket refused the call; `2` refused before any request: bad `--description-file`, `BB_TRANSPORT` is not `rest` or not valid |
+| `bb-open-pr.sh <branch> <title> [dest]` (REST) | `0` PR opened, prints `<id> <url>`; `1` config missing, Bitbucket refused the call, or its answer has no usable PR id (no leading zero, at most 18 digits) or `https://` URL (the PR may be open: check before opening another); `2` refused before any request: bad `--description-file`, `BB_TRANSPORT` is not `rest` or not valid |
 | `bb-open-pr.sh --mcp-args …` | `0` request opened, prints the call to make; `1` config or request write failed; `2` refused: no Claude Code session, MCP server or profile not usable, `BB_TRANSPORT=rest`, bad `--description-file`, branch gives no slot name |
 | `bb-open-pr.sh --from-mcp <branch>` | `0` prints `<id> <url>`; `1` no valid capture (make the printed call first); `2` no session, no branch given, or `--description-file` given |
 | `bb-pr-comment.sh <pr-id> [text \| --file]` (REST) | `0` posted; `1` config missing or Bitbucket refused the call; `2` refused, nothing posted: pr-id missing or not a plain number (digits only, no leading zero, at most 18), first line does not start with `[asdlc] `, a `Human review:` comment without `--record`, bad `--file`, `--file` and text together, `--fixtures`/`--conf` without the test opt-in, `BB_TRANSPORT` is not `rest` |
@@ -881,14 +885,14 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
 | `jira-context.sh meta <KEY>` | `0` always (an empty line when nothing is saved); `2` usage |
 | `jira-context.sh transport` | `0` printed; `2` usage, `JIRA_TRANSPORT` not auto/mcp/rest, or a bad `ASDLC_JIRA_MCP_SERVER` |
-| `jira-context.sh mcp-request <KEY> --for …` | `0` request opened, prints the call; `1` request write failed, config missing, or bad `PIPELINE_COMMENT_MARKER`; `2` usage, `JIRA_BASE_URL` unset or no usable host, bad server name, no session, a symbolic link in the path |
+| `jira-context.sh mcp-request <KEY> --for …` | `0` request opened, prints the call; `1` request write failed, config missing, bad `PIPELINE_COMMENT_MARKER`, or `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; the same rule as REST and `jira-mine.sh --mcp-args`); `2` usage, bad server name, no session, a symbolic link in the path |
 | `jira-mine.sh [selection]` (REST) | `0` prints the ticket list (JSON); `1` config or the search failed; `2` unknown option |
 | `jira-mine.sh --mcp-args <selection>` | `0` request opened, prints the call; `1` a setup problem: no config, `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed), no project key and none given; or the request could not be written (a symbolic link in its path included); `2` `JIRA_TRANSPORT=rest` or not valid, bad server name, no session, unknown option |
 | `jira-mine.sh --from-mcp <selection>` | `0` prints the ticket list; `1` no open request, a different selection, or no valid capture (or a setup problem, as `--mcp-args`); `2` no session, `JIRA_TRANSPORT=rest` or not valid, unknown option |
 | `jira-notify.sh <KEY> [note]` (REST) | `0` watchers added (failures only warn) and comment posted; `1` config, marker, bad key, `NOTIFY_ACCOUNT_IDS` unset, or the comment call failed |
 | `jira-notify.sh --adf <KEY> [note]` | `0` prints the ADF body; otherwise `jira-context.sh mcp-request`'s code (`1` write failed or config; `2` no session or bad setup) |
 | `jira-notify.sh --from-mcp <KEY>` | `0` prints `COMMENT <id>`; `1` no valid capture (check the ticket before posting again) |
-| `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or bad key |
+| `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; checked with or without a login), or bad key |
 | `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` config, or Jira refused the call |
 | `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
 | `jira-setup.sh check` | `0` all checks passed (warnings allowed); `1` at least one `FAIL` line, or no config; `2` in a linked git worktree |
@@ -901,8 +905,8 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, no Goal, bad slices, a secret-like string, a symlink, too long |
 | `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
-| `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` bad key, PR id, sha, hunk, or a symlink |
-| `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id |
+| `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, or a symlink |
+| `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id (as `add`) |
 | `review-record.sh parse-comment` | `0` prints the sha; `1` the first line is not a human-review record |
 | `review-record.sh` (other verb) | `2` usage |
 | `run-state.sh lock` | `0` registered, prints the run id; `2` refused: linked worktree, no session, symlinked `plans`; `10` this session's registration is held by another live process (session resumed twice); `17` an older asdlc run holds the legacy lock (finish it or `force-unlock`) |

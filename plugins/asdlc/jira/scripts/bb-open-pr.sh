@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Open a Bitbucket PR from <source-branch> into the target branch. Prints: "<pr_id> <pr_url>"
+# (the id as asdlc_pr_id_ok takes it, the URL https://; an answer without them exits 1)
 # Usage: bb-open-pr.sh [--description-file <path>] <source-branch> <title> [dest-branch]
 #        (dest defaults to TARGET_BRANCH; the flag may stand anywhere among the arguments)
 # --description-file reads the PR description from a regular file under plans/ (no symlinks, not empty, at
@@ -65,4 +66,11 @@ body=$(jq -n --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" 
 
 resp=$(asdlc_send_json bb POST "/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests" "$body")
 
-echo "$(jq -r '.id' <<<"$resp") $(jq -r '.links.html.href' <<<"$resp")"
+# The id is printed only when it is one the other scripts take (asdlc_pr_id_ok, as the capture hook
+# checks the MCP answer), and the URL only when it is https:// with no whitespace.
+pid="$(jq -r '.id // empty | tostring' <<<"$resp" 2>/dev/null)" || pid=""
+purl="$(jq -r '.links.html.href // empty | strings' <<<"$resp" 2>/dev/null)" || purl=""
+if ! asdlc_pr_id_ok "$pid" || ! [[ $purl =~ ^https://[^[:space:]]+$ ]]; then
+  asdlc_die "Bitbucket answered without a usable PR id and URL; the PR may be open: check the repo's pull requests before opening another"
+fi
+echo "$pid $purl"

@@ -35,10 +35,7 @@ asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 MODE=rest
 case "${1:-}" in --mcp-args) MODE=args; shift ;; --from-mcp) MODE=from; shift ;;
   --verify-args) MODE=vargs; shift ;; --verify-from-mcp) MODE=vfrom; shift ;; esac
-if [ "$MODE" = rest ]; then asdlc_need_jira; else
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
-fi
+if [ "$MODE" = rest ]; then asdlc_need_jira; else asdlc_need_jira_base; fi
 KEY="${1:?usage: jira-transition.sh [--mcp-args|--from-mcp|--verify-args|--verify-from-mcp] <KEY> <STATUS-NAME>}"
 asdlc_is_key "$KEY" || asdlc_die "not a Jira key: $(printf '%s' "$KEY" | tr -cd '[:print:]' | cut -c1-40)"
 

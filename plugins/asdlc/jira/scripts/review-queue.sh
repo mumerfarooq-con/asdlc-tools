@@ -3,7 +3,8 @@
 # git ls-remote only); prints no PR titles or ticket text.
 # Usage: review-queue.sh [--plans-dir plans] [--all]
 #   Counts every <plans-dir>/*.plan.md whose `pr` is https://bitbucket.org/<BB_WORKSPACE>/<BB_REPO>/pull-requests/<id>
-#   (D-H1: PRs this plugin opened, not every PR the user authored). Any other host is skipped with a warning.
+#   (D-H1: PRs this plugin opened, not every PR the user authored). Any other host is skipped with a warning,
+#   and so is an <id> that is not a plain PR id (asdlc_pr_id_ok: no leading zero, at most 18 digits).
 # Output:
 #   QUEUE <waiting + building>/<max>
 #   PR <id> <KEY> <state> human=<none|current|stale> teammate=<yes|no> tier=<high|normal|skim|unknown> reasons=<csv or ->
@@ -199,7 +200,7 @@ for plan in "$PLANS"/*.plan.md; do
   [ -n "$key" ] || { key="${plan##*/}"; key="${key%.plan.md}"; }
   if ! asdlc_is_key "$key"; then log_warn "$(printable "$plan"): not a ticket key; skipped"; continue; fi
   if ! id="$(asdlc_pr_id_from_url "$url")"; then
-    log_warn "$key: pr '$(printable "$url")' is not a pull request of $BB_WORKSPACE/$BB_REPO on bitbucket.org; skipped"; continue
+    log_warn "$key: pr '$(printable "$url")' is not a pull request of $BB_WORKSPACE/$BB_REPO on bitbucket.org with a plain id (no leading zero); skipped"; continue
   fi
   branch="$("$PS" get "$plan" branch 2>/dev/null || true)"; branch="$(asdlc_trim "$branch")"
 

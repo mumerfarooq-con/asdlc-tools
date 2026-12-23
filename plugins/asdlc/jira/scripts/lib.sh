@@ -165,23 +165,34 @@ asdlc_refuse_worktree() {  # <what>
 # bare https://host[:port], and the host must be *.atlassian.net or be listed
 # in ASDLC_JIRA_ALLOWED_HOSTS (comma-separated). That variable is read from the
 # user's environment only and is deliberately not a config key, so a repo can't
-# grant itself a host. Exits with the reason if the URL may not get credentials.
-# Matching uses [[ =~ ]] rather than grep, which works per line and would pass a
-# multi-line value if one of its lines looked fine.
-asdlc_check_jira_url() {  # <url>
+# grant itself a host. The same rule holds over MCP (no token, but the host becomes
+# the cloudId the model is told to call), so every Jira script checks the URL the
+# same way: asdlc_need_jira_base (set, then this check) before it uses the site.
+# asdlc_jira_url_ok returns 1 with the reason on stderr; asdlc_check_jira_url
+# exits 1 with it. Matching uses [[ =~ ]] rather than grep, which works per line
+# and would pass a multi-line value if one of its lines looked fine.
+asdlc_jira_url_ok() {  # <url>
   local url="$1" host h shape cloud
   while [ "${url%/}" != "$url" ]; do url="${url%/}"; done
   shape='^https://[A-Za-z0-9.-]+(:[0-9]+)?$'
   cloud='^[A-Za-z0-9-]+\.atlassian\.net$'
   if ! [[ $url =~ $shape ]]; then
-    asdlc_die "JIRA_BASE_URL '$(printf '%s' "$url" | tr -cd '[:print:]')' is refused: it must be just https://<host> (https only; no user@, path, query or fragment). Nothing was sent."
+    echo "JIRA_BASE_URL '$(printf '%s' "$url" | tr -cd '[:print:]')' is refused: it must be just https://<host> (https only; no user@, path, query or fragment). Nothing was sent." >&2
+    return 1
   fi
   host="${url#https://}"; host="$(printf '%s' "${host%%:*}" | tr '[:upper:]' '[:lower:]')"
   if [[ $host =~ $cloud ]]; then return 0; fi
   while IFS= read -r h; do
     if [ "$(printf '%s' "$h" | tr '[:upper:]' '[:lower:]')" = "$host" ]; then return 0; fi
   done < <(asdlc_split_csv "${ASDLC_JIRA_ALLOWED_HOSTS:-}")
-  asdlc_die "JIRA_BASE_URL host '$host' is not an *.atlassian.net site, so your Jira token is not sent there. If it is your own Jira Data Center, run: export ASDLC_JIRA_ALLOWED_HOSTS=$host in your shell profile (never in the repo's config)."
+  echo "JIRA_BASE_URL host '$host' is not an *.atlassian.net site, so your Jira token is not sent there. If it is your own Jira Data Center, run: export ASDLC_JIRA_ALLOWED_HOSTS=$host in your shell profile (never in the repo's config)." >&2
+  return 1
+}
+asdlc_check_jira_url() { asdlc_jira_url_ok "$1" || exit 1; }  # <url>
+# JIRA_BASE_URL is set and allowed, or exit 1 with the reason. REST, fixtures and MCP alike.
+asdlc_need_jira_base() {
+  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
+  asdlc_check_jira_url "$JIRA_BASE_URL"
 }
 
 # Workspace and repo slugs go straight into API paths: allow only what
@@ -274,8 +285,7 @@ asdlc_worktree_links_check() {
 }
 
 asdlc_need_jira() {
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
+  asdlc_need_jira_base
   [ -n "$ASDLC_FIXTURES" ] && return 0
   : "${JIRA_EMAIL:?set JIRA_EMAIL (your Atlassian login email)}"
   : "${JIRA_TOKEN:?set JIRA_TOKEN (a Jira API token)}"
@@ -298,7 +308,8 @@ asdlc_curl_args() {
   local svc="$1" method="$2" path="$3" out="$4"; shift 4
   ASDLC_CURL_ARGV=(-sS -o "$out" -w '%{http_code}' -H "Accept: ${ASDLC_CURL_ACCEPT:-application/json}")
   case "$svc" in
-    jira) ASDLC_CURL_ARGV+=(--user "$JIRA_EMAIL:$JIRA_TOKEN"); path="$JIRA_BASE_URL$path" ;;
+    jira) asdlc_check_jira_url "$JIRA_BASE_URL"   # the last stop before the token is sent (exit 1)
+          ASDLC_CURL_ARGV+=(--user "$JIRA_EMAIL:$JIRA_TOKEN"); path="$JIRA_BASE_URL$path" ;;
     bb)   if [ "$BB_AUTH" = "basic" ]; then ASDLC_CURL_ARGV+=(--user "$BITBUCKET_EMAIL:$BITBUCKET_TOKEN")
           else ASDLC_CURL_ARGV+=(-H "Authorization: Bearer $BITBUCKET_TOKEN"); fi
           path="https://api.bitbucket.org/2.0$path" ;;
@@ -518,11 +529,12 @@ asdlc_bb_mcp_check() {
   BBM_PROFILE_FILE="$pf"
 }
 
-# The slot names. pr-<id> takes a PR id (digits). open-<slug> takes the source branch: its
+# The slot names. pr-<id> takes a PR id (asdlc_pr_id_ok, review-lib.sh: no leading zero, at most 18
+# digits; anything else exits 2). open-<slug> takes the source branch: its
 # [A-Za-z0-9._-] form, with leading and trailing - and . dropped and a checksum of the branch added
 # when anything was changed, so two branches never share a slot. An empty slug is refused (exit 2).
 asdlc_bb_slot_pr() {  # <pr-id>
-  [[ $1 =~ ^[0-9]{1,18}$ ]] || { echo "pr-id must be a number" >&2; exit 2; }
+  asdlc_pr_id_ok "$1" || { echo "pr-id must be a number (digits, no leading zero, at most 18)" >&2; exit 2; }
   printf 'pr-%s' "$1"
 }
 asdlc_bb_slot_open() {  # <source-branch>
@@ -532,9 +544,13 @@ asdlc_bb_slot_open() {  # <source-branch>
   [ "$s" = "$b" ] || s="$s-$(printf '%s' "$b" | cksum | cut -d' ' -f1)"
   printf 'open-%s' "$s"
 }
-# A slot name as the two functions above print it; anything else is refused.
+# A slot name as the two functions above print it; anything else is refused (a pr-0 or pr-007 slot too).
 asdlc_bb_slot_ok() {  # <slot>
-  [[ $1 =~ ^(pr-[0-9]{1,18}|open-[A-Za-z0-9._-]{1,80})$ ]] || { echo "not a Bitbucket request slot: $1" >&2; return 1; }
+  case "$1" in
+    pr-*) asdlc_pr_id_ok "${1#pr-}" && return 0 ;;
+    *) [[ $1 =~ ^open-[A-Za-z0-9._-]{1,80}$ ]] && return 0 ;;
+  esac
+  echo "not a Bitbucket request slot: $1" >&2; return 1
 }
 # The directory of <slot> for this session: BB_SLOT_DIR=plans/.mcp/bb/<slot>@<session>. No session,
 # no slot (exit 2): a slot shared by two sessions would let one replace the other's request. A slot

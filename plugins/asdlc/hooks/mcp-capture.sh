@@ -171,7 +171,7 @@ if [ "$MODE" = bb ]; then
   capture_prepare "${BDIRS[0]}" bb_reject '
       (getpath($ip | split(".")) | if type == "string" or type == "number" then tostring else null end) as $i
       | (getpath($up | split(".")) | if type == "string" then . else null end) as $u
-      | {id: (if $i != null and ($i | test("\\A[0-9]{1,18}\\z")) then $i else null end),
+      | {id: (if $i != null and ($i | test("\\A[1-9][0-9]{0,17}\\z")) then $i else null end),
          url: (if $u != null and ($u | test("\\Ahttps://[^[:space:]]+\\z")) then $u else "" end)}' \
     '.id != null' "the response holds no PR or comment id at the profile's path" --arg ip "$BIDP" --arg up "$BURLP"
   i=0

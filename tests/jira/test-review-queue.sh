@@ -224,6 +224,17 @@ assert_contains "$ERR" "PROJ-1: pr 'https://github.com/acme/widgets/pull/5' is n
 assert_contains "$ERR" "PROJ-2: pr" "other workspace"; assert_contains "$ERR" "PROJ-3: pr" "suffix"
 assert_eq "$(requests | jq length)" "0" "no request"
 
+t "1.16.1: a pr URL whose id is 0 or has a leading zero is skipped with a warning (asdlc_pr_id_ok), never asked for"
+qbox; branch feature/PROJ-1-x; H1="$HEAD40"
+plan PROJ-1 "$RAW/007" feature/PROJ-1-x; plan PROJ-2 "$RAW/0"; plan PROJ-3 "$RAW/7"
+pr_fx 7 OPEN "${H1:0:12}"; comments_fx 7 "" ""; cp "$PRD/7.json" "$PRD/007.json"
+run "$Q"; assert_eq "$CODE" "0" "exit"
+assert_contains "$ERR" "PROJ-1: pr '$RAW/007' is not a pull request" "007 skipped"
+assert_contains "$ERR" "PROJ-2: pr '$RAW/0' is not a pull request" "0 skipped"
+assert_not_contains "$OUT" "PROJ-1" "the 007 plan is not counted under any name"
+assert_contains "$OUT" "PR 7 PROJ-3 OPEN" "the canonical id still counts"
+assert_eq "$(requests | jq -c '[.[].path | select(test("pullrequests/0"))]')" "[]" "no request for /0 or /007"
+
 t "a trailing slash on the PR url is accepted; --plans-dir reads another folder"
 qbox; branch feature/PROJ-1-x; mkdir other; plan PROJ-1 "$RAW/7/" feature/PROJ-1-x; mv plans/PROJ-1.plan.md other/
 pr_fx 7 OPEN "${HEAD40:0:12}"; comments_fx 7 "" ""

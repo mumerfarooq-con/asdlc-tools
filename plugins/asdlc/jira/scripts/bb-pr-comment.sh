@@ -29,10 +29,10 @@ while [ $# -gt 0 ]; do
 done
 set -- ${POS[@]+"${POS[@]}"}
 # The PR id goes into the REST URL path and the MCP slot name: a plain number or nothing is done.
-# Checked under LC_ALL=C so [0-9] is ASCII only; ^...$ never matches across a newline here.
+# One rule for every script: asdlc_pr_id_ok (review-lib.sh; ASCII digits, no leading zero, at most 18).
 [ $# -ge 1 ] || { echo "usage: bb-pr-comment.sh <pr-id> [text | --file <path>]" >&2; exit 2; }
 PR="$1"
-( LC_ALL=C; [[ $PR =~ ^[1-9][0-9]{0,17}$ ]] ) || { echo "pr-id must be a number (digits, no leading zero, at most 18)" >&2; exit 2; }
+asdlc_pr_id_ok "$PR" || { echo "pr-id must be a number (digits, no leading zero, at most 18)" >&2; exit 2; }
 if [ -z "$MCP" ]; then
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = rest ] || { echo "BB_TRANSPORT=mcp: run bb-pr-comment.sh --mcp-args, make the call it prints, then bb-pr-comment.sh --from-mcp" >&2; exit 2; }

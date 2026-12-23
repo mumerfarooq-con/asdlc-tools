@@ -166,7 +166,7 @@ do_check() {
   do_check_worktrees
   # Where the tokens would go: refuse before any call. The checks exit on a bad
   # value, so run them in a subshell and report the reason as a FAIL line.
-  if [ -n "$JIRA_BASE_URL" ] && ! why="$(asdlc_check_jira_url "$JIRA_BASE_URL" 2>&1)"; then fail "$why"; fi
+  if [ -n "$JIRA_BASE_URL" ] && ! why="$(asdlc_jira_url_ok "$JIRA_BASE_URL" 2>&1)"; then fail "$why"; fi
   if [ -n "$BB_WORKSPACE" ] && [ -n "$BB_REPO" ] && ! why="$(asdlc_check_bb_target 2>&1)"; then fail "$why"; fi
   [ "$fails" -eq 0 ] || return 0
 

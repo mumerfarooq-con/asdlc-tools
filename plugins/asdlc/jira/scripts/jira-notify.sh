@@ -22,11 +22,11 @@ asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 MODE=rest
 case "${1:-}" in --adf) MODE=adf; shift ;; --from-mcp) MODE=from; shift ;; --watchers) MODE=watchers; shift ;; esac
+# Every mode checks the URL the same way (set, https://<host>, an allowed host): --watchers sends the
+# Jira token when a login is set, so it is refused (1) before anything is sent, login or not.
 case "$MODE" in
   rest) asdlc_need_jira ;;
-  watchers) [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE" ;;
-  *) [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-     asdlc_check_jira_url "$JIRA_BASE_URL" ;;
+  *) asdlc_need_jira_base ;;
 esac
 [ "$MODE" = from ] || [ "$MODE" = watchers ] || asdlc_need_marker
 KEY="${1:?usage: jira-notify.sh [--adf|--from-mcp|--watchers] <KEY> [note]}"
