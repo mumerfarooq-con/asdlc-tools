@@ -205,4 +205,32 @@ run "$SETUP" templates; assert_eq "$CODE" "1" "templates refuses a symlinked dir
 sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
 JIRA_TOKEN=x run "$SETUP" check; assert_contains "$OUT" "ok    ticket templates: the shipped generic ones are used" "no override: said once"
 
+t "check: strict needs the Needs-info status (M4b S3-2, fail closed): FAIL when REST shows it missing and when it cannot be read (MCP only)"
+sandbox 'TICKET_CHECK_MODE=strict' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check
+assert_eq "$CODE" "0" "strict, status present (REST fixture): exit"
+assert_contains "$OUT" 'ok    status STATUS_NEEDS_INFO: "Needs info"' "present"
+assert_contains "$OUT" "ok    TICKET_CHECK_MODE=strict" "strict is real now: no 'checked as warn' warning"
+assert_not_contains "$OUT" "arrives in" "no promise left"
+sandbox 'TICKET_CHECK_MODE=strict' 'STATUS_NEEDS_INFO=Waiting' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check
+assert_eq "$CODE" "1" "strict, status missing over REST: exit"
+assert_contains "$OUT" 'FAIL  status STATUS_NEEDS_INFO: "Waiting" is not in the PROJ workflow' "FAIL, not warn"
+assert_contains "$OUT" "a Jira admin must add it"
+sandbox 'TICKET_CHECK_MODE=strict' 'STATUS_NEEDS_INFO=needs info' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check; assert_contains "$OUT" 'FAIL  status STATUS_NEEDS_INFO: "needs info" differs in case' "a case difference fails in strict"
+sandbox 'TICKET_CHECK_MODE=strict' 'JIRA_TRANSPORT=mcp' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check
+assert_eq "$CODE" "1" "strict over MCP only: exit"
+assert_contains "$OUT" "FAIL  TICKET_CHECK_MODE=strict: strict needs a Jira login once, to confirm STATUS_NEEDS_INFO" "fail closed"
+assert_eq "$(requests | jq '[.[] | select(.path | test("/rest/api/"))] | length')" "0" "and no Jira request was made"
+sandbox 'TICKET_CHECK_MODE=strict'; use_fixtures basic; "$SETUP" docs >/dev/null
+run env -u ASDLC_FIXTURES -u JIRA_EMAIL -u JIRA_TOKEN "$SETUP" check
+assert_contains "$OUT" "FAIL  TICKET_CHECK_MODE=strict: strict needs a Jira login once" "auto without a login is MCP only too"
+sandbox 'TICKET_CHECK_MODE=warn' 'JIRA_TRANSPORT=mcp' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check; assert_not_contains "$OUT" "strict needs a Jira login" "warn mode over MCP only: unchanged"
+sandbox 'STATUS_NEEDS_INFO=Waiting' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
+run "$SETUP" check; assert_contains "$OUT" 'warn  status STATUS_NEEDS_INFO: "Waiting"' "warn mode: still a warning"
+
+
 finish

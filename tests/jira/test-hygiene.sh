@@ -1813,8 +1813,8 @@ hdrall2="$(sed -n '1,/^set -euo/p' "$tcs2")"
 assert_contains "$hdrall2" "BLOCKED <KEY>, <KEY>" "the header lists the BLOCKED verdict"
 assert_contains "$hdrall2" "PLAN cleared | PLAN unblocked" "the header lists the stub-clearing verdicts"
 assert_contains "$(cat "$tcs2")" 'ps_call stub "$PLANF" blocked' "a blocked ticket gets its stub through plan-state.sh stub"
-# remove in 1.20.0 (strict writes needs-info stubs)
-assert_not_contains "$(grep -v '^#' "$tcs2")" "stub \"\$PLANF\" needs-info" "ticket-check.sh never writes a needs-info stub in 1.19.0"
+# 1.20.0 (S3 Task 2): strict writes needs-info stubs, through the one stub writer
+assert_contains "$(grep -v '^#' "$tcs2")" "stub \"\$PLANF\" needs-info" "ticket-check.sh writes a needs-info stub through plan-state.sh stub (strict)"
 assert_contains "$(cat "$tcl2")" "rm -f \"\$dir\"/.ticket-check.json.tmp.*" "the state writer removes its own leftover temp files"
 assert_contains "$(cat "$tcl2")" 'mv "$tmp" "$f"' "the state is written by temp file and mv"
 gp="$(sed -n '/^guard_plan() {/,/^}/p' "$jcx2")"

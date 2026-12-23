@@ -35,7 +35,7 @@ Atlassian MCP connector does the Jira work (`JIRA_TRANSPORT=mcp`, or `auto` with
    - `REVIEW_QUEUE_MAX` (default 3, `0` turns the cap off) is how many of the plugin's own PRs may wait
      for a human review before `/asdlc:jira-run` stops executing. Tell me the value in effect; change it
      only if I ask.
-   - `warn` lines: relay them; they don't block. A missing `STATUS_NEEDS_INFO` needs a Jira admin.
+   - `warn` lines: relay them; they don't block. A missing `STATUS_NEEDS_INFO` needs a Jira admin; with `TICKET_CHECK_MODE=strict` it is a `FAIL` instead (also when there is no Jira login to look it up: set the login once, run `check`, then drop back to MCP if you like).
    - The test settings line says whether the project's test settings read a build's `.asdlc/test.env`. If
      they don't, say that each build then uses the usual test database and port, and point me to the
      recipes in the Jira guide ("Per-run test settings"). Never add a recipe to my code yourself.
