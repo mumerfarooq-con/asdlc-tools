@@ -60,7 +60,13 @@ else
   JQL="project = \"$PROJECT\""
   [ "$ANYONE" -eq 0 ]    && JQL="$JQL AND assignee = currentUser()"
   if [ "$ANY_STATUS" -eq 0 ]; then
-    statusIn=$(printf '%s' "$STATUS" | awk -F',' '{for(i=1;i<=NF;i++){gsub(/^[ \t]+|[ \t]+$/,"",$i); printf "%s\"%s\"",(i>1?",":""),$i}}')
+    # TICKET_CHECK_MODE=strict also mines Needs-info tickets (D-5): STATUS_NEEDS_INFO joins the list once
+    # (case-insensitive), with --status and --sprint too. Warn mode, --any-status and --key are unchanged.
+    extra=""; [ "${TICKET_CHECK_MODE:-warn}" != strict ] || extra="${STATUS_NEEDS_INFO:-}"
+    statusIn=$(printf '%s' "$STATUS" | awk -F',' -v extra="$extra" '
+      function add(v) { if (v == "" || (tolower(v) in seen)) return; seen[tolower(v)] = 1; printf "%s\"%s\"", (n++ ? "," : ""), v }
+      { for (i = 1; i <= NF; i++) { gsub(/^[ \t]+|[ \t]+$/, "", $i); if ($i != "") add($i) }
+        gsub(/^[ \t]+|[ \t]+$/, "", extra); add(extra) }')
     JQL="$JQL AND status in ($statusIn)"
   fi
   if [ -n "$SPRINT" ]; then
