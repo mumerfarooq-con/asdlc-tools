@@ -88,7 +88,11 @@ no such file, report "<K>: no plan to build". For each plan, run
   Otherwise go to *Claim the plan*: it moves the plan to its next slice once the claim is this session's.
 - `EDITED` → skip; report "<KEY>: plan edited since approval — read the change (`plan-state.sh diff-approved <KEY>`; `/asdlc:plan approve <KEY>` shows it before you confirm), then re-approve".
 - `STALE` → skip; report "<KEY>: ticket changed since approval — re-plan". Phase B re-plans it (in this run, or in the next planning run under `--execute-only`).
-- `NEEDS_INFO` `BLOCKED` → skip; report "<KEY>: <word>".
+- `NEEDS_INFO` `BLOCKED` → skip. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get <plan> stub`. Non-empty → it is a stub the
+  ticket check wrote; Phase B re-checks it each planning run. Report "<KEY>: needs info (stub; re-checked each planning run)" for
+  `NEEDS_INFO` and "<KEY>: blocked by another ticket (stub; re-checked each planning run)" for `BLOCKED`, both under "waiting on
+  the ticket". Empty → the status was set by hand: report "<KEY>: <word> (set by hand: re-plan it, or set skip)". An executor that
+  stopped BLOCKED is never this: it is reported "failed (executor blocked)".
 - `EXECUTING` → skip. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`: `live <label> <host>` or
   `other-host <label> <host>` → report "<KEY>: claimed by <label>" (another session is building it); anything else → report
   "<KEY>: executing, left by a crashed run — `--reset-executing` puts it back".
@@ -313,25 +317,31 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
   - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh <selection>`.
   - `mcp`: do the "Search" of "Jira over MCP", with this selection.
 - The work list is every plan that is STALE (from Phase A, or any `./plans/*.plan.md` for which
-  `plan-state.sh check` prints `STALE`), whatever the selection says, plus each jira-mine ticket
-  whose plan file `./plans/<KEY>.plan.md` does NOT exist. With `--key K`, the work list is only K, when its plan is STALE
-  or missing (a change in 1.13.0): other STALE plans wait for a run without `--key`.
+  `plan-state.sh check` prints `STALE`), whatever the selection says, plus every plan with a `stub:` header (`plan-state.sh get <plan> stub`
+  prints something; it is `NEEDS_INFO` or `BLOCKED` in `check`), plus each jira-mine ticket
+  whose plan file `./plans/<KEY>.plan.md` does NOT exist. With `--key K`, the work list is only K, when its plan is STALE, a stub
+  or missing (a change in 1.13.0): other STALE plans and stubs wait for a run without `--key`. A `NEEDS_INFO` or `BLOCKED` plan
+  without a `stub:` line (set by hand) is not on the list: Phase A reports it.
 - For EACH key on the work list:
   0. Claim it for planning: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim ./plans/<KEY>.plan.md plan`.
      Exit 10 → another session is planning or building it: skip it; report "<KEY>: claimed by <label>". Exit 2 → report
      what it says, next key. Exit 0 → this session holds it until step 4.
   1. Fetch the ticket → `./plans/<KEY>/context.md` (the script prints the path and counts, no ticket
-     text). A STALE plan is moved to `.prev` and its `changes.md` kept. Exit 2 → skip it quietly: a
-     plan that is not STALE already exists. Exit 4 → the ticket templates are invalid, which fails every
+     text). A STALE plan is moved to `.prev` and its `changes.md` kept; a stub is left in place by the fetch; `ticket-check.sh` removes it only on a PLAN verdict. Exit 2 → skip it quietly: a
+     plan that is neither STALE nor a stub already exists. Exit 4 → the ticket templates are invalid, which fails every
      ticket the same way: report "ticket templates invalid: <what it says> — fix .asdlc/ticket-templates/
      (jira-setup check)", release the claim (step 4) and STOP Phase B; never skip it quietly. Any other
      failure → report it. Either way, go to step 4.
      - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch <KEY>`.
      - `mcp`: do the "Fetch" of "Jira over MCP".
   1b. Ticket check: run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run <KEY>` (it reads what step 1 saved,
-     over REST or MCP, and prints one line: no ticket text). It never needs a new MCP call. `PLAN pass` or
-     `PLAN warn <n> missing: <names>` → step 2; keep `<n>` for the step 3 report (each gap becomes an open
-     question in the plan). Exit 2 or 1, or a first word that is not `PLAN` → report "<KEY>: ticket check failed —
+     over REST or MCP, and prints one line: no ticket text). It never needs a new MCP call. `PLAN pass`,
+     `PLAN warn <n> missing: <names>`, `PLAN unblocked` or `PLAN cleared` (a stub's ticket is now fine; the script cleared it) →
+     step 2; keep `<n>` for the step 3 report (each gap becomes an open question in the plan). `BLOCKED <KEY>, <KEY>` → the
+     script wrote or refreshed the blocked stub: report "<KEY>: blocked by <keys> (re-checked each run)", go to step 4 (release).
+     Exit 10 → another session holds the plan claim, and nothing was written: read the holder with
+     `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed ./plans/<KEY>.plan.md`, report "<KEY>: claimed by <label>", go to step 4.
+     Exit 2 or 1, or a first word that is not `PLAN` → report "<KEY>: ticket check failed —
      <what it says>", go to step 4 (release); never plan an unchecked ticket.
   2. Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD `./plans/<KEY>/context.md`
      (it writes + stamps ./plans/<KEY>.plan.md, then stops; on a re-plan it reuses the `.prev` answers and
@@ -341,7 +351,7 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
      `<KEY> planned — <n> ticket gaps became open questions — answer them, then /asdlc:plan approve <KEY>`.
   4. Release it, after the stamp or on any way out of steps 1-3 (1b included):
      `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release ./plans/<KEY>.plan.md`. Then the next key.
-- A plan that is not STALE is left alone, whatever its status — planning never clobbers an approval.
+- A plan that is neither STALE nor a stub is left alone, whatever its status — planning never clobbers an approval.
 - Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself, nor `pr-description.md`: ticket text is for the
   planner, critic, brief writer and reviewers. Report from what the scripts print (counts, verdict lines) only.
 
@@ -420,7 +430,7 @@ unchanged, never read raw output. The steps above name the part they use.
 ## Report
 Finish with a summary. Always start with the review queue lines from `review-queue.sh` (`QUEUE <n>/<max>`, each
 waiting PR and each `BUILDING` line), run again at the end of Phase A so it includes the PRs this run opened (under `--plan-only`, run it once for the report). Then: executed (with PR links), newly planned (awaiting approval), skipped
-(edited / stale / unchecked / invalid / executing / claimed by another session / blocked / waiting for a slice PR to merge). If both phases did nothing, say so. Then end the run:
+(edited / stale / unchecked / invalid / executing / claimed by another session / waiting for a slice PR to merge / failed (executor blocked)), then waiting on the ticket (needs info or blocked by another ticket: stubs, re-checked each planning run; a hand-set one says so). If both phases did nothing, say so. Then end the run:
 `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock <RUN_ID>`. It removes this session's registration and, as a safety
 net, releases the plan claims this session still holds (every plan should already have gone through *Release the plan*),
 clearing a build's test env file first. It keeps a claim on a plan still `executing`, and leaves its test env file: relay each

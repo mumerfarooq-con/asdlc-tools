@@ -1,0 +1,13 @@
+## Goal
+Fewer clicks.
+
+## What changes
+| User type | Today | After |
+|-----------|-------|-------|
+| Editor | two clicks | one click |
+
+## What changes for the app
+Not a match, an unknown section.
+
+## Must still work
+Saving.

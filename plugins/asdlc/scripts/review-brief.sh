@@ -106,7 +106,7 @@ cmd_check() {
   [[ $first =~ ^\[asdlc\]\ Reviewer\ brief\ —\ ([A-Z][A-Z0-9_]*-[0-9]+)\ at\ ([0-9a-f]{7,40})$ ]] \
     || invalid "first line is not '[asdlc] Reviewer brief — <KEY> at <short sha>'"
   [ "${BASH_REMATCH[1]}" = "$KEY" ] || invalid "first line names another ticket"
-  # Secret-like token shapes (N-5): the brief is posted to a PR. Counts only, never the text.
+  # Secret-like token shapes: the brief is posted to a PR. Counts only, never the text.
   # No generic hex run: a brief cites commit shas.
   local nsec
   nsec="$(asdlc_secret_count "$f")"

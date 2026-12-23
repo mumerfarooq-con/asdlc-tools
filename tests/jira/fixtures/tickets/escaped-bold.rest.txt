@@ -1,0 +1,8 @@
+h2. What's wrong
+It fails.
+
+\*What should happen\*
+This line is text, not a heading.
+
+\*How to reproduce\*:
+So is this one.

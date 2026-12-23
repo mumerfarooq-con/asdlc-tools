@@ -1,0 +1,12 @@
+h2. Goal
+Fewer clicks.
+
+h2. What changes
+|| User type || Today || After ||
+| Editor | two clicks | one click |
+
+h2. What changes for the app
+Not a match, an unknown section.
+
+h2. Must still work
+Saving.

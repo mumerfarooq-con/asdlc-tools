@@ -1,0 +1,12 @@
+## What's wrong
+It fails.
+
+## What should happen
+It works.
+
+## How to reproduce
+Open the page.
+```
+## Must still work
+The home page.
+```

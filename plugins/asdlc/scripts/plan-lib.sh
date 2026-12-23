@@ -115,6 +115,33 @@ slice_hdr_ok() {
   re_ok "$v" '^[1-9][0-9]{0,2}$'
 }
 
+# A stub (1.19.0): the file `plan-state.sh stub` writes for a ticket that waits on the ticket itself
+# (needs-info) or on another ticket (blocked). It has a `stub:` header line and a fixed shape. is_stub <file>
+# returns 0 and sets STUB_KIND (needs-info|blocked) only for a file of exactly that shape: a closed header with
+# one stub: line of that value, a ticket: line, no plan_hash, fingerprint, slice, branch or pr line, no progress
+# line, and a first non-blank body line "# <ticket>: stub (<value>)". Anything else returns 1: a file that has a
+# stub: line but not this shape is never a stub (compute_state calls it EDITED). The value of the stub: line,
+# not status:, decides the state, so a hand edit of status: cannot make a stub look like a plan.
+is_stub() {  # <file>
+  local f="$1" k t first
+  STUB_KIND=""
+  [ -f "$f" ] && has_block "$f" && has_close "$f" || return 1
+  [ "$(hdr_count "$f" stub)" -eq 1 ] || return 1
+  k="$(hdr_get "$f" stub)"
+  case "$k" in needs-info|blocked) ;; *) return 1 ;; esac
+  for t in plan_hash ticket_fingerprint fingerprint_at fingerprint_source slice branch pr; do
+    [ "$(hdr_count "$f" "$t")" -eq 0 ] || return 1
+  done
+  [ "$(hdr_count "$f" ticket)" -eq 1 ] && [ "$(hdr_count "$f" status)" -le 1 ] || return 1
+  t="$(hdr_get "$f" ticket)"
+  [ -n "$t" ] || return 1
+  [ "$(progress_count "$f")" -eq 0 ] || return 1
+  first="$(body_of "$f" | awk 'NF {print; exit}')"
+  [ "$first" = "# $t: stub ($k)" ] || return 1
+  STUB_KIND="$k"
+  return 0
+}
+
 # Shared by check, set and reset-executing so they cannot disagree about the state.
 # Sets STATE, STATE_CODE, STATE_MSG (stderr text, may be empty), CUR_HASH, STORED_HASH, HASH_KIND.
 # RUNNABLE needs status approved AND an approval hash (read_plan_hash) equal to CUR_HASH. Status
@@ -126,9 +153,25 @@ compute_state() {
   # The fingerprint fields are read by the stale check, so a second line is tampering too.
   if [ "$(hdr_count "$plan" status)" -gt 1 ] || [ "$(hdr_count "$plan" plan_hash)" -gt 1 ] \
      || [ "$(hdr_count "$plan" ticket_fingerprint)" -gt 1 ] || [ "$(hdr_count "$plan" fingerprint_at)" -gt 1 ] \
-     || [ "$(hdr_count "$plan" fingerprint_source)" -gt 1 ] || [ "$(hdr_count "$plan" slice)" -gt 1 ]; then
+     || [ "$(hdr_count "$plan" fingerprint_source)" -gt 1 ] || [ "$(hdr_count "$plan" slice)" -gt 1 ] \
+     || [ "$(hdr_count "$plan" stub)" -gt 1 ]; then
     STATE=EDITED; STATE_CODE=11
     STATE_MSG="  duplicate header field — re-stamp and re-approve"
+    return 0
+  fi
+  # A stub: its stub: line decides, before status: is read (fail closed). A stub: line on a file that is
+  # not stub-shaped is tampering, never a stub.
+  if [ "$(hdr_count "$plan" stub)" -eq 1 ]; then
+    if is_stub "$plan"; then
+      case "$STUB_KIND" in
+        needs-info) STATE=NEEDS_INFO; STATE_CODE=18 ;;
+        blocked)    STATE=BLOCKED;    STATE_CODE=19 ;;
+      esac
+      STATE_MSG="  a stub, not a plan: fix the ticket in Jira; the next /asdlc:jira-run re-checks it"
+      return 0
+    fi
+    STATE=EDITED; STATE_CODE=11
+    STATE_MSG="  a stub: line on a file that is not the shape of a stub — delete the file; the next planning run writes a plan or a stub"
     return 0
   fi
   # slice picks which approved tasks run next, so a value that is not a plain number is tampering.

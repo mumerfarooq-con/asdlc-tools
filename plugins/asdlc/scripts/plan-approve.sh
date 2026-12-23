@@ -12,7 +12,9 @@
 # diff before re-approving an EDITED plan. A plan path not ending .plan.md gets no copy (a warning).
 # A symlinked plans/<ID>, or a copy that is a symbolic link or a directory, refuses the approval.
 # A copy that is not git-ignored is kept with a warning on stderr (exit 0 all the same).
-# Exit codes: 0 approved; 2 refused or bad input (also: the copy could not be written, or the plan
+# A stub (plan-state.sh stub: needs-info or blocked) is refused first, with exit 2, before validation and
+# before any copy is written, and so is any plan that checks NEEDS_INFO or BLOCKED (1.19.0).
+# Exit codes: 0 approved; 2 refused or bad input (also: a stub, the copy could not be written, or the plan
 # changed while it was being approved; the plan is not approved then); 16 no header block; 20 plan
 # INVALID (nothing written).
 set -euo pipefail
@@ -33,12 +35,18 @@ case "$plan" in
 esac
 
 [ -f "$plan" ] || die 2 "no such plan: $plan"
+# A stub is never approvable (1.19.0): checked before the plan is validated and before any copy is written.
+# NEEDS_INFO and BLOCKED are refused whatever the header says, a hand-set status included.
+compute_state
+case "$STATE" in
+  NEEDS_INFO|BLOCKED) die 2 "refusing: a stub is not a plan: fix the ticket in Jira; the next /asdlc:jira-run re-checks it ($plan is $STATE; nothing approved)" ;;
+esac
 vrc=0; do_validate || vrc=$?
 [ "$vrc" -eq 0 ] || exit 20
 compute_state
 can=0
 case "$STATE" in
-  PENDING|NEEDS_INFO|BLOCKED) can=1 ;;
+  PENDING) can=1 ;;
   # The ticket changed after approval: the plan was built from text that is gone, so it is
   # re-planned, not re-approved.
   STALE) die 2 "refusing: $plan is STALE (the ticket changed after approval) — re-plan it ('/asdlc:plan replan'), then approve the new plan" ;;
@@ -49,7 +57,7 @@ case "$STATE" in
              && [ "$(hdr_count "$plan" fingerprint_source)" -le 1 ] && slice_hdr_ok; then can=1; fi ;;
   MISSING) die 16 "no header block in $plan — run 'plan-state.sh stamp' first" ;;
 esac
-[ "$can" -eq 1 ] || die 2 "refusing: $plan is $STATE; approve needs a pending, needs-info or blocked plan, or an approved plan the human edited"
+[ "$can" -eq 1 ] || die 2 "refusing: $plan is $STATE; approve needs a pending plan, or an approved plan the human edited"
 # The copy first, then the hash, then the status. A crash after the copy leaves a copy that does not
 # match the stored hash (diff-approved refuses it); one between hash and status leaves the plan
 # EDITED or PENDING, never RUNNABLE by accident.

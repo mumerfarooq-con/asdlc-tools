@@ -1,0 +1,14 @@
+h2. 1. What's wrong
+The page crashes.
+
+h2. 2) What should happen
+It loads.
+
+h3. 3. How to reproduce (required)
+Open the page.
+
+h2. 4. Must still work
+The home page.
+
+h2. 5. Notes
+Unknown, numbered.

@@ -1,0 +1,19 @@
+h2. What's wrong
+It fails.
+
+h2. What should happen
+It works.
+
+h2. How to reproduce
+{code:sh}
+h1. run it
+h2. Must still work
+{code}
+then
+{noformat}
+h1. also text
+{noformat}
+{code}h2. one line{code}
+
+h2. Must still work
+The home page.

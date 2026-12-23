@@ -40,7 +40,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
 . "$(dirname "$0")/context-lib.sh"                 # JQ_COMMON, JQ_FACTS, comments_all, asdlc_fingerprint, snapshot
-. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_template_file/ok: the sections and the Ticket check block
+. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file, ticket_template_validate: the sections and the Ticket check block
 case "${1:-}" in fingerprint|check|transport|meta) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
 
 # The stale check must never end without a verdict: any exit that did not come through
@@ -68,11 +68,19 @@ plan_state() {  # <KEY>
   "$PS" check "plans/$1.plan.md" 2>/dev/null || true
 }
 
-# A plan that is not STALE must never be touched by a new context: refuse with status 2.
+# A plan that is not STALE must never be touched by a new context: refuse with status 2. The one
+# exception is a stub (a NEEDS_INFO or BLOCKED plan whose header has a stub: line, written by
+# plan-state.sh stub): the ticket check re-checks it on every run, so a new context is built over it
+# and the stub (and any .prev next to it) stays where it is. A plan in those states with no stub:
+# line (set by hand before 1.19.0) is still refused.
 guard_plan() {  # <KEY>
   local st; st="$(plan_state "$1")"
-  case "$st" in NONE|STALE) ;; *)
-    FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, or a STALE one." ;;
+  case "$st" in
+    NONE|STALE) ;;
+    NEEDS_INFO|BLOCKED)
+      [ -n "$("$PS" get "plans/$1.plan.md" stub 2>/dev/null || true)" ] ||
+        FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, a STALE one, or a stub." ;;
+    *) FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, or a STALE one." ;;
   esac
   PLAN_WAS="$st"
 }
@@ -83,7 +91,7 @@ check_templates() {
   local t f err
   for t in bug feature; do
     f="$(ticket_template_file "$t")" || FAIL_CODE=4 fail "ticket templates invalid: cannot find the $t template"
-    err="$(ticket_template_ok "$f" "$t" 2>&1)" || FAIL_CODE=4 fail "ticket templates invalid: $(printf '%s' "$err" | oneline) (fix .asdlc/ticket-templates/; jira-setup check)"
+    err="$(ticket_template_validate "$f" "$t")" || FAIL_CODE=4 fail "ticket templates invalid: $err (fix .asdlc/ticket-templates/; jira-setup check)"
   done
 }
 
@@ -363,7 +371,7 @@ cmd_build() {
   guard_plan "$KEY"; check_templates
   # The sections and the Ticket check: parsed from the same view, by the template of the issue type.
   local tkind tfile psrc=wiki
-  tkind="$(ticket_template_for "$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$view/issue.json")")"
+  tkind="$(ticket_kind_of "$view/issue.json")"
   tfile="$(ticket_template_file "$tkind")"
   [ "$src" != mcp ] || psrc=md
   ticket_parse "$view/issue.json" "$tfile" "$d/ticket.json" "$psrc" 2>/dev/null || FAIL_CODE=2 fail "could not read the sections of the description in $raw (malformed data)"

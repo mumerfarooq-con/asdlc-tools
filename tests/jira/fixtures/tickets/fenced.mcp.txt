@@ -1,0 +1,22 @@
+## What's wrong
+It fails.
+
+## What should happen
+It works.
+
+## How to reproduce
+```sh
+# run it
+## Must still work
+```
+then
+~~~
+# also text
+~~~
+````
+```
+# inside a longer fence
+````
+
+## Must still work
+The home page.

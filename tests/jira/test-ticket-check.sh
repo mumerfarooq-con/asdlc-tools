@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# M4b S1-6: ticket-check.sh (warn mode), offline. It reads what jira-context.sh fetch saved under
-# plans/<KEY>/raw/ (REST or MCP), prints one line of template vocabulary and writes nothing.
+# M4b S1-6 and S2-2: ticket-check.sh, offline. It reads what jira-context.sh fetch saved under
+# plans/<KEY>/raw/ (REST or MCP) and prints one line of template vocabulary. It writes only a stub and
+# plans/<KEY>/ticket-check.json (a blocked ticket, a stub that clears); a plain pass or warn writes nothing.
 . "$(dirname "$0")/helpers.sh"
 TC="$S/ticket-check.sh"
 F="$FIXTURES/tickets"
@@ -129,5 +130,163 @@ sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug
 mkdir "$SB/fakebin"; printf '#!/bin/sh\nexit 5\n' > "$SB/fakebin/awk"; chmod +x "$SB/fakebin/awk"
 OUT="$(PATH="$SB/fakebin:$PATH" "$TC" run PROJ-1 2>/dev/null)"; CODE=$?
 assert_eq "$CODE" "1" "a failing tool: exit"; assert_eq "$OUT" "" "a failing tool: no verdict"
+
+t "run: bold headings with the colon outside, numbered headings, code blocks and a leading-part heading, over REST and MCP"
+for v in rest mcp; do
+  for f in bold-colon numbered fenced; do
+    mkraw PROJ-1 $v "$F/$f.$v.txt" Bug; run "$TC" run PROJ-1
+    assert_eq "$OUT" "PLAN pass" "$f $v: verdict"
+  done
+  mkraw PROJ-1 $v "$F/fenced-hidden.$v.txt" Bug; run "$TC" run PROJ-1
+  assert_eq "$OUT" "PLAN warn 1 missing: Must still work" "fenced-hidden $v: a heading inside a code block is not a section"
+  mkraw PROJ-1 $v "$F/leading-part.$v.txt" Story; run "$TC" run PROJ-1
+  assert_eq "$OUT" "PLAN pass" "leading-part $v: What changes satisfies the either-or"
+  run "$TC" sections PROJ-1
+  assert_contains "$OUT" "What changes, per user type filled" "leading-part $v: sections names it by its canonical name"
+  assert_contains "$OUT" "other filled" "leading-part $v: a longer heading stays another section"
+done
+
+# ---- M4b S2-2 (1.19.0): the blocker check, stubs, the state file, pending and moved ----------------
+PSH="$SHARED/plan-state.sh"
+# addlink <KEY> <type> <in|out> <blocker key> [category]: put a link into the saved issue (REST or MCP raw/).
+addlink() {
+  local k="$1" ty="$2" dir="$3" bk="$4" cat="${5-}" f
+  f="$SB/plans/$k/raw/issue.json"; [ -f "$f" ] || f="$SB/plans/$k/raw/mcp-issue.json"
+  jq --arg ty "$ty" --arg d "$dir" --arg bk "$bk" --arg c "$cat" '
+    ({key: $bk, fields: {status: ({name: "Some status"} + (if $c == "" then {} else {statusCategory: {key: $c, name: "x"}} end))}}) as $o
+    | ([{type: {name: $ty, inward: "is blocked by", outward: "blocks"}} + (if $d == "in" then {inwardIssue: $o} else {outwardIssue: $o} end)]) as $l
+    | if .issues then .issues.nodes[0].fields.issuelinks += $l else .fields.issuelinks += $l end' "$f" > "$SB/l.json" && mv "$SB/l.json" "$f"
+}
+planf() { printf '%s/plans/%s.plan.md' "$SB" "$1"; }
+inode() { ls -i "$1" | awk '{print $1}'; }
+st() { "$PSH" check "$(planf "$1")" 2>/dev/null || true; }
+
+t "blocker: an unfinished blocker gives BLOCKED, a stub and a state file, no Jira request, over REST and MCP"
+for v in rest mcp; do
+  sandbox; use_fixtures basic
+  mkraw PROJ-1 $v "$F/bug-complete.$v.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 indeterminate
+  run "$TC" run PROJ-1
+  assert_eq "$CODE" "0" "$v: exit"; assert_eq "$OUT" "BLOCKED PROJ-9" "$v: verdict"; assert_eq "$ERR" "" "$v: stderr"
+  assert_eq "$(st PROJ-1)" "BLOCKED" "$v: the plan is a blocked stub"
+  assert_eq "$("$PSH" get "$(planf PROJ-1)" stub)" "blocked" "$v: stub header"
+  assert_contains "$(cat "$(planf PROJ-1)")" "Blocked by unfinished PROJ-9" "$v: the stub reason"
+  assert_eq "$(jq -c '[.v, .key, .mode, .template, .verdict, .blockers, .move, .comment]' "$SB/plans/PROJ-1/ticket-check.json")" '[1,"PROJ-1","warn","bug","blocked",["PROJ-9"],null,null]' "$v: state"
+  assert_eq "$(wc -c < "$ASDLC_FIXTURE_LOG" | tr -d ' ')" "0" "$v: no Jira request at all (no comment)"
+  assert_eq "$(ls -A "$SB/plans/PROJ-1" | grep -c 'tmp')" "0" "$v: no temp file left"
+done
+
+t "blocker: a Done blocker, Relates, Duplicate, the outward direction and an unlisted type never block"
+sandbox
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug
+addlink PROJ-1 Blocks in PROJ-2 done; addlink PROJ-1 Relates in PROJ-3 indeterminate; addlink PROJ-1 Duplicate in PROJ-4 new
+addlink PROJ-1 Cloners in PROJ-5 new; addlink PROJ-1 Blocks out PROJ-6 new
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN pass" "no blocker"
+assert_eq "$(st PROJ-1)" "MISSING" "no plan file"; [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "a pass wrote a state file"
+conf_set LINK_BLOCKER_TYPES "Blocks, Depends"; addlink PROJ-1 depends in PROJ-7 new
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-7" "a listed type blocks, trimmed and case-insensitive"
+conf_set LINK_DUPLICATE_TYPES "Duplicate"; conf_set LINK_BLOCKER_TYPES "Blocks"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Duplicate in PROJ-4 new
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN pass" "a duplicate never blocks"
+
+t "blocker: a ticket with gaps is blocked in warn and in strict; strict writes no needs-info stub"
+for m in warn strict; do
+  sandbox TICKET_CHECK_MODE=$m
+  mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; run "$TC" run PROJ-1
+  assert_contains "$OUT" "PLAN warn 3 missing" "$m: gaps, not blocked: planned with open questions"
+  assert_eq "$(st PROJ-1)" "MISSING" "$m: no stub for gaps (strict arrives in 1.20.0)"
+  [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "$m: a warn verdict wrote a state file"
+  addlink PROJ-1 Blocks in PROJ-9 new; run "$TC" run PROJ-1
+  assert_eq "$OUT" "BLOCKED PROJ-9" "$m: the blocker check runs for an incomplete ticket"
+  assert_eq "$("$PSH" get "$(planf PROJ-1)" stub)" "blocked" "$m: a blocked stub, never needs-info"
+  assert_eq "$(jq -c '[.mode, .missing]' "$SB/plans/PROJ-1/ticket-check.json")" "[\"$m\",[\"Goal\",\"What changes, per user type / Examples\",\"Must still work\"]]" "$m: state keeps the gaps"
+done
+assert_contains "$ERR" "strict arrives in 1.20.0" "strict: the note"
+
+t "re-check: still blocked keeps the stub unless the keys change; a Done blocker unstubs it"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+run "$TC" run PROJ-1; i1="$(inode "$(planf PROJ-1)")"
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "second run"; assert_eq "$(inode "$(planf PROJ-1)")" "$i1" "same keys: the stub is not rewritten"
+addlink PROJ-1 Blocks in PROJ-8 new; run "$TC" run PROJ-1
+assert_eq "$OUT" "BLOCKED PROJ-8, PROJ-9" "a new blocker"; [ "$(inode "$(planf PROJ-1)")" != "$i1" ] && ok || nok "changed keys: the stub was not rewritten"
+assert_contains "$(cat "$(planf PROJ-1)")" "PROJ-8, PROJ-9" "the stub names both"
+assert_eq "$(jq -c .blockers "$SB/plans/PROJ-1/ticket-check.json")" '["PROJ-8","PROJ-9"]' "state keys"
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 done; addlink PROJ-1 Blocks in PROJ-8 done
+run "$TC" run PROJ-1
+assert_eq "$CODE" "0" "unblocked: exit"; assert_eq "$OUT" "PLAN unblocked" "unblocked: verdict"
+assert_eq "$(st PROJ-1)" "MISSING" "the stub is gone"; assert_file "$SB/plans/PROJ-1/last-stub.md"
+assert_eq "$(jq -c '[.verdict, .blockers]' "$SB/plans/PROJ-1/ticket-check.json")" '["unblocked",[]]' "state after unblocking"
+
+t "re-check: a needs-info stub is cleared in warn mode, with a note on stderr"
+sandbox; mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story
+"$PSH" stub "$(planf PROJ-1)" needs-info "Missing: Goal" >/dev/null
+run "$TC" run PROJ-1
+assert_eq "$OUT" "PLAN cleared" "cleared"; assert_contains "$ERR" "still in Needs info in Jira" "the note"
+assert_eq "$(st PROJ-1)" "MISSING" "the stub is gone"; assert_file "$SB/plans/PROJ-1/last-stub.md"
+"$PSH" stub "$(planf PROJ-1)" needs-info "Missing: Goal" >/dev/null
+jq '.fields.status = {name: "To Do"}' plans/PROJ-1/raw/issue.json > "$SB/x.json" && mv "$SB/x.json" plans/PROJ-1/raw/issue.json
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN cleared" "cleared (ticket in another status)"; assert_not_contains "$ERR" "still in" "no note when Jira shows another status"
+"$PSH" stub "$(planf PROJ-1)" blocked "Blocked by unfinished PROJ-9" >/dev/null
+mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN unblocked" "a blocked stub whose blocker is gone"
+
+t "re-check: a needs-info stub on a blocked ticket becomes a blocked stub"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+"$PSH" stub "$(planf PROJ-1)" needs-info "x" >/dev/null
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "verdict"; assert_eq "$("$PSH" get "$(planf PROJ-1)" stub)" "blocked" "kind rewritten"
+
+t "blocker: a missing status category is read over REST when a login is ready, else it blocks (status unknown)"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "no login: blocks"; assert_contains "$(cat "$(planf PROJ-1)")" "status of PROJ-9 unknown" "reason"
+rm -f "$(planf PROJ-1)"
+mkdir -p "$SB/fx/jira/rest/api/2/issue"; export ASDLC_FIXTURES="$SB/fx" ASDLC_FIXTURE_LOG="$SB/req.log"; : > "$ASDLC_FIXTURE_LOG"
+echo '{"key":"PROJ-9","fields":{"status":{"name":"Done","statusCategory":{"key":"done"}}}}' > "$SB/fx/jira/rest/api/2/issue/PROJ-9.json"
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN pass" "REST says done"
+assert_eq "$(jq -r '"\(.method) \(.path)"' "$ASDLC_FIXTURE_LOG")" "GET /rest/api/2/issue/PROJ-9" "one read of the blocker, no write"
+echo '{"key":"PROJ-9","fields":{"status":{"name":"Doing","statusCategory":{"key":"indeterminate"}}}}' > "$SB/fx/jira/rest/api/2/issue/PROJ-9.json"
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "REST says unfinished"; assert_contains "$(cat "$(planf PROJ-1)")" "unfinished PROJ-9" "reason names it as unfinished"
+rm -f "$(planf PROJ-1)"; rm "$SB/fx/jira/rest/api/2/issue/PROJ-9.json"
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "REST failed: blocks"; assert_contains "$(cat "$(planf PROJ-1)")" "status of PROJ-9 unknown" "reason"
+unset ASDLC_FIXTURES ASDLC_FIXTURE_LOG
+
+t "stubs: refused over a plan that is not a stub (exit 2, nothing printed); another session's claim is exit 10"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+printf '# PROJ-1: plan\n\n## Changes\n### Task 1\n1. do it\n' > "$(planf PROJ-1)"; "$PSH" stamp "$(planf PROJ-1)" >/dev/null
+run "$TC" run PROJ-1; assert_eq "$CODE" "2" "pending plan: exit"; assert_eq "$OUT" "" "no verdict"; assert_contains "$ERR" "not a stub" "says why"
+rm -f "$(planf PROJ-1)"
+mkfifo "$SB/hold"; cat "$SB/hold" >/dev/null 2>&1 & HOLD=$!
+ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$HOLD" CLAUDE_CODE_SESSION_ID=hhhh-holder "$PSH" claim PROJ-1 plan >/dev/null
+CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID=aaaa-me run "$TC" run PROJ-1
+assert_eq "$CODE" "10" "claimed by another session: exit"; assert_eq "$OUT" "" "no verdict"; assert_contains "$ERR" "claimed by another session" "says so"
+[ ! -e "$(planf PROJ-1)" ] && [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "something was written under another session's claim"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+
+t "state: ids of human comments only, no ticket words, a leftover temp file is removed, a symlink is refused"
+sandbox; mkraw PROJ-1 mcp "$F/bug-complete.mcp.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+jq '(.fields.comment.comments) = [{id:"101",body:"secret human words"},{id:"102",body:"[asdlc] a pipeline comment"},{id:"103",body:"  more secret words"}]' plans/PROJ-1/raw/mcp-issue.json > "$SB/x.json" && mv "$SB/x.json" plans/PROJ-1/raw/mcp-issue.json
+touch "$SB/plans/PROJ-1/.ticket-check.json.tmp.999" "$SB/plans/PROJ-1/.ticket-check.json.tmp.1"
+run "$TC" run PROJ-1
+assert_eq "$(jq -c .seen_comment_ids "$SB/plans/PROJ-1/ticket-check.json")" '["101","103"]' "seen: human comment ids"
+assert_not_contains "$(cat "$SB/plans/PROJ-1/ticket-check.json" "$(planf PROJ-1)")" "secret" "no ticket text in the state or the stub"
+assert_eq "$(ls -A "$SB/plans/PROJ-1" | grep -c 'ticket-check.json.tmp')" "0" "leftover temp files removed by the write"
+rm -f "$SB/plans/PROJ-1/ticket-check.json"; ln -s "$SB/elsewhere.json" "$SB/plans/PROJ-1/ticket-check.json"; rm -f "$(planf PROJ-1)"
+run "$TC" run PROJ-1; assert_eq "$CODE" "2" "a symlinked state file is refused"; assert_eq "$OUT" "" "no verdict"
+[ ! -e "$SB/elsewhere.json" ] && ok || nok "wrote through the symlink"
+
+t "pending and moved: a move not done on a plan that is not a stub; moved records it"
+sandbox
+run "$TC" pending; assert_eq "$CODE" "0" "no state files: exit"; assert_eq "$OUT" "" "nothing pending"
+mkdir -p plans/PROJ-1 plans/PROJ-2 plans/PROJ-3 plans/PROJ-4
+for k in 1 2 3 4; do echo '{"v":1,"key":"PROJ-'$k'","move":{"want":"todo","done":false}}' > plans/PROJ-$k/ticket-check.json; done
+echo '{"v":1,"key":"PROJ-3","move":{"want":"needs-info","done":true}}' > plans/PROJ-3/ticket-check.json
+echo '{"v":1,"key":"PROJ-4","move":null}' > plans/PROJ-4/ticket-check.json
+"$PSH" stub "$(planf PROJ-2)" needs-info "x" >/dev/null
+run "$TC" pending; assert_eq "$OUT" "PROJ-1 :todo" "only the cleared ticket with an undone move"
+run "$TC" moved PROJ-1 :needs-info; assert_eq "$CODE" "0" "another target: exit"; run "$TC" pending; assert_eq "$OUT" "PROJ-1 :todo" "another target records nothing"
+run "$TC" moved PROJ-1 :todo; assert_eq "$CODE" "0" "moved: exit"
+assert_eq "$(jq -c .move plans/PROJ-1/ticket-check.json)" '{"want":"todo","done":true}' "recorded"
+run "$TC" pending; assert_eq "$OUT" "" "nothing pending after moved"
+run "$TC" moved PROJ-1 todo; assert_eq "$CODE" "2" "a target without the colon is refused"
+run "$TC" moved PROJ-1; assert_eq "$CODE" "2" "moved needs a target"; run "$TC" pending PROJ-1; assert_eq "$CODE" "2" "pending takes no key"
+run "$TC" moved PROJ-8 :todo; assert_eq "$CODE" "0" "no state: nothing to record"; [ ! -e plans/PROJ-8 ] && ok || nok "moved created a state"
 
 finish

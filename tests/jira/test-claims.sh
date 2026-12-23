@@ -87,6 +87,8 @@ run as_b ps_ set K1 branch feature/x; assert_eq "$CODE" "10" "set"
 run as_b ps_ stamp K1; assert_eq "$CODE" "10" "stamp"
 run as_b ps_ reset-executing K1; assert_eq "$CODE" "10" "reset-executing"
 run as_b ps_ replan K1; assert_eq "$CODE" "10" "replan"
+run as_b ps_ stub K1 needs-info "x"; assert_eq "$CODE" "10" "stub"
+run as_b ps_ unstub K1; assert_eq "$CODE" "10" "unstub"
 run env -u CLAUDE_PID ASDLC_SESSION_COMM=asdlc-no-such-process "$BASH" "$PS" log K1 1 EXECUTOR DONE "x"
 assert_eq "$CODE" "10" "log with no session at all"
 if cmp -s plans/K1.plan.md "$SB/K1.before"; then ok; else nok "the plan changed"; fi
@@ -760,6 +762,12 @@ d8_case D1 log log D1 1 EXECUTOR DONE "note"
 d8_case D1 set set D1 branch feature/d1
 d8_case D1 stamp stamp D1
 d8_case D1 replan replan D1
+# 1.19.0: stub (a rewrite over a stub: its temp file is the shim's trigger) and unstub (has_block's head).
+as_a ps_ stub D2 needs-info "r" >/dev/null
+d8_case D2 stub stub D2 blocked "r2"
+d8_case D2 unstub unstub D2
+[ ! -e plans/D2/last-stub.md ] && ok || nok "unstub: the stub was moved"
+rm -rf plans/D2 plans/D2.plan.md
 approve_plan plans/D1.plan.md
 as_a ps_ set D1 status executing >/dev/null
 d8_case D1 reset-executing reset-executing D1

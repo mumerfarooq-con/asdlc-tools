@@ -56,6 +56,22 @@ assert_contains "$ERR" "Jira returned HTTP 400"
 assert_contains "$ERR" "Field sprint does not exist"
 assert_contains "$ERR" 'JQL was: project = "PROJ"'
 
+t "M4b S2-3: strict mode also mines Needs-info tickets; warn, --any-status and --key do not"
+WARN_JQL='project = "PROJ" AND assignee = currentUser() AND status in ("To Do") ORDER BY created ASC'
+STRICT_JQL='project = "PROJ" AND assignee = currentUser() AND status in ("To Do","Needs info") ORDER BY created ASC'
+sandbox; use_fixtures basic; run "$S/jira-mine.sh"; assert_eq "$(jql)" "$WARN_JQL" "default mode is warn"
+sandbox 'TICKET_CHECK_MODE=warn'; use_fixtures basic; run "$S/jira-mine.sh"; assert_eq "$(jql)" "$WARN_JQL" "warn"
+sandbox 'TICKET_CHECK_MODE=strict'; use_fixtures basic; run "$S/jira-mine.sh"; assert_eq "$CODE" "0" "exit"; assert_eq "$(jql)" "$STRICT_JQL" "strict"
+use_fixtures basic; run "$S/jira-mine.sh" --status "Idea"; assert_contains "$(jql)" 'status in ("Idea","Needs info")' "strict with --status"
+use_fixtures basic; run "$S/jira-mine.sh" --sprint active; assert_contains "$(jql)" 'status in ("To Do","Needs info") AND sprint in openSprints()' "strict with --sprint"
+use_fixtures basic; run "$S/jira-mine.sh" --status "To Do, needs INFO"; assert_contains "$(jql)" 'status in ("To Do","needs INFO") ORDER' "already listed (any case): once"
+use_fixtures basic; run "$S/jira-mine.sh" --any-status; assert_not_contains "$(jql)" "Needs info" "--any-status unchanged"
+use_fixtures basic; run "$S/jira-mine.sh" --key proj-1; assert_eq "$(jql)" 'key in ("PROJ-1") ORDER BY created ASC' "--key unchanged"
+sandbox 'TICKET_CHECK_MODE=strict' 'STATUS_NEEDS_INFO=Waiting'; use_fixtures basic; run "$S/jira-mine.sh"
+assert_contains "$(jql)" 'status in ("To Do","Waiting")' "the configured name"
+sandbox 'TICKET_CHECK_MODE=strict' 'STATUS_DEFAULT=To Do, Idea'; use_fixtures basic; run "$S/jira-mine.sh"
+assert_contains "$(jql)" 'status in ("To Do","Idea","Needs info")' "STATUS_DEFAULT list plus Needs info"
+
 t "unknown option"
 sandbox; use_fixtures basic
 run "$S/jira-mine.sh" --bogus
@@ -100,6 +116,16 @@ run "$S/jira-mine.sh" --mcp-args OTHER --anyone --any-status --status "Idea"
 assert_eq "$(jq -r '.args.jql' <<<"$OUT")" 'project = "OTHER" ORDER BY created ASC' "positional project"
 conf_set JIRA_TRANSPORT rest; run "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "2" "JIRA_TRANSPORT=rest refuses MCP"
 run env ASDLC_JIRA_MCP_SERVER='a b' "$S/jira-mine.sh" --mcp-args; assert_eq "$CODE" "2" "bad server name"
+
+t "M4b S2-3: --mcp-args builds the same JQL as the REST search, in strict and in warn"
+for m in warn strict; do
+  sandbox "TICKET_CHECK_MODE=$m"; use_fixtures basic; run "$S/jira-mine.sh" --sprint active --status "To Do,Idea"; want="$(jql)"
+  run "$S/jira-mine.sh" --mcp-args --sprint active --status "To Do,Idea"; assert_eq "$(jq -r '.args.jql' <<<"$OUT")" "$want" "$m: MCP args equal REST JQL"
+  [ "$m" = strict ] && assert_contains "$want" '"To Do","Idea","Needs info"' "strict adds Needs info"
+done
+sandbox 'TICKET_CHECK_MODE=strict'; run "$S/jira-mine.sh" --mcp-args >/dev/null
+search_call "$(search_resp false 1)" 'project = "PROJ" AND assignee = currentUser() AND status in ("To Do","Needs info") ORDER BY created ASC'
+run "$S/jira-mine.sh" --from-mcp; assert_eq "$CODE" "0" "--from-mcp accepts the strict selection"
 
 t "--from-mcp: the same JSON as the REST path, from the captured search; the request is used once"
 sandbox; run "$S/jira-mine.sh" --mcp-args >/dev/null

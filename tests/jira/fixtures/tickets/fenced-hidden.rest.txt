@@ -1,0 +1,12 @@
+h2. What's wrong
+It fails.
+
+h2. What should happen
+It works.
+
+h2. How to reproduce
+Open the page.
+{code}
+h2. Must still work
+The home page.
+{code}
