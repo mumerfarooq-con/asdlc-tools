@@ -8,6 +8,11 @@
 #   review-record.sh last <KEY> [<PR_ID>]   prints the sha of the newest record (for that PR), or nothing
 #   review-record.sh parse-comment          reads one comment body on stdin; prints the sha if its first
 #                                           line is "[asdlc] Human review: hunks <h>, ... at <sha40>", else exit 1
+# Exit codes: 0 done (add: the record written and the comment path printed; last: the sha printed,
+# or nothing when there is no record; parse-comment: the sha printed); 1 parse-comment: the first line
+# is not a human-review record; 2 refused, nothing written: no or unknown verb, a missing argument, a
+# bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha or hunk, a symbolic link
+# in plans/<KEY> or at a record file, or run from a plan worktree whose main checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -20,7 +25,7 @@ case "${1:-}" in
     shift
     KEY="${1:-}"; PR="${2:-}"; SHA="${3:-}"; shift 3 2>/dev/null || die2 "usage: review-record.sh add <KEY> <PR_ID> <sha40> <path:start-end>..."
     asdlc_need_key "$KEY"
-    [[ $PR =~ ^[0-9]{1,18}$ ]] || die2 "PR id must be a number"
+    asdlc_pr_id_ok "$PR" || die2 "PR id must be a number (digits, no leading zero, at most 18)"
     [[ $SHA =~ $SHA_RE ]] || die2 "sha must be 40 lowercase hex characters"
     [ $# -gt 0 ] || die2 "give at least one hunk (path:start-end)"
     for h in "$@"; do asdlc_valid_hunk "$h" || die2 "bad hunk '$(printf '%s' "$h" | tr -cd '[:print:]')': want path:start-end, a relative path with no '..', no leading '-', no spaces or commas"; done
@@ -37,7 +42,7 @@ case "${1:-}" in
   last)
     KEY="${2:-}"; PR="${3:-}"
     asdlc_need_key "$KEY"
-    [ -z "$PR" ] || [[ $PR =~ ^[0-9]{1,18}$ ]] || die2 "PR id must be a number"
+    [ -z "$PR" ] || asdlc_pr_id_ok "$PR" || die2 "PR id must be a number (digits, no leading zero, at most 18)"
     D="$(asdlc_need_dir "$KEY")"
     [ -f "$D/human-review.jsonl" ] || exit 0
     # Newest = last line. Lines that don't parse, or lack a 40-hex sha, are skipped.

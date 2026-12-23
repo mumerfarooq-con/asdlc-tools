@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 # Plan worktrees (parallel builds, D-P1, D-P2, D-P12): the tree of a plan, the worktree steps of
-# run-state.sh start-branch, tree-path and tree-status, stage's path rules and git add, the drift
-# check's fingerprint (main-status), the worktree half of run-state.sh gc, and the links cleanup-plan
-# removes. Sourced by jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.16.0, to
-# keep that script readable: the verbs, their output and their exit codes are unchanged, and run-state.sh's
-# header stays their specification ("Plan worktrees", tree-path, main-status, stage, gc, cleanup-plan).
+# run-state.sh start-branch, tree-path and tree-status, stage's path rules and git add, and the drift
+# check's fingerprint (main-status). Sourced by jira/scripts/run-state.sh, never run. It moved out of
+# run-state.sh in 1.16.0, to keep that script readable: the verbs, their output and their exit codes are
+# unchanged, and run-state.sh's header stays their specification ("Plan worktrees", tree-path,
+# main-status, stage). The worktree half of gc and the links cleanup-plan removes moved on to gc-lib.sh
+# in 1.17.0, with gc and cleanup-plan themselves.
 # The sourcing script owns the shell options and has already sourced jira/scripts/lib.sh (the config:
 # TARGET_BRANCH, ACCESS_RULES_PATH, WORKTREE_LINKS; worktree-lib.sh's asdlc_linked_worktree and
 # asdlc_worktree_list) and plan-lib.sh (die, re_ok, has_eol, sha), and set PS to plan-state.sh. This
@@ -20,8 +21,8 @@
 # passes start-branch's WORKTREE line to write --tree, so the two agree for every build it starts.
 # They can differ (a worktree moved by hand, or a write that was refused and so recorded no tree):
 # then tree-path, tree-status and stage still follow tree_of_plan, and test-env.sh follows the
-# record, because the file is where it was written. Nothing here reads the claim's tree, and gc finds
-# plan worktrees from git's worktree list, never from a record.
+# record, because the file is where it was written. Nothing here reads the claim's tree (and gc, in
+# gc-lib.sh, finds plan worktrees from git's worktree list, never from a record).
 #
 # Functions (each documented where it is defined):
 #   arguments and branches  plan_arg, check_branch_name, recorded_branch_ok, plan_slice, slugify
@@ -31,13 +32,19 @@
 #   the verbs               tree_of_plan, tree_start_branch, tree_path_print, tree_status_print,
 #                           tree_main_status, stage_paths_ok, tree_stage
 #   stage's path rules      stage_path_ok, stage_path_in
-#   gc                      tree_wt_each, tree_wt_judge, tree_branch_map, tree_merged
-#   cleanup-plan            tree_links_judge, tree_links_remove
 #
 # LEGACY(1.13/1.14): the migration in tree_start_branch (a plan whose branch is checked out in the main
 # checkout), legacy mode (tree_of_plan's tp_legacy, wt_print's third line, tree-path's LEGACY line,
 # stage's suffix) and wt_move_out_ok exist only for plans started under asdlc 1.13 or 1.14. Remove
 # them in 2.0, or once no 1.13 or 1.14 plan can still be in flight.
+#
+# Exit codes: a sourced library, so its codes are run-state.sh's, and run-state.sh's header is the
+# specification of what each means for start-branch, tree-path, tree-status, main-status and stage. The
+# literal codes here: 0 start-branch done (wt_done, and legacy mode's resume, exit 0 once the lines are
+# printed); 1 a git step failed, or (tree_of_plan) the plan has no worktree now; 2 refused or bad input,
+# and loading this file without what it needs; 12 the plan's worktree has uncommitted changes on another
+# branch; 13 the branch exists but the plan did not record it; 14 the recorded branch is gone; 15 progress
+# logged but no branch recorded; 20 a worktree is in the way.
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! declare -F has_eol >/dev/null 2>&1 \
    || ! declare -F sha >/dev/null 2>&1 || ! declare -F asdlc_worktree_list >/dev/null 2>&1 || [ -z "${PS:-}" ]; then
   echo "tree-lib.sh: source jira/scripts/lib.sh and plan-lib.sh first, and set PS to plan-state.sh" >&2
@@ -484,131 +491,4 @@ tree_stage() {  # <path>...
   done
   GIT_LITERAL_PATHSPECS=1 git -C "$tp_tree" add -- "$@" || die 1 "git add failed in $tp_tree; see above"
   echo "staged $# path(s) in $tp_tree${tp_legacy:+ (legacy: the main checkout)}"   # LEGACY(1.13/1.14): the suffix
-}
-
-# ---- gc: the plan worktrees (run-state.sh gc) --------------------------------------------------------
-# tree_wt_each <fn>: calls "<fn> <path> <ref>" (stdin from /dev/null) for every plan worktree: a worktree
-# git lists for this repository whose directory exists and whose path, symlinks resolved, is
-# <MAIN>/.worktrees/<one segment>. <ref> is its branch ref (refs/heads/<name>) or - (detached). wt_main
-# first. A worktree anywhere else (the main checkout, a worktree a human made elsewhere) is never
-# passed, and a symbolic link at <MAIN>/.worktrees passes none. A non-zero status from <fn> stops the
-# walk and is returned. Dies 1 when git cannot list the worktrees.
-tree_wt_each() {
-  local fn="$1" list p r q id rc
-  [ ! -L "$MAIN/.worktrees" ] && [ -d "$MAIN/.worktrees" ] || return 0
-  list="$(asdlc_worktree_list "$MAIN")" || die 1 "could not list the worktrees of $MAIN (git worktree list)"
-  while IFS=$'\t' read -r p r; do
-    [ -n "$p" ] && [ -d "$p" ] || continue
-    q="$(cd "$p" 2>/dev/null && pwd -P)" || continue
-    case "$q" in "$MAIN/.worktrees/"?*) ;; *) continue ;; esac
-    id="${q#"$MAIN/.worktrees/"}"
-    case "$id" in */*) continue ;; esac
-    if has_eol "$q" || ! re_ok "$q" '^[^[:cntrl:]]+$'; then continue; fi
-    rc=0; "$fn" "$q" "$r" </dev/null || rc=$?
-    [ "$rc" -eq 0 ] || return "$rc"
-  done <<EOF
-$list
-EOF
-  return 0
-}
-# Every plan's recorded branch, once per process: TREE_BMAP, one "<branch><TAB><plan path>" line each.
-tree_branch_map() {
-  local f b
-  [ "${TREE_BMAP_SET:-0}" = 1 ] && return 0
-  TREE_BMAP=""
-  for f in "${PLANS:-./plans}"/*.plan.md; do
-    [ -f "$f" ] || continue
-    b="$("$PS" get "$f" branch 2>/dev/null </dev/null || true)"
-    [ -n "$b" ] || continue
-    TREE_BMAP="$TREE_BMAP$b"$'\t'"$f"$'\n'
-  done
-  TREE_BMAP_SET=1
-}
-# Whether refs/heads/<branch> is contained in origin/<TARGET_BRANCH> as this checkout last fetched it (no
-# fetch: gc is read-only). A squash merge is not seen as merged; /asdlc:merged cleans those plans up.
-tree_merged() {  # <branch>
-  case "${TARGET_BRANCH:-}" in ''|-*) return 1 ;; esac
-  git check-ref-format --branch "$TARGET_BRANCH" >/dev/null 2>&1 || return 1
-  git -C "$MAIN" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH^{commit}" >/dev/null 2>&1 || return 1
-  git -C "$MAIN" merge-base --is-ancestor "refs/heads/$1" "refs/remotes/origin/$TARGET_BRANCH" 2>/dev/null
-}
-# One plan worktree, judged for gc. Sets TJ_BRANCH (empty when detached), TJ_PLAN (the plan that records
-# that branch, or empty), TJ_ORPHAN=1 when no plan records its branch, or its plan is done and the
-# branch is merged into origin/<TARGET_BRANCH> (TJ_WHY says which), and TJ_DIRTY=1 when git status in
-# it lists anything (modified, staged or untracked files; ignored ones do not count), or fails.
-# Read-only: git status runs with --no-optional-locks.
-tree_wt_judge() {  # <path> <ref>
-  local p="$1" r="$2" st
-  TJ_BRANCH=""; TJ_PLAN=""; TJ_ORPHAN=0; TJ_DIRTY=0; TJ_WHY=""
-  case "$r" in refs/heads/?*) TJ_BRANCH="${r#refs/heads/}" ;; esac
-  if [ -n "$TJ_BRANCH" ]; then
-    tree_branch_map
-    TJ_PLAN="$(printf '%s' "$TREE_BMAP" | awk -F '\t' -v b="$TJ_BRANCH" '!found && $1 == b {print $2; found=1}')"
-  fi
-  if [ -z "$TJ_PLAN" ]; then
-    TJ_ORPHAN=1; TJ_WHY="no plan records its branch"
-  elif [ "$("$PS" get "$TJ_PLAN" status 2>/dev/null </dev/null || true)" = done ] && tree_merged "$TJ_BRANCH"; then
-    TJ_ORPHAN=1; TJ_WHY="its plan is done and its branch is merged into origin/$TARGET_BRANCH"
-  fi
-  if ! st="$(git --no-optional-locks -C "$p" status --porcelain --untracked-files=normal 2>/dev/null)" || [ -n "$st" ]; then
-    TJ_DIRTY=1
-  fi
-  return 0
-}
-
-# ---- cleanup-plan: a plan worktree's links (run-state.sh cleanup-plan) -------------------------------
-# tree_links_judge <wt>: what is at each WORKTREE_LINKS path in the plan worktree <wt>. wt_main first.
-#   TREE_LINKS       the paths that are exactly the link start-branch made (wt_link_one): a symbolic link
-#                    whose text is <MAIN>/<path>, not tracked by git in <wt>, with no symbolic link or file
-#                    among its parents in <wt>. One repo-relative path per line. Only these are ever removed.
-#   TREE_LINK_FILES  the paths where <wt> holds a real file or directory instead (not a symbolic link, not
-#                    tracked): something a human put there, which may have no other copy. One per line.
-# A symbolic link to anything else is in neither list (it is left alone; git worktree remove removes the
-# link, never what it points at). The paths come from the config's text (WORKTREE_LINKS split at commas
-# and spaces, one trailing / dropped), not from asdlc_worktree_links_check, so a path since removed from
-# the main checkout is still found. A path outside [A-Za-z0-9._@+/-], absolute, starting with '-', or with
-# an empty, '.' or '..' segment is skipped. Read-only.
-tree_links_judge() {  # <wt>
-  local wt="$1" rel cur rest seg bad
-  TREE_LINKS=""; TREE_LINK_FILES=""
-  while IFS= read -r rel; do
-    rel="${rel%/}"
-    [ -n "$rel" ] || continue
-    re_ok "$rel" '^[A-Za-z0-9._@+/-]+$' || continue
-    case "$rel" in -*) continue ;; esac
-    case "/$rel/" in *//*|*/./*|*/../*) continue ;; esac
-    case $'\n'"$TREE_LINKS$TREE_LINK_FILES" in *$'\n'"$rel"$'\n'*) continue ;; esac
-    cur="$wt"; rest=""; bad=0
-    case "$rel" in */*) rest="${rel%/*}" ;; esac
-    while [ -n "$rest" ]; do
-      seg="${rest%%/*}"
-      if [ "$seg" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
-      cur="$cur/$seg"
-      if [ -L "$cur" ] || { [ -e "$cur" ] && [ ! -d "$cur" ]; }; then bad=1; break; fi
-    done
-    [ "$bad" = 0 ] || continue
-    [ -e "$wt/$rel" ] || [ -L "$wt/$rel" ] || continue
-    [ -z "$(git -C "$wt" ls-files -- ":(literal)$rel" 2>/dev/null)" ] || continue
-    if [ -L "$wt/$rel" ]; then
-      if [ "$(readlink "$wt/$rel")" = "$MAIN/$rel" ]; then TREE_LINKS="$TREE_LINKS$rel"$'\n'; fi
-    else
-      TREE_LINK_FILES="$TREE_LINK_FILES$rel"$'\n'
-    fi
-  done < <(printf '%s\n' "${WORKTREE_LINKS:-}" | LC_ALL=C tr ', \t' '\n\n\n')
-  return 0
-}
-# tree_links_remove <wt>: removes each path tree_links_judge put in TREE_LINKS, checked again first (still
-# a symbolic link to <MAIN>/<path>): rm of the link itself, never of what it points at. Prints
-# "removed link <wt>/<path>" for each.
-tree_links_remove() {  # <wt>
-  local wt="$1" rel
-  while IFS= read -r rel; do
-    [ -n "$rel" ] || continue
-    [ -L "$wt/$rel" ] && [ "$(readlink "$wt/$rel")" = "$MAIN/$rel" ] || continue
-    rm -f -- "$wt/$rel"
-    echo "removed link $wt/$rel"
-  done <<EOT
-$TREE_LINKS
-EOT
-  return 0
 }

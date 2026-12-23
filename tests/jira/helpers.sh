@@ -72,6 +72,24 @@ use_fixtures() {  # <set name>
 # The requests log as a JSON array.
 requests() { jq -s '.' "$ASDLC_FIXTURE_LOG"; }
 
+# What plan-approve.sh writes, without its checks (most test plans are not complete plans, so the
+# script itself would refuse them): the approval hash of the approved part, computed here on its own
+# (sha256 of "asdlc-plan-v2\n" + the part above the progress line; the whole body when there is no
+# line), as approved-sha256:<hex>, then the status (default approved). Since 1.17.0 a hand edit of
+# the status line no longer approves a stamped plan (stamp's hash is of another kind), so a test that
+# needs an approved plan, or one that moved on from approved (executing, waiting...), uses this.
+approve_plan() {  # <plan> [status]
+  local f="$1" s="${2:-approved}" h
+  h="$(awk 'NR == 1 && /^<!-- (asdlc|jira-run:approval)[ \t]*$/ {inb = 1; next} inb && /^-->[ \t]*$/ {inb = 0; next} !inb' "$f" |
+       awk '/^[ \t]*<!--[ \t]*asdlc:progress[ \t]*-->[ \t\r]*$/ {n++} {L[NR] = $0} END {
+              if (n) printf "asdlc-plan-v2\n"
+              for (i = 1; i <= NR; i++) { if (L[i] ~ /^[ \t]*<!--[ \t]*asdlc:progress[ \t]*-->[ \t\r]*$/) break; print L[i] } }' |
+       shasum -a 256 | awk '{print $1}')"
+  H="approved-sha256:$h" ST="$s" awk 'NR == 1 {inb = 1} inb && /^-->[ \t]*$/ {inb = 0}
+    inb && /^plan_hash:/ {print "plan_hash: " ENVIRON["H"]; next}
+    inb && /^status:/ {print "status: " ENVIRON["ST"]; next} {print}' "$f" > "$f.approve-tmp" && mv "$f.approve-tmp" "$f"
+}
+
 # Run a command, capturing stdout, stderr and exit code into OUT, ERR, CODE.
 run() {
   local o e; o="$(mktemp)"; e="$(mktemp)"

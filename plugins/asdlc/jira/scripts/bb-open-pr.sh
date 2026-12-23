@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Open a Bitbucket PR from <source-branch> into the target branch. Prints: "<pr_id> <pr_url>"
+# (the id as asdlc_pr_id_ok takes it, the URL https://; an answer without them exits 1)
 # Usage: bb-open-pr.sh [--description-file <path>] <source-branch> <title> [dest-branch]
 #        (dest defaults to TARGET_BRANCH; the flag may stand anywhere among the arguments)
 # --description-file reads the PR description from a regular file under plans/ (no symlinks, not empty, at
@@ -14,6 +15,16 @@
 #   names the same source branch, from the same session)
 # Auth: BB_AUTH=bearer (default; workspace/repo access tokens and user API tokens)
 #       or BB_AUTH=basic with BITBUCKET_EMAIL, for personal API tokens Bearer rejects.
+# Exit codes: 0 the PR opened and "<pr_id> <pr_url>" printed (REST, --from-mcp), or the request opened
+# and its call printed (--mcp-args); 1 a setup problem (no config, BB_WORKSPACE or BB_REPO unset or
+# refused, BITBUCKET_TOKEN unset, or BITBUCKET_EMAIL with BB_AUTH=basic), no source branch or title, no
+# dest branch and TARGET_BRANCH empty, Bitbucket refused the call, its answer has no usable PR id or
+# https:// URL (the PR may be open: check before opening another), the MCP request could not be
+# written, or (--from-mcp) no valid capture, or BB_TRANSPORT is not mcp; 2 refused before any request:
+# a bad --description-file, --description-file with --from-mcp, no branch given to --from-mcp, a branch
+# that gives no slot name, BB_TRANSPORT not rest (REST) or not mcp (--mcp-args) or not valid, no Claude
+# Code session, an MCP server or profile that is not usable, or run from a plan worktree whose main
+# checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -65,4 +76,11 @@ body=$(jq -n --arg t "$TITLE" --arg s "$SRC" --arg d "$DEST" --arg desc "$DESC" 
 
 resp=$(asdlc_send_json bb POST "/repositories/${BB_WORKSPACE}/${BB_REPO}/pullrequests" "$body")
 
-echo "$(jq -r '.id' <<<"$resp") $(jq -r '.links.html.href' <<<"$resp")"
+# The id is printed only when it is one the other scripts take (asdlc_pr_id_ok, as the capture hook
+# checks the MCP answer), and the URL only when it is https:// with no whitespace.
+pid="$(jq -r '.id // empty | tostring' <<<"$resp" 2>/dev/null)" || pid=""
+purl="$(jq -r '.links.html.href // empty | strings' <<<"$resp" 2>/dev/null)" || purl=""
+if ! asdlc_pr_id_ok "$pid" || ! [[ $purl =~ ^https://[^[:space:]]+$ ]]; then
+  asdlc_die "Bitbucket answered without a usable PR id and URL; the PR may be open: check the repo's pull requests before opening another"
+fi
+echo "$pid $purl"

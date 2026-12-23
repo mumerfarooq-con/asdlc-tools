@@ -50,7 +50,7 @@ assert_contains "$(cat plans/PROJ-1/context.md)" "# PROJ-1:" "context.md built"
 t "contract: check over MCP is FRESH on the same ticket and STALE after the hook stores a changed one"
 printf '# PROJ-1: plan\n\n## Changes\n1. do it\n' > plans/PROJ-1.plan.md
 "$PS" stamp plans/PROJ-1.plan.md >/dev/null
-sed "1,/^-->/s/^status: .*/status: approved/" plans/PROJ-1.plan.md > plans/PROJ-1.plan.md.t && mv plans/PROJ-1.plan.md.t plans/PROJ-1.plan.md
+approve_plan plans/PROJ-1.plan.md
 assert_eq "$("$PS" get plans/PROJ-1.plan.md fingerprint_source)" "mcp" "an mcp plan"
 run "$JC" mcp-request PROJ-1 --for check; CALL="$OUT"
 hook_call "$CALL" "$(cat "$MCPFX/issue.response.json")"; captured "check capture"

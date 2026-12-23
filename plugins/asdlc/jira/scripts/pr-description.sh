@@ -13,8 +13,10 @@
 #   titles, then the git shortstat), "## How it was tested" (the last TEST PASS note per task from the
 #   Progress log), "## Review", and a footer. At most 8192 bytes: when over, the test notes are cut
 #   first (to 120 bytes), then the Goal. At most 30 task lines (then "...and <n> more").
-# Exit: 2 = refusal (bad arguments or ref, no stamped plan, no Goal, a secret-like string, a symlink),
-#   1 = git failure. A failed run leaves no file: it writes a temp file, then moves it.
+# Exit codes: 0 written (prints the line above); 2 refused (bad arguments or ref, no merge base, no
+#   stamped plan, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, over 8192
+#   bytes, or called from a plan worktree whose main checkout it cannot enter); 1 git diff failed.
+#   A failed run leaves no file: it writes a temp file, then moves it.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -97,7 +99,7 @@ slice_info || die2 "the plan's slice header or PR slices section is invalid"
 
 ASDLC_CONF_OPTIONAL=1 asdlc_load_conf   # no config: no link, never an error
 link=""
-if [ -n "$JIRA_BASE_URL" ] && ( asdlc_check_jira_url "$JIRA_BASE_URL" ) 2>/dev/null; then
+if [ -n "$JIRA_BASE_URL" ] && asdlc_jira_url_ok "$JIRA_BASE_URL" 2>/dev/null; then
   link="$JIRA_BASE_URL/browse/$KEY"
 fi
 

@@ -3,6 +3,8 @@
 # Usage: jira-conf.sh          # every key as KEY=value
 #        jira-conf.sh <KEY>    # one value, nothing else (for use in commands)
 # Never prints tokens: they live in env vars, not in the config.
+# Exit codes: 0 printed; 1 an unknown key, no config, or --fixtures/--conf without a value or naming
+# no directory; 2 called from a plan worktree whose main checkout it cannot enter.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

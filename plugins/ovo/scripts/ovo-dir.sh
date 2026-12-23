@@ -6,7 +6,10 @@
 #   ovo-dir.sh <kind> --new [<name>]   a fresh <kind>/<slug>-<UTC yyyymmddHHMM>, where <slug> comes
 #                                      from <name> (default: the current branch); -2, -3... if taken
 # Refuses a symlinked .ovo, .ovo/.gitignore or any part of <sub>, and anything outside a git
-# work tree. Exit: 0 printed; 2 refused or bad input.
+# work tree.
+# Exit codes: 0 printed; 2 refused or bad input (usage, outside a git work tree, a bad part, a
+# symbolic link or a non-directory in the way, the path too long, 99 runs of one name); 1 the OS
+# refused a mkdir or the .gitignore write.
 set -euo pipefail
 export LC_ALL=C
 

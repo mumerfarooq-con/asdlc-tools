@@ -11,8 +11,10 @@
 # wrapper owns the config, the plans/<ID>/ paths, the root-only excludes and the template copy.
 # Uses ripgrep when a real rg binary is on PATH, else grep; ASDLC_IMPACT_NO_RG=1 forces grep.
 # Both give the same output for the same tree. ASDLC_IMPACT_NOW overrides the timestamp (tests).
-# Exit: 0 written; 2 bad input or refused (bad term, no terms, third pass, plugin template missing)
-# or a failed search (nothing written).
+# Exit codes: 0 written; 2 bad input or refused (usage, a bad ID, no terms.txt, bad term, no terms,
+# third pass, plugin template missing, or called from a plan worktree whose main checkout it cannot
+# enter) or a failed search (nothing written): impact-core.sh's code is passed on. 1 only when
+# --conf or --fixtures has no value, or --fixtures names no directory (lib.sh).
 set -euo pipefail
 export LC_ALL=C
 

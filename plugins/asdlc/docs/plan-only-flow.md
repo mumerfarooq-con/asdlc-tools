@@ -44,9 +44,10 @@ in step 5; every other change to it is the planner's.
 7. Run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <ID>` and show the result. INVALID is
    expected while open questions remain; it is not an error here.
 8. Stamp it: `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp ./plans/<ID>.plan.md <ID>`
-   (writes the header block, `status: pending` plus a hash of the plan, and adds an empty Progress
-   section after a `<!-- asdlc:progress -->` line. The hash covers only what's above that line, so
-   what a run logs there never voids the approval. Stamp adds that line itself and refuses a plan
+   (writes the header block, `status: pending` plus a stamp hash of the plan, and adds an empty Progress
+   section after a `<!-- asdlc:progress -->` line. Hashes cover only what's above that line, so
+   what a run logs there never voids the approval. The stamp hash is not an approval: only
+   `/asdlc:plan approve` writes the approval hash, and editing the `status:` line approves nothing. Stamp adds that line itself and refuses a plan
    that already contains one, so the plan must not have it). Exit 10 → another Claude Code session holds this plan's
    claim (it names the holder): report it and STOP; nothing was stamped.
 9. **Approval stop:** tell the user the plan is written and awaiting their approval, and what to do:

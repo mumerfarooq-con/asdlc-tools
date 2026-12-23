@@ -760,7 +760,7 @@ d8_case D1 log log D1 1 EXECUTOR DONE "note"
 d8_case D1 set set D1 branch feature/d1
 d8_case D1 stamp stamp D1
 d8_case D1 replan replan D1
-sed "1,/^-->/s/^status: .*/status: approved/" plans/D1.plan.md > "$SB/d1.t" && mv "$SB/d1.t" plans/D1.plan.md
+approve_plan plans/D1.plan.md
 as_a ps_ set D1 status executing >/dev/null
 d8_case D1 reset-executing reset-executing D1
 run shimmed log D1 1 EXECUTOR DONE "no grab armed"; assert_eq "$CODE" "0" "with nothing armed the shimmed writer writes"

@@ -15,6 +15,13 @@
 #   The request is the calling session's own (plans/.mcp/search/<session>/), so two sessions can search
 #   at once; outside a Claude Code session (no CLAUDE_CODE_SESSION_ID, no claude process) both refuse.
 # Shared options: --conf <file> | --fixtures <dir>
+# Exit codes: 0 the list was printed (--mcp-args: the call). 1 a setup or read problem: no config,
+#   JIRA_BASE_URL unset or refused (not https://<host>, a host not allowed), no project key, the
+#   search failed (REST); --mcp-args: the request could not be written (a symbolic link in its path
+#   included); --from-mcp: no open request, a different selection, or no valid capture.
+#   2 refused: an unknown option, no Claude Code session (--mcp-args, --from-mcp), JIRA_TRANSPORT
+#   rest or not valid, a bad ASDLC_JIRA_MCP_SERVER (--mcp-args), or called from a plan worktree
+#   whose main checkout it cannot enter.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -22,8 +29,7 @@ asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 MCP=""
 for a in "$@"; do case "$a" in --mcp-args) MCP=args ;; --from-mcp) MCP=from ;; esac; done
 if [ -n "$MCP" ]; then
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
+  asdlc_need_jira_base
   case "${JIRA_TRANSPORT:-auto}" in auto|mcp) ;; rest) echo "JIRA_TRANSPORT=rest: refusing to search over MCP" >&2; exit 2 ;;
     *) echo "JIRA_TRANSPORT must be auto, mcp or rest" >&2; exit 2 ;; esac
 else

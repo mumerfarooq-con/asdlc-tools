@@ -25,7 +25,7 @@ mkplan() {  # <KEY> <ntasks> <slices block or "">
   } > "plans/$k.plan.md"
 }
 stamped() { mkplan "$@"; "$PS" stamp "plans/$1.plan.md" >/dev/null; }
-approved() { stamped "$@"; human_status "plans/$1.plan.md" approved; }
+approved() { stamped "$@"; approve_plan "plans/$1.plan.md"; }
 ROWS3='| 1 | 1 | migration |
 | 2 | 2 | behaviour |
 | 3 | 3 | follow-up |'
@@ -292,8 +292,18 @@ sed 's/^- Goal: do step 2$/- Goal: do something else/' plans/PROJ-1.plan.md > pl
 cp plans/PROJ-1.plan.md "$SB/before"
 run "$RS" next-slice plans/PROJ-1.plan.md
 assert_eq "$CODE" "11" "exit"; assert_contains "$ERR" "re-stamp and have a human re-approve" "advice"
+assert_contains "$ERR" "the approved part of the plan changed since it was approved" "an approved plan that changed: still 'changed'"
 assert_same plans/PROJ-1.plan.md "$SB/before" "plan"; assert_eq "$(requests | jq -r 'length')" "0" "no request"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md status)" "waiting" "still waiting"
+
+t "1.17.0: next-slice says a waiting plan over a stamp hash was never approved (11), not that it changed"
+git_box; pr_state MERGED
+stamped PROJ-1 3 "$ROWS3"; human_status plans/PROJ-1.plan.md waiting; "$PS" set PROJ-1 pr "$URL" >/dev/null
+cp plans/PROJ-1.plan.md "$SB/before"
+run "$RS" next-slice plans/PROJ-1.plan.md
+assert_eq "$CODE" "11" "exit"; assert_contains "$ERR" "was never approved with /asdlc:plan approve" "says never approved"
+assert_not_contains "$ERR" "approved part of the plan changed" "not 'changed'"
+assert_same plans/PROJ-1.plan.md "$SB/before" "plan"; assert_eq "$(requests | jq -r 'length')" "0" "no request"
 
 t "next-slice: refuses anything but a waiting plan with a later slice and a Bitbucket PR; no request"
 git_box; pr_state MERGED
@@ -439,10 +449,13 @@ sandbox
 pid() { ( set +e; . "$S/lib.sh"; BB_WORKSPACE=acme; BB_REPO=widgets; asdlc_pr_id_from_url "$1"; echo "/$?" ); }
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/7)" "7/0" "good URL"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/7/)" "7/0" "trailing slash"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/007)" "7/0" "leading zeros read as decimal"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/007)" "/1" "1.17.0: a leading zero is refused, not read as 7"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/0)" "/1" "1.17.0: PR 0 is refused"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/000000000)" "/1" "1.17.0: all zeros are refused"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/123456789012345678)" "123456789012345678/0" "1.17.0: 18 digits, as bb-pr-comment.sh takes"
 assert_eq "$(pid https://bitbucket.org/acme/other/pull-requests/7)" "/1" "another repo"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/abc)" "/1" "non-numeric id"
-assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/1234567890)" "/1" "over the 9-digit cap"
+assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/1234567890123456789)" "/1" "over the 18-digit cap"
 assert_eq "$(pid https://bitbucket.org/acme/widgets/pull-requests/)" "/1" "no id"
 assert_eq "$(pid https://github.com/acme/widgets/pull/7)" "/1" "not bitbucket"
 

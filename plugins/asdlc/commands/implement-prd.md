@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
 argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed] [--tree <abs path>]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(git status:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -34,8 +34,12 @@ the command with `--pipeline` themselves.
    `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate <plan>`.
    - `check` prints `RUNNABLE` AND `validate` prints `VALID` → go to step 2.
    - Anything else → report it and STOP. `check` can print `PENDING` `EDITED` `STALE` `NEEDS_INFO`
-     `BLOCKED` `EXECUTING` `WAITING` `DONE` `FAILED` `SKIP` `MISSING`. `PENDING` means nobody approved the plan yet:
-     say "approve it with `/asdlc:plan approve <ID>`, then run this again". `WAITING` means an earlier slice's PR is still open: after it
+     `BLOCKED` `EXECUTING` `WAITING` `DONE` `FAILED` `SKIP` `MISSING`. `PENDING` means nobody approved the plan yet
+     (also when its `status:` line says approved but `/asdlc:plan approve` never ran; `check` says so on stderr: relay it):
+     say "approve it with `/asdlc:plan approve <ID>`, then run this again". `EDITED` means the plan was approved and then
+     edited: run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved <plan>` and show me its whole output in a `diff`
+     code block (exit 2: relay why there is no diff, and say to read the whole plan), then say "re-approve it with
+     `/asdlc:plan approve <ID>` (it shows this diff again before you confirm), then run this again". `WAITING` means an earlier slice's PR is still open: after it
      merges, `run-state.sh next-slice <plan>` (or `/asdlc:jira-run`) moves the plan to its next slice. On `INVALID`, relay the problems and say
      the plan was written before 1.3.0 or is incomplete, and must be re-planned (`/asdlc:plan replan <ID>`,
      then `/asdlc:implement-prd <prd>`). On `EXECUTING`, also run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed <plan>`:

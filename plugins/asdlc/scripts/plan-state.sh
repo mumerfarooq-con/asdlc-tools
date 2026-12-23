@@ -3,8 +3,9 @@
 # --execute, /asdlc:jira-run). Header block (HTML comment) at the TOP of ./plans/<ID>.plan.md:
 #   <!-- asdlc
 #   ticket: PROJ-142
-#   status: pending          # you change this to: approved
-#   plan_hash: sha256:<hex>  # tool-stamped over the plan body — do not edit
+#   status: pending          # /asdlc:plan approve (plan-approve.sh) changes it to approved; never by hand
+#   plan_hash: stamped-sha256:<hex>   # stamp's hash; plan-approve.sh replaces it with approved-sha256:<hex>
+#                            #   (kinds in plan-lib.sh, read_plan_hash) — do not edit
 #   ticket_fingerprint: sha256:<hex>   # Jira plans only: copied by stamp from plans/<ID>/fingerprint
 #   fingerprint_at: <iso8601>          #   (written by jira-context.sh build); outside plan_hash,
 #   fingerprint_source: rest           #   like branch; set refuses all three
@@ -29,6 +30,7 @@
 #   plan-state.sh reset-executing <plan>     # crashed run: executing -> approved, only if the body is unchanged
 #   plan-state.sh get   <plan> <field>
 #   plan-state.sh validate <plan>            # VALID|INVALID: is the approved part a complete plan?
+#   plan-state.sh diff-approved <plan>       # read-only: unified diff of the approved part as last approved vs now
 #   plan-state.sh replan   <plan>            # move the plan to <ID>.plan.prev.md (not while executing)
 #   plan-state.sh progress <plan>            # latest Progress entry per task, ordered by task
 #   plan-state.sh slice    <plan>            # SLICE <k>/<n> tasks <1,2|all>: the slice that runs next (read-only)
@@ -36,6 +38,8 @@
 #   plan-state.sh report-id <plan>           # <KEY>, or <KEY>-s<k> on slice k > 1: names plans/pr-review-<id>.md (read-only; 16 = no header)
 #   plan-state.sh find-branch <branch>       # print the one ./plans/*.plan.md whose branch header equals <branch> (read-only; 1 = none, 2 = two plans claim it or a bad branch, 3 = none found and run from a linked worktree)
 #   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits, 3 included)
+#                                          # <id> follows the one PR id rule (asdlc_pr_id_ok, review-lib.sh): digits, no leading
+#                                          # zero, at most 18, else exit 2; a pr URL whose id is not in that form (/007) never matches
 #                                          # from a linked git worktree both also search the main checkout's plans/ and print an absolute path;
 #                                          # a plan present in both (a tracked plans/) counts once, as the main checkout's copy
 #   plan-state.sh claim <plan> build|plan    # take this session's claim on the plan (see Claims below)
@@ -90,6 +94,19 @@
 # line it is EDITED, because the line is never hashed the legacy way again. A progress line is
 # any line matching: optional blanks, <!--, asdlc:progress, -->, optional blanks or CR.
 # Re-stamping is a new approval and a new run, so it empties the log.
+# stamp's own hash is of another kind (stamped-sha256:, a different domain; plan-lib.sh read_plan_hash):
+# it records what was stamped but is never an approval hash, so a plan becomes RUNNABLE only once
+# plan-approve.sh has written the approval hash (approved-sha256:). A header that says approved over a
+# stamp hash checks PENDING, with a message. Hashes written up to 1.16.0 (sha256:) are read as approval
+# hashes; see plan-lib.sh for the one limitation that leaves.
+#
+# diff-approved (1.17.0, read-only) prints a unified diff of plans/<ID>/.approved.md, the copy of the
+# approved part plan-approve.sh keeps at each approval, against the approved part now ("approved" and
+# "current" labels). The copy is used only if it hashes to the plan's stored approval hash, so the diff
+# is always against the text that approval covers. /asdlc:plan approve shows it before an EDITED plan is
+# re-approved. Exit 0 no change (prints "no change since approval"), 1 changed (the diff), 2 refused:
+# bad input, no approval hash (never approved), no copy (approved before 1.17.0, or not a *.plan.md
+# path), a symlinked copy or directory, or a copy that is not what the stored hash covers; 16 no header.
 #
 # Approval is a human act: "set status approved" is refused, and approving lives in its own
 # script, plan-approve.sh, which no command pre-approves (see there). This script has no approve.
@@ -110,10 +127,12 @@
 # is re-planned); NEEDS_INFO and BLOCKED are likewise set from outside.
 # Exit codes: check = 0 RUNNABLE, 10 PENDING, 11 EDITED, 12 EXECUTING, 13 DONE, 14 FAILED,
 # 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input;
-# 3 = stamp wrote nothing (header not closed, or empty body), or find-branch/find-pr found no plan and ran from a linked
+# 3 = stamp wrote nothing (header not closed, empty body, more than one progress line, a progress line in a plan
+# with no header block, or a progress line not followed by "## Progress"), or find-branch/find-pr found no plan and ran from a linked
 # worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
-# body changed; 16 = no header block; 20 = validate found the plan INVALID (approve exits 20 too,
-# and writes nothing).
+# body changed, or the plan has no approval hash (stamped, never approved); 16 = no header block; 20 =
+# validate found the plan INVALID (approve exits 20 too, and writes nothing). diff-approved = 0 no change,
+# 1 changed, 2 refused, 16 no header block (see above).
 # Claims: claim = 0 claimed (new, already mine, taken over, resumed), 10 held by another live
 # session (or another host, or a record being written), 2 refused (bad purpose, a plan path not
 # ending .plan.md, no session, a symlinked or non-directory lock path); release = 0 released or
@@ -129,7 +148,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
 # (1.16.0 fix: `check` with no plan exited 0, RUNNABLE). The same holds for every argument below.
-[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
+[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|diff-approved|replan|progress|slice|report-id|log|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
 cmd="$1"
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
@@ -166,8 +185,10 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     case "$fb" in -*) die 2 "refusing: a branch cannot start with '-'" ;; esac
     re_ok "$fb" '^[^[:cntrl:]]*$' || die 2 "refusing: the branch contains a control character"
   else
-    re_ok "$fb" '^[0-9]{1,9}$' || die 2 "refusing: a PR id is 1 to 9 digits"
-    fb="$((10#$fb))"
+    # The one PR id rule of 1.17.0, asdlc_pr_id_ok in jira/scripts/review-lib.sh (which this script does not
+    # source): ASCII digits, no leading zero, at most 18; re_ok checks under LC_ALL=C. A non-canonical id
+    # (0, 007) is refused, never rewritten, and ids are compared as strings, so one PR has one name.
+    re_ok "$fb" '^[1-9][0-9]{0,17}$' || die 2 "refusing: a PR id is a number: digits, no leading zero, at most 18"
   fi
   [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
   # From a linked worktree the plans may be in the main checkout (plans/ is not in git): search both,
@@ -195,7 +216,8 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
         fb_pr="$(hdr_get "$fb_f" pr)"; fb_pr="${fb_pr%/}"
         case "$fb_pr" in */pull-requests/*) ;; *) continue ;; esac
         fb_id="${fb_pr##*/pull-requests/}"
-        re_ok "$fb_id" '^[0-9]{1,9}$' && [ "$((10#$fb_id))" -eq "$fb" ] || continue
+        # Canonical ids only (the rule above): a plan URL ending /007 never matches PR 7.
+        re_ok "$fb_id" '^[1-9][0-9]{0,17}$' && [ "$fb_id" = "$fb" ] || continue
       fi
       fb_rel="${fb_f##*/}"
       case "$fb_seen" in *$'\n'"$fb_rel"$'\n'*) continue ;; esac
@@ -370,13 +392,14 @@ case "$cmd" in
           fp_lines="$(read_fingerprint "$fpf")" || die 2 "refusing: $fpf is malformed (want ticket_fingerprint: sha256:<64 hex>, fingerprint_at: <ISO UTC>, fingerprint_source: ${FP_SOURCES// /|}); nothing written"
         fi ;;
     esac
-    h="$(hash_body 1 < "$btmp")"
+    # The stamp's hash (stamped-sha256:): records the text, never approves it (plan-lib.sh read_plan_hash).
+    h="$(stamp_hash_body < "$btmp")"
     now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     otmp="$(plan_tmp)"
     { printf '%s\n' "$MARKER"
       printf 'ticket: %s\n' "$ticket"
       printf 'status: pending\n'
-      printf 'plan_hash: sha256:%s\n' "$h"
+      printf 'plan_hash: %s%s\n' "$STAMPED_PREFIX" "$h"
       if [ -n "$fp_lines" ]; then printf '%s\n' "$fp_lines"; fi
       # Only a plan whose "## PR slices" section holds at least one slice row (slices_part prints
       # one line per slice) gets the field. A plan with no section, or one that keeps only the
@@ -390,7 +413,7 @@ case "$cmd" in
       cat "$btmp"; } > "$otmp"
     claim_guard_final   # D8: the claim afresh, right before the mv (exit 10 leaves the plan as it was)
     mv "$otmp" "$plan"
-    echo "stamped $plan (pending, sha256:${h:0:12}…)"
+    echo "stamped $plan (pending, $STAMPED_PREFIX${h:0:12}…)"
     ;;
   check)
     compute_state
@@ -413,7 +436,7 @@ case "$cmd" in
     case "$field" in
       status)
         case "$val" in
-          approved) die 2 "refusing: approval is a human edit of the plan file" ;;
+          approved) die 2 "refusing: only a human approves, with /asdlc:plan approve (plan-approve.sh)" ;;
           executing|waiting|done|failed|pending|skip|rejected|stale|needs-info|blocked) ;;
           *) die 2 "refusing: unknown status '$val' (allowed: pending|executing|waiting|done|failed|skip|rejected|stale|needs-info|blocked)" ;;
         esac ;;
@@ -448,6 +471,7 @@ case "$cmd" in
       *) die 2 "refusing: $plan is $STATE, not EXECUTING — reset-executing only recovers a crashed run" ;;
     esac
     # Compare-and-set: the approval only carries over if the approved body is untouched.
+    [ -n "$STORED_HASH" ] || die 11 "$plan has no approval hash: it was never approved with /asdlc:plan approve — have a human approve it"
     if [ "$CUR_HASH" != "$STORED_HASH" ]; then
       die 11 "the approved part of the plan changed during the crashed run — re-stamp ('plan-state.sh stamp') and have a human re-approve"
     fi
@@ -520,6 +544,30 @@ case "$cmd" in
   validate)
     [ -f "$plan" ] || die 2 "no such plan: $plan"
     do_validate || exit $?
+    ;;
+  diff-approved)
+    # Read-only (see the header). Writes nothing, not even a temp file.
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh diff-approved <plan>"
+    [ -f "$plan" ] || die 2 "no such plan: $plan"
+    has_block "$plan" || die 16 "no header block in $plan — run 'plan-state.sh stamp' first"
+    case "$plan" in *.plan.md) ;; *) die 2 "refusing: $plan is not a *.plan.md file, so no approved copy is kept for it" ;; esac
+    [ "$(hdr_count "$plan" plan_hash)" -eq 1 ] || die 2 "refusing: $plan has no single plan_hash line — re-stamp and approve it"
+    read_plan_hash
+    [ -n "$STORED_HASH" ] || die 2 "$plan has no approval hash (never approved with /asdlc:plan approve): there is no approved text to compare with — read the whole plan"
+    da_dir="${plan%.plan.md}"; da_copy="$da_dir/.approved.md"
+    [ ! -L "$da_dir" ] && [ ! -L "$da_copy" ] || die 2 "refusing: $da_dir or $da_copy is a symbolic link"
+    [ -f "$da_copy" ] || die 2 "no approved copy at $da_copy (plans approved before 1.17.0 have none): read the whole plan"
+    # Either approval formula (v2 with a progress line, legacy without): the copy is the approved part.
+    if [ "$(hash_body 1 < "$da_copy")" != "$STORED_HASH" ] && [ "$(hash_body 0 < "$da_copy")" != "$STORED_HASH" ]; then
+      die 2 "$da_copy is not the text this plan's approval hash covers (an older approval, or edited): read the whole plan"
+    fi
+    da_rc=0
+    LC_ALL=C diff -u -L "approved ($da_copy)" -L "current ($plan)" "$da_copy" <(body_of "$plan" | approved_part) || da_rc=$?
+    case "$da_rc" in
+      0) echo "no change since approval" ;;
+      1) exit 1 ;;
+      *) die 2 "diff failed (exit $da_rc)" ;;
+    esac
     ;;
   replan)
     [ -f "$plan" ] || die 2 "no such plan: $plan"

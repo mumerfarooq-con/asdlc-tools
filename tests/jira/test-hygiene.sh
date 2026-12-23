@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -182,8 +182,28 @@ fm="$(sed -n '/^---$/,/^---$/p' "$P/commands/plan.md")"
 assert_contains "$pl" '${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh <ID>' "approve step uses plan-approve.sh"
 assert_not_contains "$pl" "plan-state.sh approve" "no plan-state approve left in plan.md"
 assert_not_contains "$fm" "plan-approve" "plan.md does not pre-approve it"
-assert_contains "$fm" "plan-state.sh validate:*" "plan.md pre-approves only validate and replan"
+assert_contains "$fm" "plan-state.sh validate:*" "plan.md pre-approves validate"
 assert_contains "$fm" "plan-state.sh replan:*" "replan"
+assert_eq "$(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/plan-state\.sh ([a-z-]+):\*\)$/\1/' | sort | tr '\n' ' ')" \
+  "check diff-approved replan validate " "plan.md pre-approves only validate, replan and the read-only check and diff-approved"
+
+t "1.17.0: /asdlc:plan approve shows diff-approved's diff for an EDITED plan before it runs plan-approve.sh"
+dl="$(grep -n 'plan-state.sh diff-approved <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
+al="$(grep -n 'scripts/plan-approve.sh <ID>' "$P/commands/plan.md" | head -n1 | cut -d: -f1)"
+[ -n "$dl" ] && [ -n "$al" ] && [ "$dl" -lt "$al" ] && ok || nok "diff-approved ($dl) is not run before plan-approve.sh ($al)"
+assert_contains "$pl" 'If it prints `EDITED`' "only for an EDITED plan"
+assert_contains "$pl" "show its whole output to me, word" "shows the diff word for word"
+assert_contains "$pl" 'editing the `status:` line does not approve a plan' "says a status edit approves nothing"
+assert_contains "$(sed -n '/^---$/,/^---$/p' "$P/commands/implement-prd.md")" "plan-state.sh diff-approved:*" "implement-prd pre-approves diff-approved (EDITED gate)"
+assert_contains "$(cat "$P/commands/implement-prd.md")" 'plan-state.sh diff-approved <plan>` and show me its whole output' "implement-prd shows the diff for EDITED"
+assert_eq "$(grep -c 'plan-state.sh diff-approved <KEY>' "$P/commands/jira-run.md")" "2" "jira-run's two EDITED reports point at diff-approved"
+# diff-approved is read-only: no claim guard (it is not a writer), and its arm writes nothing
+assert_not_contains "$(grep -E '^case "\$cmd" in .*claim_guard' "$P/scripts/plan-state.sh")" "diff-approved" "not in the writers' claim guard"
+da_arm="$(awk '/^  diff-approved\)$/ {on=1} on {print} on && /^    ;;$/ {exit}' "$P/scripts/plan-state.sh")"
+assert_contains "$da_arm" "diff -u" "the arm was found"
+for w in "write_field" "restore_approved" "mv " "rm " "plan_tmp" "mktemp" ' > "'; do
+  assert_not_contains "$da_arm" "$w" "diff-approved arm: $w"
+done
 t "the only script that can approve is plan-approve.sh: no other script re-writes plan_hash"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
   case "$f" in */plan-approve.sh) continue ;; esac
@@ -581,10 +601,10 @@ printf '%s\n' '<!-- asdlc' 'ticket: A-2' 'status: done' 'branch: feature/A-2-y' 
 printf '%s\n' '<!-- asdlc' 'ticket: A-3' 'status: pending' 'branch:' 'pr:' '-->' '# body' > plans/A-3.plan.md
 run "$PS" find-pr 7; assert_eq "$CODE/$OUT" "0/plans/A-1.plan.md" "a match prints the one plan"
 run "$PS" find-pr 17; assert_eq "$CODE/$OUT" "0/plans/A-2.plan.md" "a trailing slash on the recorded pr still matches"
-run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "0/plans/A-1.plan.md" "leading zeros are read as the number"
+run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "2/" "a leading zero is refused, not read as the number (1.17.0: the one PR id rule)"
 run "$PS" find-pr 1; assert_eq "$CODE/$OUT" "1/" "17 is not 1, and 7 is not 17: no match"
 run "$PS" find-pr 8; assert_eq "$CODE/$OUT" "1/" "a pr line in the body is not read"
-for bad in "" -7 7a "1234567890" "$(printf '7\n')x"; do
+for bad in "" -7 7a 0 "1234567890123456789" "$(printf '7\n')x"; do
   run "$PS" find-pr "$bad"; assert_eq "$CODE" "2" "bad id refused: $(printf '%s' "$bad" | tr -cd '[:print:]')"
 done
 cp plans/A-1.plan.md plans/A-4.plan.md
@@ -1147,7 +1167,7 @@ assert_not_contains "$JT" 'or step 3 says `NOT MOVED`, run the REST form' "jira-
 assert_contains "$(cat "$P/commands/jira-run.md")" 'A failed move (exit 1, or exit 3' "jira-run step 2 handles a failed REST move (PR #22 review 2)"
 assert_contains "$(cat "$P/commands/merged.md")" 'never repeat the move' "merged: an MCP NOT MOVED never falls back to REST"
 assert_contains "$(cat "$P/commands/merged.md")" 'its read-back of the status (`--verify-args`, then `--verify-from-mcp`): report the move only on `MOVED`' "merged: the MCP move is verified"
-assert_contains "$(cat "$P/jira/scripts/jira-transition.sh")" '# Exit codes: 0 done, 1 error or no such transition, 3 the status did not change (NOT MOVED).' "jira-transition.sh documents exit 3"
+assert_contains "$(cat "$P/jira/scripts/jira-transition.sh")" '3 the status did not change (NOT MOVED).' "jira-transition.sh documents exit 3"
 assert_contains "$(cat "$ROOT/CHANGELOG.md")" 'A Jira transition is verified by reading the status back.' "the CHANGELOG names the verify step"
 for f in commands/implement-prd.md docs/plan-only-flow.md; do
   assert_contains "$(cat "$P/$f")" 'command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables.' "$f runs each script command alone (P-3 smoke: headless denied a compound)"
@@ -1534,9 +1554,9 @@ rsh="$(sed -n '1,/^set -euo/p' "$P/jira/scripts/run-state.sh")"
 assert_contains "$rsh" 'run-state.sh cleanup-plan <plan>' "run-state.sh's usage names cleanup-plan"
 assert_contains "$rsh" '# cleanup-plan: 0 done; 1 git worktree remove failed; 2 bad input or refused (nothing done); 10 another session' "run-state.sh's exit codes name cleanup-plan's"
 assert_contains "$rsh" 'LEGACY(1.13/1.14): a legacy-mode plan (its branch checked out in the main checkout) skips 2 and 3' "the header tags cleanup-plan's legacy mode"
-assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan's legacy branch is tagged"
-assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh or tree-lib.sh (outside comments)"
-assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$P/jira/scripts/run-state.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
+assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$SHARED/gc-lib.sh")" "1" "cleanup-plan's legacy branch is tagged"
+assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" "$SHARED/gc-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh, tree-lib.sh or gc-lib.sh (outside comments)"
+assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$SHARED/gc-lib.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
 
 t "parallel builds S5 (1.16.0): standalone implement-prd passes on claim's not-git-ignored warning once"
 assert_contains "$(sed -n '/^## Build claim/,/^## Test env file/p' "$P/commands/implement-prd.md")" 'If it warns "plans/<ID>/ is not git-ignored", pass the warning on once, in this run'"'"'s first report, and go on.' "implement-prd relays the warning"
@@ -1595,4 +1615,46 @@ assert_contains "$(cat "$P/jira/scripts/lib.sh")" '  TEST_ENV=""' "lib.sh keeps 
 assert_not_contains "$(head -n1 "$SHARED/test-env-lib.sh")" "#!" "test-env-lib.sh is sourced, not run"
 assert_contains "$(cat "$SHARED/test-env-lib.sh")" 'case "/$f/" in */node_modules/*) continue ;; esac' "asdlc_test_env_refs skips node_modules"
 assert_contains "$(cat "$SHARED/test-env-lib.sh")" '[ -f "$tree/$f" ] && [ ! -L "$tree/$f" ] || continue' "asdlc_test_env_refs skips symbolic links"
+
+t "1.17.0: a script's '# Exit codes' header names every literal exit code in its code"
+# The literal codes: exit N, die N, FAIL_CODE=N, asdlc_die (1) and die2 (2), outside full-line comments.
+# A code passed on from elsewhere (exit $?, a variable) is not literal and not checked here.
+# Prints each literal code its header paragraph (from '# Exit codes' to the first non-comment line) leaves out.
+exit_codes_literal() {  # <script>: its literal exit codes, one per line
+  grep -vE '^[[:space:]]*#' "$1" | { grep -oE '(^|[^A-Za-z0-9_])(exit|die) [0-9]+|FAIL_CODE=[0-9]+|(^|[^A-Za-z0-9_])asdlc_die|(^|[^A-Za-z0-9_])die2' || true; } |
+    sed -E 's/.*asdlc_die$/1/; s/.*die2$/2/; s/.*[ =]([0-9]+)$/\1/' | sort -un
+}
+exit_codes_unlisted() {  # <script>
+  local para codes n
+  para="$(awk '/^set -euo pipefail/ {exit} /^# Exit codes/ {on=1} on && !/^#/ {exit} on {print}' "$1")"
+  [ -n "$para" ] || { echo "no '# Exit codes' header"; return 0; }
+  codes="$(exit_codes_literal "$1")"
+  for n in $codes; do printf '%s' "$para" | grep -qE "(^|[^0-9.])$n([^0-9.]|\$)" || echo "$n"; done
+}
+# Every script of both plugins (asdlc's impact-core.sh and ovo's are links to shared/scripts/impact-core.sh),
+# with one kind left out: the sourced libraries that never exit return a status, described at each
+# function; they are pinned to have no literal exit code, so one that gains an exit must get a header.
+# The libraries that do exit (lib.sh, plan-lib.sh, tree-lib.sh, gc-lib.sh, claim-lib.sh) have a header,
+# which may name the caller's header as the specification of what each code means.
+ec_n=0; ec_seen=""
+for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
+  case "$f" in
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh)
+      assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
+      continue ;;
+  esac
+  ec_n=$((ec_n + 1)); ec_seen="$ec_seen ${f#"$ROOT"/plugins/}"
+  assert_eq "$(exit_codes_unlisted "$f" | tr '\n' ' ')" "" "${f#"$ROOT"/plugins/}: codes missing from its Exit codes header"
+done
+[ "$ec_n" -ge 36 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 36"
+# the sourced libraries whose codes are their callers' are checked too (gc-lib.sh moved out of run-state.sh in 1.17.0)
+for lib in asdlc/scripts/gc-lib.sh asdlc/scripts/tree-lib.sh asdlc/scripts/plan-lib.sh asdlc/scripts/claim-lib.sh asdlc/jira/scripts/lib.sh; do
+  assert_contains "$ec_seen " " $lib " "the Exit codes check covers $lib"
+done
+# the check itself: a code the header leaves out is caught, and so is a script with no such header
+ec="$(mktemp)"; printf '#!/usr/bin/env bash\n# Exit codes: 0 done, 2 refused.\nset -euo pipefail\nexit 0; exit 2; exit 7; asdlc_die x\n# exit 9\n' > "$ec"
+assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is reported (and a commented one is not)"
+printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 2\n' > "$ec"
+assert_eq "$(exit_codes_unlisted "$ec")" "no '# Exit codes' header" "a script with no header is reported"
+rm -f "$ec"
 finish

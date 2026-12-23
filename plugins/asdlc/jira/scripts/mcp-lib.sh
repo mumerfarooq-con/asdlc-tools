@@ -16,10 +16,12 @@
 MCP_TTL=600                                   # seconds a request stays open: the one place it is written
 MCP_PARENT_FIELDS="summary,description,status,issuetype"
 
-# The host of JIRA_BASE_URL, which the Atlassian MCP accepts as its cloudId. Returns 1 when unusable.
+# The host of JIRA_BASE_URL, which the Atlassian MCP accepts as its cloudId. Returns 1 (the reason on
+# stderr) unless the URL passes asdlc_jira_url_ok (lib.sh): https only, the same host rules as REST.
 asdlc_mcp_cloud() {
-  local h="${JIRA_BASE_URL#https://}"; h="${h%%[:/]*}"
-  [[ $h =~ ^[A-Za-z0-9.-]+$ ]] || { echo "JIRA_BASE_URL has no usable host for the MCP cloudId" >&2; return 1; }
+  local h
+  asdlc_jira_url_ok "${JIRA_BASE_URL:-}" || return 1
+  h="${JIRA_BASE_URL#https://}"; h="${h%%[:/]*}"
   printf '%s' "$h"
 }
 
@@ -85,12 +87,14 @@ mcp_request_open() {  # <dir> <kind> <server> <extra-json>
 }
 
 # Open a ticket request (plans/<KEY>/.mcp/<session>) for <kind> (fetch|check|transition|comment) and
-# print the one call the model may make: {"tool":...,"args":{...}}. Needs JIRA_BASE_URL, the pipeline
-# marker and a session (2 without one). Returns what mcp_request_open does; MCP_WHY says why.
+# print the one call the model may make: {"tool":...,"args":{...}}. Returns 2 (MCP_WHY set) with no
+# session, no usable JIRA_BASE_URL host or a bad server name, else as mcp_request_open (2 a symbolic
+# link, 1 a failed write). It copies PIPELINE_COMMENT_MARKER into the request but does not check it:
+# the caller checks it first (asdlc_need_marker, which exits 1; jira-context.sh mcp-request).
 asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
   local key="$1" kind="$2" ifields="$3" server host extra
   mcp_ticket_slot "$key" || return 2
-  host="$(asdlc_mcp_cloud)" || { MCP_WHY="JIRA_BASE_URL has no usable host for the MCP cloudId"; return 2; }
+  host="$(asdlc_mcp_cloud)" || { MCP_WHY="JIRA_BASE_URL is refused, so no MCP cloudId (see above)"; return 2; }
   server="$(asdlc_mcp_server)" || { MCP_WHY="ASDLC_JIRA_MCP_SERVER must be letters, digits, _ and - only"; return 2; }
   extra="$(jq -nc --arg key "$key" --arg purpose "$kind" --arg cloud "$host" --arg marker "$PIPELINE_COMMENT_MARKER" \
         --arg ifields "$ifields" --arg pfields "$MCP_PARENT_FIELDS" '
@@ -153,7 +157,9 @@ MCP_FILTER_ANY='(.response | type) != "null"'
 MCP_FILTER_ISSUE='(.response | type) == "object" and ((.response.issues.nodes // []) | length) == 1
   and (.response.issues.nodes[0].fields | type) == "object" and .response.issues.nodes[0].key == $want'
 MCP_FILTER_SEARCH='(.response.issues.nodes | type) == "array"'
-MCP_FILTER_BB='(.response.id | type) == "string" and (.response.id | test("^[0-9]{1,18}$"))'
+# A Bitbucket id (the PR's, or the comment's) as asdlc_pr_id_ok takes it: no leading zero, at most 18
+# digits. \A and \z, not ^ and $: in jq, $ also matches before a final newline ("12\n").
+MCP_FILTER_BB='(.response.id | type) == "string" and (.response.id | test("\\A[1-9][0-9]{0,17}\\z"))'
 
 # Read the captures of this session's plans/<KEY>/.mcp/<session> for <kind> into <outdir>/<role>.json (the stored response
 # of each role: "issue" and "parent" are getJiraIssue nodes, any other role is the tool's own name

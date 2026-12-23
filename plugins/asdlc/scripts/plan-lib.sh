@@ -3,6 +3,11 @@
 # the state computation, and the plan validator. Both scripts must agree on the hash and the
 # state, so they use one copy. It sets no shell options; the sourcing script owns those.
 # The sourcing script sets the global "plan" (the plan file path) before calling anything here.
+# Exit codes: a sourced library with no literal exit code. die <code> <message> exits with the code its
+# caller passes, and the sourcing script's header (plan-state.sh, plan-approve.sh, run-state.sh) is the
+# specification of what each code means. The functions here return a status instead, described at each:
+# compute_state sets STATE_CODE (plan-state.sh check's codes), restore_approved returns 2 or 11, and the
+# validator returns 20 (INVALID).
 MARKER='<!-- asdlc'
 # jira-run:approval is read so plans written by the pre-plugin in-repo version keep working;
 # drop that alternation once those plans are retired.
@@ -56,9 +61,38 @@ progress_count() { body_of "$1" | awk -v re="$PROGRESS_AWK" '$0 ~ re {n++} END {
 
 # Hash of a body on stdin; $1 = number of progress lines in it. With a line: the v2 form over
 # the approved part. Without: the legacy whole-body hash, byte-identical to pre-1.2.0.
+# This is the APPROVAL hash: plan-approve.sh writes it, and only it makes a plan RUNNABLE.
 hash_body() {
   if [ "$1" -gt 0 ]; then { printf 'asdlc-plan-v2\n'; approved_part; } | sha
   else approved_part | sha; fi
+}
+
+# The kinds of plan_hash value (1.17.0). The prefix only names the kind; what binds is the digest.
+#   approved-sha256:<v2>   written by plan-approve.sh (1.17.0 on): the approval hash (hash_body).
+#   stamped-sha256:<hex>   written by stamp (1.17.0 on): sha256 of "asdlc-plan-stamp-v1\n" + the approved
+#                          part. A different domain, so it never equals an approval hash: editing the
+#                          status line of a stamped plan to "approved" does not make it RUNNABLE.
+#                          Nothing compares it today: it only records what was stamped.
+#   sha256:<hex>           written by stamp AND plan-approve.sh up to 1.16.0, which used one formula
+#                          for both. It is read as an approval hash, so plans approved under 1.16.0 stay
+#                          RUNNABLE. The known limitation: a plan stamped by 1.16.0 or earlier and still
+#                          pending keeps a hash that IS its approval hash, so a hand edit of its status
+#                          line still makes it RUNNABLE, until it is re-stamped or approved. New approvals
+#                          carry the approved- prefix, so a later release can stop reading this form.
+APPROVED_PREFIX='approved-sha256:'
+STAMPED_PREFIX='stamped-sha256:'
+stamp_hash_body() { { printf 'asdlc-plan-stamp-v1\n'; approved_part; } | sha; }
+
+# The stored hash of $plan as an approval hash. Sets HASH_KIND (approved, stamped or legacy) and
+# STORED_HASH: the digest for approved and legacy, EMPTY for stamped, so every compare-and-set on
+# CUR_HASH = STORED_HASH fails for a plan that was stamped but never approved.
+read_plan_hash() {
+  local raw; raw="$(hdr_get "$plan" plan_hash)"
+  case "$raw" in
+    "$APPROVED_PREFIX"*) HASH_KIND=approved; STORED_HASH="${raw#"$APPROVED_PREFIX"}" ;;
+    "$STAMPED_PREFIX"*)  HASH_KIND=stamped;  STORED_HASH="" ;;
+    *)                   HASH_KIND=legacy;   STORED_HASH="${raw#sha256:}" ;;
+  esac
 }
 
 # Does the file have a closing "-->" line (same pattern body_of uses)?
@@ -82,9 +116,11 @@ slice_hdr_ok() {
 }
 
 # Shared by check, set and reset-executing so they cannot disagree about the state.
-# Sets STATE, STATE_CODE, STATE_MSG (stderr text, may be empty), CUR_HASH, STORED_HASH.
+# Sets STATE, STATE_CODE, STATE_MSG (stderr text, may be empty), CUR_HASH, STORED_HASH, HASH_KIND.
+# RUNNABLE needs status approved AND an approval hash (read_plan_hash) equal to CUR_HASH. Status
+# approved with a stamp hash is PENDING: /asdlc:plan approve never ran on it.
 compute_state() {
-  STATE_MSG=""; CUR_HASH=""; STORED_HASH=""
+  STATE_MSG=""; CUR_HASH=""; STORED_HASH=""; HASH_KIND=""
   if [ ! -f "$plan" ] || ! has_block "$plan"; then STATE=MISSING; STATE_CODE=16; return 0; fi
   # hdr_get takes the first match, so a second status:/plan_hash: line is tampering.
   # The fingerprint fields are read by the stale check, so a second line is tampering too.
@@ -109,16 +145,19 @@ compute_state() {
   fi
   local st
   st="$(hdr_get "$plan" status)"
-  STORED_HASH="$(hdr_get "$plan" plan_hash)"; STORED_HASH="${STORED_HASH#sha256:}"
+  read_plan_hash
   CUR_HASH="$(body_of "$plan" | hash_body "$(progress_count "$plan")")"
+  local never="  the header says $st, but this plan was never approved with /asdlc:plan approve (its plan_hash is the stamp's)"
   case "$st" in
-    approved) if [ "$CUR_HASH" = "$STORED_HASH" ]; then STATE=RUNNABLE; STATE_CODE=0
+    approved) if [ -n "$STORED_HASH" ] && [ "$CUR_HASH" = "$STORED_HASH" ]; then STATE=RUNNABLE; STATE_CODE=0
+              elif [ "$HASH_KIND" = stamped ]; then STATE=PENDING; STATE_CODE=10
+                   STATE_MSG="$never — run /asdlc:plan approve $(basename "$plan" .plan.md)"
               else STATE=EDITED; STATE_CODE=11
-                   STATE_MSG="  plan body changed since it was stamped — re-plan, or 'plan-state.sh stamp' then re-approve"
+                   STATE_MSG="  plan body changed since it was approved — 'plan-state.sh diff-approved' shows the change; re-approve it (/asdlc:plan approve), or re-plan"
               fi ;;
     pending)       STATE=PENDING;   STATE_CODE=10 ;;
-    executing)     STATE=EXECUTING; STATE_CODE=12 ;;
-    waiting)       STATE=WAITING;   STATE_CODE=21 ;;
+    executing)     STATE=EXECUTING; STATE_CODE=12; if [ "$HASH_KIND" = stamped ]; then STATE_MSG="$never"; fi ;;
+    waiting)       STATE=WAITING;   STATE_CODE=21; if [ "$HASH_KIND" = stamped ]; then STATE_MSG="$never"; fi ;;
     done)          STATE=DONE;      STATE_CODE=13 ;;
     failed)        STATE=FAILED;    STATE_CODE=14 ;;
     skip|rejected) STATE=SKIP;      STATE_CODE=15 ;;

@@ -17,7 +17,9 @@
 #       --rereview also requires `## Changed since your review at <short sha>` (last).
 #       A brief with a secret-like token shape (PEM private key header, AKIA, ghp_, github_pat_, xox[abprs]-, ATATT)
 #       is refused: `BRIEF invalid: <n> secret-like string(s)`, never the text.
-# Exit 2 = refusal or invalid brief, 1 = git failure.
+# Exit codes: 0 done (diff written, or BRIEF ok); 2 refused or an invalid brief (usage, a bad key, a ref
+#   not found or starting with '-', no merge base, a symlink, BRIEF invalid, or called from a plan
+#   worktree whose main checkout it cannot enter); 1 git diff failed.
 set -euo pipefail
 . "$(dirname "$0")/../jira/scripts/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

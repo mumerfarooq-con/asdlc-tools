@@ -10,12 +10,17 @@
 # that went back to the main checkout; the drift check after each agent (D-P11 part 1) stays the
 # required check.
 #
-#   <MAIN>     CLAUDE_PROJECT_DIR (the hook's own directory when it is unset), symlinks resolved,
-#              when it is the top level of a git checkout. In Model A the session runs there.
+#   <MAIN>     CLAUDE_PROJECT_DIR (when it is unset, the directory the hook runs in: Claude Code
+#              starts hooks in the session's directory), symlinks resolved, when it is the top level
+#              of a git checkout. In Model A the session runs there.
 #   The path   tool_input.file_path (notebook_path for NotebookEdit); a relative one is taken from
-#              the input's cwd. Lexically normalized ("." and ".." folded), then resolved
-#              physically: a symlinked file is followed, and the deepest existing directory is
-#              resolved with pwd -P, so a symlink that points into <MAIN> is caught.
+#              the input's cwd. Resolved physically, as the OS resolves it: walked one part at a time,
+#              a symlinked part is replaced by its target before the parts after it are read (so a
+#              ".." after a link climbs out of the link's target), and the deepest existing directory
+#              is resolved with pwd -P; a symlink that points into <MAIN> is caught. When ".." and
+#              "." folded first (lexically) give another physical path, as with <WT>/link/../f, that
+#              path is judged too and both must be allowed (1.17.0): whichever of the two the write
+#              lands on, it is not the main checkout.
 #   Session    the input's session_id (it wins over CLAUDE_CODE_SESSION_ID) and CLAUDE_PID, through
 #              session-lib.sh and claim-lib.sh as every claim script sees them. A subagent's call
 #              carries its parent's session, so the guard covers the build's agents too.
@@ -36,6 +41,11 @@
 # command under set -e) allows the edit with one warning line on stderr. The EXIT trap is the only
 # way out, and exit 2 happens only when DENY was set on purpose: a stray exit 2 from a sourced
 # helper (die 2) is an error, so it allows too. Edits never break because of the guard.
+#
+# Exit codes: 0 the edit is allowed (the cases above, and every error of the guard itself, with one
+# warning line); 2 refused, only when DENY was set (one line on stderr: the reason the model sees).
+# The exit 3 below ends only the subshell that lists the claims (the project directory cannot be
+# entered); the guard then allows with a warning.
 set -euo pipefail
 
 DENY=""; DONE=0
@@ -101,19 +111,33 @@ norm_path() {
   done
   printf '%s\n' "${out:-/}"
 }
-# phys_path <abs path>: the path with symlinks resolved: a symlinked last part is followed (40 hops
-# at most), then the deepest existing directory is resolved with pwd -P and the parts that do not
+# phys_path <abs path>: the path the OS would write to. Walked from / one part at a time, as the kernel
+# walks it: a symlinked part is replaced by its target (relative to the directory it is in; 40 links at
+# most) before any later part is read, so a ".." after a link leaves the link's target, not the link's
+# own directory; any other ".." drops the last part of a walk that holds no symlink, which is the
+# physical parent. Then the deepest existing directory is resolved with pwd -P and the parts that do not
 # exist yet (a Write may create them) are put back. Returns 1 when it cannot.
 phys_path() {
-  local p t head tail="" n=0
-  p="$(norm_path "$1")"
-  while [ -L "$p" ]; do
-    n=$((n + 1)); [ "$n" -le 40 ] || return 1
-    t="$(readlink "$p")" || return 1
-    case "$t" in /*) ;; *) t="${p%/*}/$t" ;; esac
-    p="$(norm_path "$t")"
+  local rest="${1#/}" seg cur="" t n=0 head tail=""
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
+      *) seg="$rest"; rest="" ;;
+    esac
+    case "$seg" in
+      ''|.) continue ;;
+      ..) cur="${cur%/*}"; continue ;;
+    esac
+    if [ -L "$cur/$seg" ]; then
+      n=$((n + 1)); [ "$n" -le 40 ] || return 1
+      t="$(readlink "$cur/$seg")" || return 1
+      case "$t" in /*) cur="" ;; esac       # an absolute target starts again at /
+      rest="$t${rest:+/$rest}"
+      continue
+    fi
+    cur="$cur/$seg"
   done
-  head="$p"
+  head="${cur:-/}"
   while [ "$head" != / ] && [ ! -d "$head" ]; do
     tail="/${head##*/}$tail"; head="${head%/*}"; [ -n "$head" ] || head=/
   done
@@ -156,11 +180,19 @@ case "$FP" in
   *) case "$ICWD" in /*) FP="$ICWD/$FP" ;; *) FP="$PD/$FP" ;; esac ;;
 esac
 TARGET="$(phys_path "$FP")" || allow_warn "could not resolve $FP"
+# The same path with "." and ".." folded first: another path only when a ".." follows a symlink.
+LEXICAL="$(phys_path "$(norm_path "$FP")")" || allow_warn "could not resolve $FP"
 
-under "$TARGET" "$MAIN" || allow                                     # outside the main checkout
-under "$TARGET" "$MAIN/plans" && allow                               # plan state lives here
-under "$TARGET" "$MAIN/prds" && allow
-for t in ${ALLOWED[@]+"${ALLOWED[@]}"}; do under "$TARGET" "$t" && allow; done     # this build's worktree
+# allowed <physical path>: 0 when a write there is allowed.
+allowed() {
+  local t
+  under "$1" "$MAIN" || return 0                                     # outside the main checkout
+  under "$1" "$MAIN/plans" && return 0                               # plan state lives here
+  under "$1" "$MAIN/prds" && return 0
+  for t in ${ALLOWED[@]+"${ALLOWED[@]}"}; do under "$1" "$t" && return 0; done      # this build's worktree
+  return 1
+}
+if allowed "$TARGET" && { [ "$LEXICAL" = "$TARGET" ] || allowed "$LEXICAL"; }; then allow; fi
 DENY="asdlc edit guard: this build works in $SHOWN; write there, not in the main checkout"
 # The worktree is gone (cleaned up after its PR merged) but the claim still names it: say how to end it.
 [ -d "$SHOWN" ] || DENY="asdlc edit guard: this session's build claim on $SHOWN_ID names the worktree $SHOWN, which no longer exists; if that build is over, run plan-state.sh release $SHOWN_ID, then write again"

@@ -15,6 +15,14 @@
 #                                                COMMENT <id> (the id M4's "no second comment" needs)
 #   jira-notify.sh --watchers <KEY>              the watchers alone: over REST when a Jira login is
 #                                                ready, else it says "watchers skipped"
+# Exit codes: 0 done (REST: watchers added, each failure only a warning, and the comment posted;
+# --adf: the ADF body printed; --from-mcp: COMMENT <id> printed; --watchers: watchers added, or
+# "watchers skipped" with no Jira login); 1 a setup problem (no config, JIRA_BASE_URL unset or refused,
+# checked in every mode; REST: JIRA_EMAIL or JIRA_TOKEN unset; REST and --adf: a bad
+# PIPELINE_COMMENT_MARKER; all but --from-mcp: NOTIFY_ACCOUNT_IDS unset), no key or not a Jira key, the comment call
+# failed, or (--from-mcp) no valid capture: check the ticket before posting again; 2 run from a plan
+# worktree whose main checkout cannot be entered. --adf passes on jira-context.sh mcp-request's code
+# when that fails (1 the request could not be written; 2 no session or a bad setup).
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -22,11 +30,11 @@ asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 MODE=rest
 case "${1:-}" in --adf) MODE=adf; shift ;; --from-mcp) MODE=from; shift ;; --watchers) MODE=watchers; shift ;; esac
+# Every mode checks the URL the same way (set, https://<host>, an allowed host): --watchers sends the
+# Jira token when a login is set, so it is refused (1) before anything is sent, login or not.
 case "$MODE" in
   rest) asdlc_need_jira ;;
-  watchers) [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE" ;;
-  *) [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-     asdlc_check_jira_url "$JIRA_BASE_URL" ;;
+  *) asdlc_need_jira_base ;;
 esac
 [ "$MODE" = from ] || [ "$MODE" = watchers ] || asdlc_need_marker
 KEY="${1:?usage: jira-notify.sh [--adf|--from-mcp|--watchers] <KEY> [note]}"

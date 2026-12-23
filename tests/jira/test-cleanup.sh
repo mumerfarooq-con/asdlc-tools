@@ -46,10 +46,9 @@ cu_sandbox() {
   mkdir -p plans .venv; echo keep > .venv/lib.txt; echo cfg > local.cfg
   W="$SB/.worktrees"
 }
-human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 # built <who> <ID> [env]: <who> claims the plan for build, start-branch makes its worktree, (env) test-env.sh
 # writes its env file there, one commit lands in the worktree, and the plan ends done. The claim stays held.
@@ -189,6 +188,62 @@ awk '$1 == "host:" {print "host: elsewhere.example"; next} $1 == "machine:" {nex
   plans/L1/.run.lock/owner > "$SB/o.t" && mv "$SB/o.t" plans/L1/.run.lock/owner
 before="$(snap)"
 run as_a rs_ cleanup-plan L1; assert_eq "$CODE" "10" "other-host"; assert_eq "$(snap)" "$before" "nothing done"
+
+# racegit <ID> <git args>: a git that, the first time it is called with those arguments, lets session B take
+# <ID>'s build claim, then does what was asked. The race lands between two of cleanup-plan's reads of the
+# claim, the same way every run (as test-mcp-capture.sh's mkrace does it for mkdir).
+REALGIT="$(command -v git)"
+racegit() {
+  rm -f "$SB/race.done"; mkdir -p "$SB/racebin"
+  cat > "$SB/racebin/git" <<RACE
+#!/bin/bash
+case "\$*" in
+  *"$2"*) if [ ! -e "$SB/race.done" ]; then
+            : > "$SB/race.done"
+            ( cd "$SB" && ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$BASH" "$PS" claim "$1" build ) >/dev/null 2>&1
+          fi ;;
+esac
+exec "$REALGIT" "\$@"
+RACE
+  chmod +x "$SB/racebin/git"
+}
+raced() { as_a env PATH="$SB/racebin:$PATH" "$BASH" "$RS" "$@"; }
+held_by_b() { grep -qx "session: $SID_B" "plans/$1/.run.lock/owner" 2>/dev/null && grep -qx "pid: $PID_B" "plans/$1/.run.lock/owner"; }
+t "claimed by another session after the first check, before step 1: 10, nothing done, its env file kept (1.17.0)"
+cu_sandbox
+built as_b P1 env; WT="$W/P1"; claim_dead P1         # a dead claim is no refusal at the first check
+racegit P1 "worktree list"                           # tree_of_plan's read, between the first check and step 1
+run raced cleanup-plan P1
+assert_file "$SB/race.done"; held_by_b P1 && ok || nok "setup: B did not take the claim"
+assert_eq "$CODE/$OUT" "10/" "exit, no output"
+assert_contains "$ERR" "P1 was claimed by $LABEL_B" "names the holder"; assert_contains "$ERR" "meanwhile"; assert_contains "$ERR" "nothing done"
+[ -f "$WT/.asdlc/test.env" ] && ok || nok "B's test env file was cleared"
+[ -d "$WT" ] && [ -L "$WT/.venv" ] && [ -L "$WT/local.cfg" ] && ok || nok "the worktree or its links went"
+t "claimed by another session during step 1: the worktree is kept, links and all (10)"
+cu_sandbox
+built as_b P2 env; WT="$W/P2"; claim_dead P2
+racegit P2 "ls-files --error-unmatch"                # test-env.sh clear's read, after the check before step 1
+run raced cleanup-plan P2
+assert_file "$SB/race.done"; held_by_b P2 && ok || nok "setup: B did not take the claim"
+assert_eq "$CODE" "10" "exit"
+assert_contains "$OUT" "kept worktree $WT: P2 was claimed by $LABEL_B" "the kept line"; assert_contains "$OUT" " meanwhile"
+assert_contains "$OUT" "kept test env file $WT/.asdlc/test.env: " "test-env.sh clear judged the claim too"
+[ -f "$WT/.asdlc/test.env" ] && ok || nok "B's test env file was cleared"
+assert_not_contains "$OUT" "removed" "nothing removed"; assert_not_contains "$OUT" "reaped" "B's claim is not reaped"
+[ -d "$WT" ] && [ -L "$WT/.venv" ] && [ -L "$WT/local.cfg" ] && ok || nok "the worktree or its links went"
+
+t "git worktree remove fails (a locked worktree): exit 1, the worktree kept, the claim kept"
+cu_sandbox
+built as_a K1 env; WT="$W/K1"
+git worktree lock --reason "test" "$WT"
+run as_a rs_ cleanup-plan K1
+assert_eq "$CODE" "1" "exit"
+assert_contains "$ERR" "warn: git worktree remove failed for $WT (see above); it is kept" "says so"
+assert_not_contains "$OUT" "removed worktree" "no removed line"
+has_line "$OUT" "kept claim K1: this session holds it (plan-state.sh release K1 ends it)" "the claim stays with its tree"
+[ -d "$WT" ] && [ -d plans/K1/.run.lock ] && ok || nok "the worktree or the claim went"
+git worktree unlock "$WT"
+run as_a rs_ cleanup-plan K1; assert_eq "$CODE" "0" "unlocked: exit"; [ ! -e "$WT" ] && ok || nok "still there once unlocked"
 t "this session's own claim: kept while its worktree is, released once the worktree is gone; the edit guard then lets the main checkout be written"
 # The guard as Claude Code runs it, with EDIT_GUARD=on: exit 2 refuses the write.
 guard_() {  # <path>
@@ -269,5 +324,47 @@ run as_a rs_ cleanup-plan N2
 assert_eq "$CODE" "12" "exit"; assert_contains "$OUT" "kept test env file $SB/.asdlc/test.env: refusing: " "says why"
 assert_contains "$OUT" "no worktree: " "no worktree"; assert_eq "$(cat .asdlc/test.env)" "HANDMADE=1" "the file is kept"
 rm -f .asdlc/test.env
+
+# waiting_built <ID> [pr url]: a two-slice plan this session built on slice 1 in its worktree (with its test env
+# file), now waiting (its slice PR opened, later slices left), the pr recorded when given; the claim released.
+waiting_built() {
+  local id="$1"
+  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n\n### Task 2\nThen this.\n\n## PR slices\n| Slice | Tasks | Why separate |\n|---|---|---|\n| 1 | 1 | first |\n| 2 | 2 | second |\n' "$id" > "plans/$id.plan.md"
+  "$PS" stamp "plans/$id.plan.md" >/dev/null; approve_plan "plans/$id.plan.md"   # an approval hash (helpers.sh): a stamp hash is never RUNNABLE
+  as_a ps_ claim "$id" build >/dev/null || nok "claim $id failed"
+  as_a rs_ start-branch "plans/$id.plan.md" "work" >/dev/null 2>&1 || nok "start-branch $id failed"
+  as_a te_ write "$id" --tree "$W/$id" >/dev/null || nok "test-env write $id failed"
+  echo "$id" > "$W/$id/$id.txt"; git -C "$W/$id" add "$id.txt"; git -C "$W/$id" commit -qm "$id"
+  if [ -n "${2:-}" ]; then as_a ps_ set "plans/$id.plan.md" pr "$2" >/dev/null || nok "set pr $id failed"; fi
+  as_a ps_ set "plans/$id.plan.md" status executing >/dev/null
+  as_a ps_ set "plans/$id.plan.md" status waiting >/dev/null || nok "set waiting $id failed"
+  as_a ps_ release "$id" >/dev/null
+}
+
+t "1.17.0 (council Nit 4): a waiting plan with no pr recorded is refused (2), nothing done"
+cu_sandbox
+waiting_built WN
+assert_eq "$(ps_ get plans/WN.plan.md status)/$(ps_ get plans/WN.plan.md pr)" "waiting/" "waiting, no pr"
+before="$(snap)"
+run as_a rs_ cleanup-plan WN
+assert_eq "$CODE" "2" "exit"; assert_eq "$OUT" "" "no action line"
+assert_contains "$ERR" "refusing: WN is waiting but records no pr, so no PR of it can have merged" "says why"
+assert_contains "$ERR" "nothing done" "says nothing was done"
+assert_eq "$(snap)" "$before" "nothing done"
+assert_eq "$(sed -n 's/^ASDLC_RUN_KEY=//p' "$W/WN/.asdlc/test.env")" "WN" "its test env file is kept"
+[ -d "$W/WN" ] && ok || nok "the worktree is kept"
+
+t "1.17.0: a waiting plan with its pr recorded is cleaned up as before; a done plan still needs no pr"
+waiting_built WP "https://bitbucket.org/acme/widgets/pull-requests/9"
+run as_a rs_ cleanup-plan WP
+assert_eq "$CODE" "0" "exit"
+has_line "$OUT" "cleared $W/WP/.asdlc/test.env (WP)"
+has_line "$OUT" "removed worktree $W/WP (branch $(ps_ get plans/WP.plan.md branch) kept)"
+[ ! -e "$W/WP" ] && ok || nok "the worktree is gone"
+built as_a DN; as_a ps_ release DN >/dev/null
+assert_eq "$(ps_ get plans/DN.plan.md status)/$(ps_ get plans/DN.plan.md pr)" "done/" "done, no pr"
+run as_a rs_ cleanup-plan DN
+assert_eq "$CODE" "0" "a done plan with no pr: exit"
+has_line "$OUT" "removed worktree $W/DN (branch $(ps_ get plans/DN.plan.md branch) kept)"
 
 finish

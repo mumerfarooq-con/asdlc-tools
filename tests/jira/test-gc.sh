@@ -46,10 +46,9 @@ git_sandbox() {
   # what test-env.sh write adds (so a test env file and its temp files never make a worktree dirty)
   printf '.asdlc/test.env\n.asdlc/.test.env.tmp.*\n' >> .git/info/exclude
 }
-human_status() { sed "1,/^-->/s/^status: .*/status: $2/" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
-plan() {  # <ID> [status]: a stamped plan, human-set to status (default approved)
+plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
-  "$PS" stamp "plans/$1.plan.md" >/dev/null; human_status "plans/$1.plan.md" "${2:-approved}"
+  "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 built() {  # <ID>: an approved plan with its branch in .worktrees/<ID> (start-branch)
   plan "$1"; as_a rs_ start-branch "plans/$1.plan.md" "work" >/dev/null 2>&1 || nok "start-branch $1 failed"
@@ -173,6 +172,15 @@ run as_a rs_ gc --remove orphan-worktree "$W/D1"; assert_eq "$CODE" "0" "done an
 has_line "$OUT" "this session still holds the claim on D1; plan-state.sh release D1 ends it" "says how to end the claim"
 as_a ps_ release D1 >/dev/null
 run as_a rs_ gc --remove orphan-worktree "$W/DET"; assert_eq "$CODE" "0" "detached: removed"
+t "--remove orphan-worktree: git worktree remove fails (a locked worktree): exit 1, the worktree kept"
+git worktree add -q -b orphan-l "$W/LOCKED" 2>/dev/null; git worktree lock --reason test "$W/LOCKED"
+run as_a rs_ gc; has_line "$OUT" "orphan-worktree $W/LOCKED" "setup: a locked clean orphan is listed"
+run as_a rs_ gc --remove orphan-worktree "$W/LOCKED"
+assert_eq "$CODE" "1" "exit"; assert_contains "$ERR" "git worktree remove failed for $W/LOCKED" "says so"
+assert_eq "$OUT" "" "no removed line"
+[ -d "$W/LOCKED" ] && ok || nok "the locked worktree went"
+git worktree unlock "$W/LOCKED"
+run as_a rs_ gc --remove orphan-worktree "$W/LOCKED"; assert_eq "$CODE" "0" "unlocked: removed"
 t "--remove of a dirty worktree is refused (12) under either kind, and nothing changes"
 for k in dirty-worktree orphan-worktree; do
   run as_a rs_ gc --remove "$k" "$W/ORPH2"

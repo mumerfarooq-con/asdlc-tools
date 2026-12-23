@@ -2,6 +2,8 @@
 # Post a comment on a Bitbucket PR. Text from $2, from --file, or piped via stdin.
 # Usage: bb-pr-comment.sh <pr-id> "text"   |   echo "text" | bb-pr-comment.sh <pr-id>
 #        bb-pr-comment.sh <pr-id> --file plans/<KEY>/review-brief.md
+# <pr-id> is a Bitbucket PR number: digits only, no leading zero, at most 18 digits, checked in
+# every mode before any file is read or anything is sent (exit 2 otherwise).
 # The first line must start with "[asdlc] " (exit 2 otherwise). A first line starting
 # "[asdlc] Human review:" is refused unless --record is given; only /asdlc:review-tour passes it.
 # --file reads the text from a regular file under plans/ (no symlinks, not empty, at most 32 KB).
@@ -10,6 +12,14 @@
 #   bb-pr-comment.sh --mcp-args <pr-id> "text"   # opens a request, prints the one call to make
 #   bb-pr-comment.sh --from-mcp <pr-id>          # prints "Posted comment to PR <id>" once the capture is there
 #   (the request lives in plans/.mcp/bb/pr-<pr-id>@<session>/, one per PR and session)
+# Exit codes: 0 posted (REST, --from-mcp), or the request opened and its call printed (--mcp-args);
+# 1 a setup problem (no config, BB_WORKSPACE or BB_REPO unset or refused, BITBUCKET_TOKEN unset, or
+# BITBUCKET_EMAIL with BB_AUTH=basic), Bitbucket refused the call, the MCP request could not be written,
+# or (--from-mcp) no valid capture, or BB_TRANSPORT is not mcp; 2 refused, nothing posted: no pr-id or
+# one that is not a plain number, the marker rules above, a bad --file, --file and text together,
+# --fixtures/--conf without the test opt-in, BB_TRANSPORT not rest (REST) or not mcp (--mcp-args) or not
+# valid, no Claude Code session, an MCP server or profile that is not usable, or run from a plan
+# worktree whose main checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -26,13 +36,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 set -- ${POS[@]+"${POS[@]}"}
+# The PR id goes into the REST URL path and the MCP slot name: a plain number or nothing is done.
+# One rule for every script: asdlc_pr_id_ok (review-lib.sh; ASCII digits, no leading zero, at most 18).
+[ $# -ge 1 ] || { echo "usage: bb-pr-comment.sh <pr-id> [text | --file <path>]" >&2; exit 2; }
+PR="$1"
+asdlc_pr_id_ok "$PR" || { echo "pr-id must be a number (digits, no leading zero, at most 18)" >&2; exit 2; }
 if [ -z "$MCP" ]; then
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = rest ] || { echo "BB_TRANSPORT=mcp: run bb-pr-comment.sh --mcp-args, make the call it prints, then bb-pr-comment.sh --from-mcp" >&2; exit 2; }
   asdlc_need_bb
 fi
-PR="${1:?usage: bb-pr-comment.sh <pr-id> [text | --file <path>]}"
-if [ -n "$MCP" ]; then [[ $PR =~ ^[0-9]{1,18}$ ]] || { echo "pr-id must be a number" >&2; exit 2; }; fi
 if [ "$MCP" = from ]; then asdlc_bb_mcp_take "$(asdlc_bb_slot_pr "$PR")" pr_comment >/dev/null || exit 1; echo "Posted comment to PR $PR"; exit 0; fi
 
 # --file: a regular file under plans/, reached without a symlink or a ../ step.

@@ -171,6 +171,17 @@ assert_contains "$(cat plans/PROJ-1/context.md)" "### 104" "the default marker n
 ctx_sandbox 'PIPELINE_COMMENT_MARKER='; run "$JC" fetch PROJ-1
 assert_eq "$CODE" "1" "empty marker exit"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER"; assert_eq "$(requests)" "[]" "no request"
 
+t "1.17.0: a bad marker exits 1 from fingerprint and mcp-request too (the documented code), with nothing opened"
+ctx_sandbox; run "$JC" fetch PROJ-1; assert_eq "$CODE" "0" "fetch"
+for m in '' '  '; do
+  conf_set PIPELINE_COMMENT_MARKER "$m"
+  run "$JC" fingerprint plans/PROJ-1/raw
+  assert_eq "$CODE" "1" "fingerprint exit [$m]"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER" "fingerprint reason [$m]"; assert_eq "$OUT" "" "no value printed [$m]"
+  run "$JC" mcp-request PROJ-1 --for fetch
+  assert_eq "$CODE" "1" "mcp-request exit [$m]"; assert_contains "$ERR" "PIPELINE_COMMENT_MARKER" "mcp-request reason [$m]"; assert_eq "$OUT" "" "no call printed [$m]"
+  assert_eq "$(ls plans/PROJ-1/.mcp 2>/dev/null)" "" "no request opened [$m]"
+done
+
 t "bad inputs: not a key, non-integer caps"
 ctx_sandbox
 for bad in proj-1 PROJ-1x '../x' 'PROJ-1/../x' ''; do
@@ -334,7 +345,7 @@ approved_plan() {  # [KEY]: fetch, write a plan, stamp it (picks up the fingerpr
   run "$JC" fetch "$k" >/dev/null 2>&1
   printf '# %s: plan\n\n## Changes\n1. do it\n' "$k" > "plans/$k.plan.md"
   "$PS" stamp "plans/$k.plan.md" >/dev/null
-  sed "1,/^-->/s/^status: .*/status: approved/" "plans/$k.plan.md" > "plans/$k.plan.md.t" && mv "plans/$k.plan.md.t" "plans/$k.plan.md"
+  approve_plan "plans/$k.plan.md"
   : > "$ASDLC_FIXTURE_LOG"
 }
 edit_fx() {  # <fixture file under fx/jira/rest/api/2/> <jq filter>
@@ -508,7 +519,7 @@ t "check: not applicable gives exit 2 and no request (no fingerprint, not RUNNAB
 ctx_sandbox; run "$JC" fetch PROJ-1 >/dev/null 2>&1; printf '# p\n\n## Changes\n1. x\n' > plans/PROJ-1.plan.md
 rm plans/PROJ-1/fingerprint; "$PS" stamp plans/PROJ-1.plan.md >/dev/null
 assert_eq "$("$PS" get plans/PROJ-1.plan.md ticket_fingerprint)" "" "stamped without a fingerprint"
-sed "1,/^-->/s/^status: .*/status: approved/" plans/PROJ-1.plan.md > "$SB/t" && mv "$SB/t" plans/PROJ-1.plan.md; : > "$ASDLC_FIXTURE_LOG"
+approve_plan plans/PROJ-1.plan.md; : > "$ASDLC_FIXTURE_LOG"
 run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "2" "no fingerprint"; assert_contains "$ERR" "re-plan"; assert_eq "$OUT" "" "stdout"
 ctx_sandbox; approved_plan; sed "1,/^-->/s/^status: .*/status: pending/" plans/PROJ-1.plan.md > "$SB/t" && mv "$SB/t" plans/PROJ-1.plan.md
 run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "2" "pending"; assert_contains "$ERR" "not RUNNABLE"
@@ -517,7 +528,7 @@ for st in executing done stale needs-info; do
   run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "2" "$st"
 done
 ctx_sandbox; mkdir plans; printf '# prd plan\n\n## Changes\n1. x\n' > plans/my-prd.plan.md; "$PS" stamp plans/my-prd.plan.md >/dev/null
-sed "1,/^-->/s/^status: .*/status: approved/" plans/my-prd.plan.md > "$SB/t" && mv "$SB/t" plans/my-prd.plan.md
+approve_plan plans/my-prd.plan.md
 run "$JC" check plans/my-prd.plan.md; assert_eq "$CODE" "2" "non-Jira id"; assert_contains "$ERR" "not a Jira key"
 run "$JC" check plans/PROJ-9.plan.md; assert_eq "$CODE" "2" "no plan file"
 run "$JC" check; assert_eq "$CODE" "2" "no argument"; run "$JC" check a b; assert_eq "$CODE" "2" "two arguments"
@@ -827,7 +838,7 @@ mcp_approved_plan() {  # a plan made over MCP: fetch from captures, stamp, appro
   run "$JC" fetch PROJ-1 --source mcp >/dev/null 2>&1
   printf '# PROJ-1: plan\n\n## Changes\n1. do it\n' > plans/PROJ-1.plan.md
   "$PS" stamp plans/PROJ-1.plan.md >/dev/null
-  sed "1,/^-->/s/^status: .*/status: approved/" plans/PROJ-1.plan.md > plans/PROJ-1.plan.md.t && mv plans/PROJ-1.plan.md.t plans/PROJ-1.plan.md
+  approve_plan plans/PROJ-1.plan.md
   : > "$ASDLC_FIXTURE_LOG"; cp plans/PROJ-1.plan.md "$SB/before"
 }
 check_caps() {  # [issue filter] [epoch offset]: open a check request and capture the issue under it

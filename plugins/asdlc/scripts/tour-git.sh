@@ -12,7 +12,10 @@
 #                                            the merge-base diff origin/<target>...origin/<branch>
 #   tour-git.sh changed <sha40> <branch>     names changed in <sha40>..origin/<branch> (re-review filter)
 # A ref or path that starts with '-' or holds a control character is refused, as is a bad ref name.
-# Exit 2 = refusal or unknown form, 1 = git failure.
+# Exit codes: 0 done; 2 refused (bad ref, path or sha40) or unknown form; 1 `head` found no
+# origin/<branch> (fetch first). Every other failure is git's own exit code, passed on as it is:
+# `show` exits 1 when git grep prints nothing (the path is not in the branch, or the file is
+# empty), and a missing remote branch, ref or sha gives 128 (fetch, show, diff, changed).
 set -euo pipefail
 
 die2() { echo "tour-git: $*" >&2; exit 2; }

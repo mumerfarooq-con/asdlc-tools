@@ -22,9 +22,10 @@
 #   run-state.sh gc --remove <kind> <target>   # HUMAN ONLY, never pre-approved: remove exactly one finding
 #   run-state.sh cleanup-plan <plan>           # after its PR merged: env file, links, clean worktree, dead claim
 #
-# The plan worktree code (start-branch, tree-path, tree-status, main-status, stage, gc's worktree half and
-# cleanup-plan's links) lives in scripts/tree-lib.sh since 1.16.0; this header stays the specification of
-# these verbs.
+# The plan worktree code (start-branch, tree-path, tree-status, main-status, stage) lives in
+# scripts/tree-lib.sh since 1.16.0, and gc, gc --remove and cleanup-plan (gc's worktree half and
+# cleanup-plan's links included) in scripts/gc-lib.sh since 1.17.0; this header stays the specification
+# of these verbs.
 #
 # force-unlock is deliberately not a prefix of any other subcommand, so a permission rule
 # like "run-state.sh unlock:*" can never pre-approve it. gc --remove is pre-approved by no rule either:
@@ -38,7 +39,9 @@
 #             purpose "run") and excludes no other run of this version. The same session again is a
 #             no-op; a resumed session (same id, recorded PID dead) takes its registration back. No
 #             session (no live CLAUDE_PID and no claude ancestor) -> refused (2). It prints the run id,
-#             the session's label (8 characters of the session id @ the short host name).
+#             the session's label (8 characters of the session id @ the short host name). A new
+#             registration prints "warn: plans/.runs/ is not git-ignored; …" on stderr (1.17.0) when git
+#             check-ignore says so, and still exits 0.
 #   The version-2 sentinel. lock also makes plans/.jira-run.lock/ (the 1.12.x lock directory) holding
 #             a file "version" that reads "version: 2", if it is absent, and never removes it, so a
 #             1.12.x session's `mkdir` lock always fails with its usual "locked" message, whose holder
@@ -198,10 +201,14 @@
 # main checkout, after the ticket transition and before it deletes the branch. It may be pre-approved
 # (`run-state.sh cleanup-plan:*`). <plan> is plans/<ID>.plan.md in this checkout, or a bare <ID>; its
 # status must be done or waiting (a failed, skipped or blocked plan keeps its worktree for a human: gc lists
-# it). First, before anything changes: another session's claim on the plan (live, other-host, or unknown:
-# being written or unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's
-# worktree (2: the session would lose its directory) and a recorded branch that fails start-branch's
-# rules (2). The plan's tree is tree_of_plan's (tree-path). Then, in order, one stdout line per action:
+# it), and a waiting plan must record a pr (plan-state.sh get <plan> pr; 1.17.0): with none, no PR of it
+# can have merged, so it is exit 2 and nothing is done (a done plan needs none). First, before anything
+# changes: another session's claim on the plan (live, other-host, or unknown: being written or
+# unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's worktree (2: the
+# session would lose its directory) and a recorded branch that fails start-branch's rules (2). The
+# plan's tree is tree_of_plan's (tree-path). The claim is read once more just before step 1 (1.17.0):
+# taken by another session since the first check, it is exit 10 and nothing is done, so that session
+# keeps its test env file. Then, in order, one stdout line per action:
 #   1. test-env.sh clear <plan> --tree <tree>, where <tree> is the plan's tree, else the tree its claim
 #      records, else the main checkout: "cleared <path> (<key>)". The file is read first, when it is this
 #      plan's run, for step 5. A file test-env.sh will not clear (another live build's, exit 10; not
@@ -211,7 +218,7 @@
 #      --untracked-files=normal in <WT> lists nothing but its own links; ignored files do not count) and no
 #      WORKTREE_LINKS path holds a real file or directory there, its WORKTREE_LINKS links are removed (only
 #      a symbolic link whose text is <MAIN>/<path>, as start-branch made it; never a real file, never what
-#      it points at; tree_links_judge in tree-lib.sh): "removed link <WT>/<path>"; then git worktree remove
+#      it points at; tree_links_judge in gc-lib.sh): "removed link <WT>/<path>"; then git worktree remove
 #      <WT>, never --force: "removed worktree <WT> (branch <branch> kept)". The branch is kept:
 #      /asdlc:merged deletes it. Otherwise the worktree is kept as it is, links included, so a human can
 #      finish the work there: "kept dirty worktree <WT>: <why>", exit 12. The plan's claim is looked at
@@ -235,10 +242,10 @@
 #      line (a warning on stderr).
 # Running it again is safe: what is gone is not reported again (step 5 is printed every time).
 # Exit 0 done; 1 git worktree remove failed; 2 bad input or refused (usage, no such plan, not done or
-# waiting, a bad recorded branch, called from inside the plan's worktree; nothing done); 10 another session
-# holds the plan's claim (nothing done), or took it before step 3 (the worktree kept); 12 something was
-# kept: the worktree has changes or a real file at a WORKTREE_LINKS path, or the test env file was not
-# cleared (12 also with no worktree, or in legacy mode).
+# waiting, waiting with no pr recorded, a bad recorded branch, called from inside the plan's worktree;
+# nothing done); 10 another session holds the plan's claim (nothing done), or took it during step 1 (the
+# worktree kept); 12 something was kept: the worktree has changes or a real file at a WORKTREE_LINKS
+# path, or the test env file was not cleared (12 also with no worktree, or in legacy mode).
 #
 # next-slice (item 7, D-H9: a plan can be split into up to 3 sequential PR slices) moves a plan that
 # is `waiting` (a slice's PR is open and later slices remain) back to `approved` for the next slice. It
@@ -261,7 +268,7 @@
 # this process's; a bad WORKTREE_LINKS; a symlinked or tracked .worktrees); 10 lock: this session id's registration
 # is held by another live process (the session was resumed twice);
 # start-branch and next-slice: another session holds the plan's claim live (nothing written); 11 reset-executing refused
-# some plan (its approved part changed); 12 start-branch: the plan's worktree has uncommitted changes on another branch
+# some plan (its approved part changed, it was never approved: a stamp hash, or it is EDITED); 12 start-branch: the plan's worktree has uncommitted changes on another branch
 # (gc --remove: the worktree to remove has changes);
 # 13 the branch exists but this plan didn't record it; 14 the plan's recorded branch is gone;
 # 15 the plan has logged progress but records no branch (the branch is gone or was cleared);
@@ -282,7 +289,8 @@
 # test env file was kept.
 # main-status: 0 printed; 1 git failed; 2 usage, or not in a git checkout.
 # next-slice: 0 moved to the next slice; 2 refused (not waiting, no later slice, bad config); 10 claimed live by
-# another session; 11 the approved part changed (re-stamp, re-approve); 16 no header block; 19 the merge is not confirmed.
+# another session; 11 the approved part changed (re-stamp, re-approve), or the plan was never approved (a stamp hash);
+# 16 no header block; 19 the merge is not confirmed.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -294,6 +302,7 @@ RUNS="$PLANS/.runs"
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"      # die, re_ok, compute_state, slice_info, restore_approved, the temp-file trap
 . "$ASDLC_SHARED_SCRIPTS/claim-lib.sh"     # claim records: identity, state, guard, removal
 . "$ASDLC_SHARED_SCRIPTS/tree-lib.sh"      # plan worktrees: tree_of_plan, start-branch, stage, main-status (needs PS)
+. "$ASDLC_SHARED_SCRIPTS/gc-lib.sh"        # gc, gc --remove, cleanup-plan (needs PS, PLANS, RUNS)
 
 die() { echo "$2" >&2; exit "$1"; }
 plan_id() { local i; i="$("$PS" get "$1" ticket 2>/dev/null || true)"; echo "${i:-$(basename "$1" .plan.md)}"; }
@@ -338,6 +347,13 @@ sentinel_ensure() {
 }
 # The registration paths of this session (claim_me first).
 reg_paths() { CLAIM_KIND=run; CL_PARENT="$RUNS"; CL_DIR="$RUNS/$ME_SID"; CL_ID="$ME_SID"; }
+# A new registration warns once when plans/.runs/ is not git-ignored (1.17.0; check-ignore exit 1; 128,
+# no repository, says nothing), as plan-state.sh claim does for plans/<ID>/: the record names the session.
+reg_ignore_warn() {
+  local rc=0
+  git -C "$RUNS" check-ignore -q "$ME_SID" 2>/dev/null || rc=$?
+  [ "$rc" != 1 ] || echo "warn: plans/.runs/ is not git-ignored; it holds this session's run registration (session id, host name): add plans/*/ to .gitignore" >&2
+}
 # Register this session's run: mkdir, or the same session's again, or a resumed session's takeover.
 register_run() {
   local n=0
@@ -345,7 +361,7 @@ register_run() {
   reg_paths
   while [ "$n" -lt 5 ]; do
     n=$((n + 1))
-    if mkdir "$CL_DIR" 2>/dev/null; then claim_write run; return 0; fi
+    if mkdir "$CL_DIR" 2>/dev/null; then claim_write run; reg_ignore_warn; return 0; fi
     claim_state
     case "$CL_STATE" in
       none) continue ;;
@@ -472,479 +488,6 @@ stage_claim_ok() {
     mine) die 10 "refusing: this session holds $CL_ID's claim for $CL_PURPOSE, not for build; nothing staged" ;;
     *) die 10 "refusing: this session does not hold the build claim on $CL_ID (claimed by $(claim_holder), $CL_STATE); nothing staged" ;;
   esac
-}
-
-# ---- gc (1.16.0; see "gc" above) -------------------------------------------------------------------
-GC_N=0
-GC_TMP_MIN=10      # a temp file younger than this many minutes may still be in use by a write
-gc_line() { printf '%s\n' "$1"; GC_N=$((GC_N + 1)); }
-# The work trees of this repository (the main checkout first), symlinks resolved, one per line in
-# GC_TREES: where test env files and their temp files can be. A worktree whose directory is gone, or
-# whose path holds a control character, is left out.
-gc_trees() {
-  local list p r q
-  GC_TREES=""
-  list="$(asdlc_worktree_list "$MAIN")" || die 1 "could not list the worktrees of $MAIN (git worktree list)"
-  while IFS=$'\t' read -r p r; do
-    [ -n "$p" ] && [ -d "$p" ] || continue
-    q="$(cd "$p" 2>/dev/null && pwd -P)" || continue
-    if has_eol "$q" || ! re_ok "$q" '^[^[:cntrl:]]+$'; then continue; fi
-    GC_TREES="$GC_TREES$q"$'\n'
-  done <<EOF
-$list
-EOF
-}
-gc_is_tree() { grep -xF -- "$1" <<<"$GC_TREES" >/dev/null; }   # <physical path>
-# The plans directory, absolute and physical (gc prints absolute paths).
-gc_plans_abs() {
-  if [ -d "$PLANS" ]; then GC_PLANS="$(cd "$PLANS" && pwd -P)"; else GC_PLANS="$(pwd -P)/plans"; fi
-}
-
-# A plan worktree (tree_wt_each): orphan-worktree when clean, dirty-worktree when it has changes and is
-# an orphan or no session may be building its plan (gc_plan_held).
-gc_wt_one() {  # <path> <ref>
-  tree_wt_judge "$1" "$2"
-  if [ "$TJ_DIRTY" = 1 ]; then
-    if [ "$TJ_ORPHAN" = 1 ] || ! gc_plan_held "$TJ_PLAN"; then gc_line "dirty-worktree $1"; fi
-  elif [ "$TJ_ORPHAN" = 1 ]; then
-    gc_line "orphan-worktree $1"
-  fi
-  return 0
-}
-# Whether a session may be using the plan's worktree: its claim (any purpose) is mine, live, on another
-# host, or unknown (being written, or unreadable).
-gc_plan_held() {  # <plan path>
-  local plan="$1" CLAIM_KIND=plan
-  claim_paths || return 1
-  claim_state
-  case "$CL_STATE" in mine|live|other-host|unknown) return 0 ;; esac
-  return 1
-}
-# A plan claim (claim_each): dead-claim (dead, or this session's own from before a resume, whose
-# process is gone too), other-host-claim.
-gc_claim_one() {
-  case "$CL_STATE" in
-    dead|resumable) gc_line "dead-claim $1 ${CL_LABEL:-unknown}" ;;
-    other-host) gc_line "other-host-claim $1 $CL_LABEL $CL_HOST" ;;
-  esac
-  return 0
-}
-# The run registrations: stale-run (dead), other-host-claim run:<session>.
-gc_runs() {
-  local d CLAIM_KIND=run
-  [ -d "$RUNS" ] || return 0
-  for d in "$RUNS"/*; do
-    [ -d "$d" ] && [ ! -L "$d" ] || continue
-    CL_PARENT="$RUNS"; CL_DIR="$d"; CL_ID="${d##*/}"
-    claim_state
-    case "$CL_STATE" in
-      dead|resumable) gc_line "stale-run $CL_ID" ;;
-      other-host) gc_line "other-host-claim run:$CL_ID $CL_LABEL $CL_HOST" ;;
-    esac
-  done
-}
-# Old temp files (D7): plans/.*.tmp.* (plan writes, plan-lib.sh) and <tree>/.asdlc/.test.env.tmp.*
-# (test-env.sh write) in every tree, left only by a hard kill between the temp file and the mv.
-gc_tmp() {
-  local t f
-  if [ -d "$PLANS" ]; then
-    while IFS= read -r f; do
-      [ -n "$f" ] && gc_line "tmp-file $GC_PLANS/${f##*/}"
-    done < <(find "$PLANS/" -maxdepth 1 -type f -name '.*.tmp.*' -mmin +"$GC_TMP_MIN" 2>/dev/null | LC_ALL=C sort)
-  fi
-  while IFS= read -r t; do
-    [ -n "$t" ] && [ -d "$t/.asdlc" ] && [ ! -L "$t/.asdlc" ] || continue
-    while IFS= read -r f; do
-      [ -n "$f" ] && gc_line "tmp-file $t/.asdlc/${f##*/}"
-    done < <(find "$t/.asdlc/" -maxdepth 1 -type f -name '.test.env.tmp.*' -mmin +"$GC_TMP_MIN" 2>/dev/null | LC_ALL=C sort)
-  done <<EOF
-$GC_TREES
-EOF
-}
-# Whether run key GC_KEY is named by some plan claim, in any state (claim_each): a record's key (1.15.0
-# on); for a record without one (1.14, or none readable), the claim's <ID>, or the plan's ticket, alone
-# or followed by -s<k>.
-gc_key_named() {  # <key>
-  GC_KEY="$1"; GC_NAMED=0
-  claim_each gc_names_one "$PLANS"
-  [ "$GC_NAMED" = 1 ]
-}
-gc_names_one() {
-  local t
-  if [ -n "$CL_KEY" ]; then
-    [ "$CL_KEY" != "$GC_KEY" ] || GC_NAMED=1
-    return 0
-  fi
-  if gc_run_of "$1"; then GC_NAMED=1; return 0; fi
-  if [ -f "$plan" ]; then
-    t="$("$PS" get "$plan" ticket 2>/dev/null </dev/null || true)"
-    if [ -n "$t" ] && gc_run_of "$t"; then GC_NAMED=1; fi
-  fi
-  return 0
-}
-gc_run_of() {  # <base>: GC_KEY is <base>, or <base>-s<k>
-  [ "$GC_KEY" != "$1" ] || return 0
-  case "$GC_KEY" in "$1"-s*) re_ok "${GC_KEY#"$1"-s}" '^[0-9]+$' && return 0 ;; esac
-  return 1
-}
-# The test env file of tree <t> is an orphan: a plain file (no symbolic link at it or at .asdlc), not
-# tracked, with exactly one well-formed ASDLC_RUN_KEY line (so test-env.sh wrote it), whose run no claim
-# names. Sets GC_ENV_KEY. A file this script cannot read as test-env.sh's is never an orphan.
-gc_env_orphan() {  # <tree>
-  local t="$1" f="$1/.asdlc/test.env" n
-  GC_ENV_KEY=""
-  [ ! -L "$t/.asdlc" ] && [ ! -L "$f" ] && [ -f "$f" ] || return 1
-  if git -C "$t" ls-files --error-unmatch -- .asdlc/test.env >/dev/null 2>&1; then return 1; fi
-  n="$(grep -c '^ASDLC_RUN_KEY=' "$f" 2>/dev/null || true)"
-  [ "$n" = 1 ] || return 1
-  GC_ENV_KEY="$(sed -n 's/^ASDLC_RUN_KEY=//p' "$f")"
-  re_ok "$GC_ENV_KEY" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || return 1
-  ! gc_key_named "$GC_ENV_KEY"
-}
-gc_envs() {
-  local t
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    if gc_env_orphan "$t"; then gc_line "env-file-orphan $t"; fi
-  done <<EOF
-$GC_TREES
-EOF
-}
-# The checks gc and gc --remove both start with (after claim_me): plans and its registrations are no
-# symbolic links; MAIN, GC_TREES and GC_PLANS are set.
-gc_setup() {
-  [ ! -L "$PLANS" ] || die 2 "refusing: $PLANS is a symbolic link"
-  [ ! -L "$RUNS" ] || die 2 "refusing: $RUNS is a symbolic link"
-  wt_main; gc_trees; gc_plans_abs
-}
-# gc: every finding, one line each (see "gc" above). Read-only.
-gc_list() {
-  gc_setup
-  tree_wt_each gc_wt_one
-  claim_each gc_claim_one "$PLANS"
-  gc_runs
-  gc_tmp
-  gc_envs
-  echo "gc: $GC_N finding(s); a human removes one with run-state.sh gc --remove <kind> <target>" >&2
-}
-
-# ---- gc --remove <kind> <target> (HUMAN ONLY; see "gc" above) -----------------------------------------
-gc_rm_worktree() {  # <path>
-  local q plan
-  [ -d "$1" ] && [ ! -L "$1" ] || die 2 "refusing: $1 is not a directory; give the path gc printed"
-  case "$1" in /*) ;; *) die 2 "refusing: give the absolute path gc printed, not $1" ;; esac
-  q="$(cd "$1" && pwd -P)" || die 2 "refusing: cannot resolve $1"
-  case "${ASDLC_CALLER_PWD:-}/" in
-    "$q"/*) die 2 "refusing: called from inside $q, which this command removes; run it from the main checkout $MAIN — nothing was removed" ;;
-  esac
-  GC_WANT="$q"; GC_REF=""; GC_HIT=0
-  tree_wt_each gc_wt_find || true      # gc_wt_find stops the walk (status 1) at the match
-  [ "$GC_HIT" = 1 ] || die 2 "refusing: $q is not a plan worktree (a worktree of this repository at $MAIN/.worktrees/<id>); gc removes no other directory"
-  tree_wt_judge "$q" "$GC_REF"
-  [ "$TJ_DIRTY" = 0 ] \
-    || die 12 "refusing: $q has uncommitted or untracked changes (git -C $q status); commit, stash or delete them first. Nothing was removed: gc never removes a dirty worktree and never uses --force"
-  [ "$TJ_ORPHAN" = 1 ] \
-    || die 2 "refusing: $q is not an orphan worktree: $TJ_PLAN records its branch $TJ_BRANCH (and is not done with that branch merged into origin/$TARGET_BRANCH); nothing was removed"
-  if [ -n "$TJ_PLAN" ]; then     # as cleanup-plan: a session that holds the plan may still be in the worktree
-    plan="$TJ_PLAN"; cp_claim
-    [ "$CP_HELD" = 0 ] \
-      || die 10 "refusing: $(basename "$TJ_PLAN" .plan.md) is claimed by $(claim_holder) ($CL_STATE); only that session cleans up its worktree — nothing was removed"
-  fi
-  git -C "$MAIN" worktree remove "$q" || die 1 "git worktree remove failed for $q (see above); nothing else was changed"
-  echo "removed the worktree $q ($TJ_WHY); its branch ${TJ_BRANCH:-(none: detached)} is kept"
-  if [ -n "$TJ_PLAN" ] && [ "$CL_STATE" = mine ]; then
-    echo "this session still holds the claim on $(basename "$TJ_PLAN" .plan.md); plan-state.sh release $(basename "$TJ_PLAN" .plan.md) ends it"
-  fi
-}
-gc_wt_find() { if [ "$1" = "$GC_WANT" ]; then GC_HIT=1; GC_REF="$2"; return 1; fi; return 0; }
-gc_rm_claim() {  # <dead|other-host> <ID, or run:<session> for other-host>
-  local want="$1" what CLAIM_KIND=plan
-  case "$2" in
-    run:*)
-      [ "$want" = other-host ] || die 2 "refusing: a run registration is removed with stale-run <session> (dead) or other-host-claim run:<session>"
-      re_ok "${2#run:}" '^[A-Za-z0-9_-]+$' || die 2 "refusing: '$(printf '%s' "${2#run:}" | tr -cd '[:print:]')' is not a session id"
-      CLAIM_KIND=run; CL_PARENT="$RUNS"; CL_DIR="$RUNS/${2#run:}"; CL_ID="${2#run:}"; what="run registration $CL_ID" ;;
-    *)
-      re_ok "$2" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die 2 "refusing: '$(printf '%s' "$2" | tr -cd '[:print:]')' is not a plan id"
-      plan="$PLANS/$2.plan.md"; claim_paths; what="claim on $2" ;;
-  esac
-  [ -d "$CL_DIR" ] || [ -L "$CL_DIR" ] || die 2 "refusing: there is no $what; nothing was removed"
-  claim_state
-  case "$want:$CL_STATE" in
-    dead:dead|dead:resumable|other-host:other-host) ;;
-    *) die 2 "refusing: the $what is $CL_STATE (held by $(claim_holder)), not $want; nothing was removed" ;;
-  esac
-  claim_reap || die 2 "refusing: the $what changed while it was being removed; nothing was removed (run gc again)"
-  [ "$CLAIM_KIND" != run ] || rmdir "$RUNS" 2>/dev/null || true
-  echo "removed the $what ($want: ${CL_LABEL:-unknown} on ${CL_HOST:-unknown})"
-}
-gc_rm_run() {  # <session>
-  local CLAIM_KIND=run
-  re_ok "$1" '^[A-Za-z0-9_-]+$' || die 2 "refusing: '$(printf '%s' "$1" | tr -cd '[:print:]')' is not a session id"
-  CL_PARENT="$RUNS"; CL_DIR="$RUNS/$1"; CL_ID="$1"
-  [ -d "$CL_DIR" ] || [ -L "$CL_DIR" ] || die 2 "refusing: there is no run registration $1; nothing was removed"
-  claim_state
-  case "$CL_STATE" in dead|resumable) ;; *) die 2 "refusing: the run registration $1 is $CL_STATE (held by $(claim_holder)), not dead; nothing was removed" ;; esac
-  claim_reap || die 2 "refusing: the run registration $1 changed while it was being removed; nothing was removed (run gc again)"
-  rmdir "$RUNS" 2>/dev/null || true
-  echo "removed the stale run registration $1 (${CL_LABEL:-unknown})"
-}
-gc_rm_tmp() {  # <path>
-  local d b dp t ok=0
-  case "$1" in /*) ;; *) die 2 "refusing: give the absolute path gc printed, not $1" ;; esac
-  d="${1%/*}"; b="${1##*/}"; [ -n "$d" ] || d=/
-  [ -d "$d" ] && [ ! -L "$d" ] || die 2 "refusing: $d is not a directory"
-  dp="$(cd "$d" && pwd -P)" || die 2 "refusing: cannot resolve $d"
-  if [ "$dp" = "$GC_PLANS" ]; then
-    case "$b" in .*.tmp.*) ok=1 ;; esac
-  else
-    while IFS= read -r t; do
-      [ -n "$t" ] && [ "$dp" = "$t/.asdlc" ] || continue
-      case "$b" in .test.env.tmp.*) ok=1 ;; esac
-    done <<EOF
-$GC_TREES
-EOF
-  fi
-  [ "$ok" = 1 ] || die 2 "refusing: $1 is not a temp file gc lists (plans/.*.tmp.*, or <tree>/.asdlc/.test.env.tmp.* in a work tree of this repository); nothing was removed"
-  [ -f "$dp/$b" ] && [ ! -L "$dp/$b" ] || die 2 "refusing: $dp/$b is not a regular file; nothing was removed"
-  [ -n "$(find "$dp/$b" -maxdepth 0 -mmin +"$GC_TMP_MIN" 2>/dev/null)" ] \
-    || die 2 "refusing: $dp/$b is younger than $GC_TMP_MIN minutes, so a write may still be using it; nothing was removed"
-  rm -f "$dp/$b"
-  echo "removed the temp file $dp/$b"
-}
-gc_rm_env() {  # <tree>
-  local q
-  case "$1" in /*) ;; *) die 2 "refusing: give the absolute path gc printed, not $1" ;; esac
-  [ -d "$1" ] && [ ! -L "$1" ] || die 2 "refusing: $1 is not a directory"
-  q="$(cd "$1" && pwd -P)" || die 2 "refusing: cannot resolve $1"
-  gc_is_tree "$q" || die 2 "refusing: $q is not a work tree of this repository; nothing was removed"
-  gc_env_orphan "$q" \
-    || die 2 "refusing: $q/.asdlc/test.env is not an orphan test env file (none there, not written by test-env.sh, or a claim names its run${GC_ENV_KEY:+ $GC_ENV_KEY}); nothing was removed"
-  rm -f "$q/.asdlc/test.env"
-  echo "removed the test env file $q/.asdlc/test.env (run $GC_ENV_KEY, which no claim names)"
-}
-gc_remove() {  # <kind> <target>
-  local kind="$1" target="$2"
-  if has_eol "$target" || ! re_ok "$target" '^[^[:cntrl:]]+$'; then die 2 "refusing: the target holds a control character"; fi
-  gc_setup
-  case "$kind" in
-    orphan-worktree|dirty-worktree) gc_rm_worktree "$target" ;;
-    dead-claim) gc_rm_claim dead "$target" ;;
-    other-host-claim) gc_rm_claim other-host "$target" ;;
-    stale-run) gc_rm_run "$target" ;;
-    tmp-file) gc_rm_tmp "$target" ;;
-    env-file-orphan) gc_rm_env "$target" ;;
-    *) die 2 "refusing: unknown kind '$(printf '%s' "$kind" | tr -cd '[:print:]')' (orphan-worktree, dirty-worktree, dead-claim, other-host-claim, stale-run, tmp-file, env-file-orphan)" ;;
-  esac
-}
-
-# ---- cleanup-plan <plan> (1.16.0, D-P10; see "cleanup-plan" above) ----------------------------------
-# The test database suffix of run key $1, exactly as test-env.sh derives it (te_suffix_of there): _ then the
-# key lowercased, every character outside [a-z0-9_] made '_'; a key over 40 characters keeps its first 31,
-# then '_' and the 8 hex digits of its cksum. tests/jira/test-cleanup.sh checks that the two agree.
-cp_suffix_of() {
-  local s h
-  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9_' '_')"
-  if [ "${#1}" -gt 40 ]; then
-    h="$(printf '%s' "$1" | cksum | awk '{print $1}')"
-    s="${s:0:31}_$(printf '%08x' "$h")"
-  fi
-  printf '_%s\n' "$s"
-}
-# Whether run key $1 is a run of the plan (CP_ID, CP_TICKET): either one, alone or followed by -s<k>.
-cp_key_of_plan() {
-  GC_KEY="$1"
-  gc_run_of "$CP_ID" && return 0
-  [ -n "$CP_TICKET" ] && gc_run_of "$CP_TICKET"
-}
-# Step 1's read of <tree>/.asdlc/test.env, before it is cleared: when it is test-env.sh's file (a plain
-# file, one well-formed ASDLC_RUN_KEY line) and its run is this plan's, CP_ENV=1 with CP_ENV_KEY,
-# CP_ENV_SUFFIX and CP_ENV_PORT (empty when absent or odd) and CP_ENV_LINES (its other NAME=value lines:
-# the TEST_ENV pairs as the build had them). Else CP_ENV=0.
-cp_read_env() {  # <tree>
-  local f="$1/.asdlc/test.env" n k
-  CP_ENV=0; CP_ENV_KEY=""; CP_ENV_SUFFIX=""; CP_ENV_PORT=""; CP_ENV_LINES=""
-  [ ! -L "$1/.asdlc" ] && [ ! -L "$f" ] && [ -f "$f" ] || return 0
-  n="$(grep -c '^ASDLC_RUN_KEY=' "$f" 2>/dev/null || true)"
-  [ "$n" = 1 ] || return 0
-  k="$(sed -n 's/^ASDLC_RUN_KEY=//p' "$f")"
-  re_ok "$k" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || return 0
-  cp_key_of_plan "$k" || return 0
-  CP_ENV=1; CP_ENV_KEY="$k"
-  CP_ENV_SUFFIX="$(sed -n 's/^ASDLC_TEST_DB_SUFFIX=//p' "$f" | head -n1)"
-  re_ok "$CP_ENV_SUFFIX" '^_[a-z0-9_]+$' || CP_ENV_SUFFIX=""
-  CP_ENV_PORT="$(sed -n 's/^ASDLC_TEST_PORT=//p' "$f" | head -n1)"
-  re_ok "$CP_ENV_PORT" '^[0-9]{1,5}$' || CP_ENV_PORT=""
-  CP_ENV_LINES="$(grep -E '^[A-Z][A-Z0-9_]*=' "$f" | grep -v '^ASDLC_' || true)"
-}
-# The plan's claim, read afresh (claim_state; CL_* stay set for the caller): CP_HELD=1 when another session
-# holds it (live, other-host, or unknown: being written or unreadable), as claim_guard judges it.
-cp_claim() {
-  local CLAIM_KIND=plan
-  claim_paths
-  claim_state
-  case "$CL_STATE" in live|other-host|unknown) CP_HELD=1 ;; *) CP_HELD=0 ;; esac
-}
-# Step 5: "test database to drop: <name>" for each pair whose name looks like a database's, then the suffix.
-cp_db_names() {  # <key> <suffix> <port, may be empty>
-  local lines name val pp='{port}'
-  if [ "$CP_ENV" = 1 ]; then
-    lines="$CP_ENV_LINES"
-  elif asdlc_test_env_check "$TEST_ENV" 2>/dev/null; then
-    lines="$(asdlc_test_env_lines "$TEST_ENV" "$1" "$2" "${3:-$pp}")"
-  else
-    echo "warn: TEST_ENV in ${ASDLC_CONF_FILE:-.asdlc/jira.conf} is refused (jira-setup.sh check says why); no test database names from it" >&2
-    lines=""
-  fi
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    val="$(printf '%s' "${name#*=}" | LC_ALL=C tr -cd '[:print:]')"; name="${name%%=*}"
-    case "$name" in
-      *DB*|*DATABASE*|*SCHEMA*) if [ -n "$val" ]; then echo "test database to drop: $val"; fi ;;
-    esac
-  done <<EOT
-$lines
-EOT
-  echo "test database suffix: $2"
-}
-# The plan's tree, as tree-path finds it (tree_of_plan), in a subshell, since its "no worktree" (exit 1) is
-# no error here: CP_TREE, CP_LEGACY and CP_BRANCH, or CP_TREE empty with the reason in CP_WHY. Dies 2 (and
-# nothing has changed yet) on tree_of_plan's 2: a bad recorded branch, or a plan it cannot read.
-cp_tree() {
-  local out rc=0
-  CP_TREE=""; CP_LEGACY=""; CP_BRANCH=""; CP_WHY=""
-  out="$( { tree_of_plan; printf 'T:%s\nL:%s\nB:%s\n' "$tp_tree" "${tp_legacy:-}" "$tp_branch"; } 2>&1 )" || rc=$?
-  case "$rc" in
-    0) CP_TREE="$(printf '%s\n' "$out" | sed -n 's/^T://p' | tail -n1)"
-       CP_LEGACY="$(printf '%s\n' "$out" | sed -n 's/^L://p' | tail -n1)"
-       CP_BRANCH="$(printf '%s\n' "$out" | sed -n 's/^B://p' | tail -n1)" ;;
-    1) CP_WHY="$(printf '%s\n' "$out" | head -n1)"     # without start-branch's advice: the plan is finished
-       CP_WHY="${CP_WHY%%; run-state.sh start-branch*}"; CP_WHY="${CP_WHY%% (run-state.sh start-branch*}" ;;
-    *) die 2 "$(printf '%s\n' "$out" | head -n1); nothing done" ;;
-  esac
-}
-# Steps 2 and 3 for the plan worktree CP_TREE: CP_KEPT (a reason) keeps it, links included; else its links
-# go, then the worktree (git worktree remove, never --force). Sets CP_FINAL to 1, 10 or 12 when it is kept.
-cp_worktree() {
-  local t="$CP_TREE" st n
-  cp_claim
-  if [ "$CP_HELD" = 1 ]; then
-    echo "kept worktree $t: $CP_ID was claimed by $(claim_holder) meanwhile"
-    CP_FINAL=10; return 0
-  fi
-  tree_links_judge "$t"
-  if [ -z "$CP_KEPT" ] && [ -n "$TREE_LINK_FILES" ]; then
-    CP_KEPT="$t/$(printf '%s' "$TREE_LINK_FILES" | head -n1) is a real file or directory at a WORKTREE_LINKS path, not a link to the main checkout"
-  fi
-  if [ -z "$CP_KEPT" ]; then
-    if st="$(git --no-optional-locks -C "$t" status --porcelain --untracked-files=normal 2>/dev/null)"; then
-      # Its own links are no change (one whose exclude line went missing shows as untracked).
-      st="$(printf '%s\n' "$st" | CP_LINKS="$TREE_LINKS" awk '
-        BEGIN {n = split(ENVIRON["CP_LINKS"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") own["?? " a[i]] = 1}
-        $0 != "" && !($0 in own)')"
-      if [ -n "$st" ]; then
-        n="$(printf '%s\n' "$st" | wc -l | tr -d ' ')"
-        CP_KEPT="$n changed path(s); see git -C $t status"
-      fi
-    else
-      CP_KEPT="git status failed in it"
-    fi
-  fi
-  if [ -n "$CP_KEPT" ]; then
-    echo "kept dirty worktree $t: $CP_KEPT"
-    CP_FINAL=12; return 0
-  fi
-  tree_links_remove "$t"
-  if git -C "$MAIN" worktree remove "$t"; then
-    echo "removed worktree $t (branch $CP_BRANCH kept)"
-  else
-    echo "warn: git worktree remove failed for $t (see above); it is kept" >&2
-    CP_FINAL=1
-  fi
-}
-# cleanup-plan <plan> (the plan in $plan): the checks, then steps 1-5; exits with the code the header gives.
-cleanup_plan() {
-  local pdir st te out rc key suffix port
-  case "$plan" in *.plan.md) ;; *) die 2 "refusing: cleanup-plan takes plans/<ID>.plan.md or a bare <ID>, not $plan" ;; esac
-  [ ! -L "$PLANS" ] || die 2 "refusing: $PLANS is a symbolic link"
-  [ -f "$plan" ] && [ ! -L "$plan" ] || die 2 "refusing: no plan $plan"
-  pdir="$(cd "$(dirname "$plan")" 2>/dev/null && pwd -P)" || pdir=""
-  [ "$pdir" = "$(pwd -P)/plans" ] || die 2 "refusing: the plan must be in this checkout's plans/ (run from the main checkout)"
-  CP_ID="$(basename "$plan" .plan.md)"
-  re_ok "$CP_ID" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die 2 "refusing: the plan id must match [A-Za-z0-9][A-Za-z0-9._-]*"
-  CP_TICKET="$("$PS" get "$plan" ticket 2>/dev/null || true)"
-  st="$("$PS" get "$plan" status 2>/dev/null)" || die 2 "refusing: cannot read the status of $plan (plan-state.sh get)"
-  case "$st" in
-    done|waiting) ;;
-    *) die 2 "refusing: $CP_ID is ${st:-without a status}, not done or waiting; cleanup-plan cleans up after a merged PR. A failed, skipped or blocked plan keeps its worktree for a human (run-state.sh gc lists it); nothing done" ;;
-  esac
-  # Another session's claim: 10, before anything changes.
-  HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
-  cp_claim
-  [ "$CP_HELD" = 0 ] || die 10 "refusing: $CP_ID is claimed by $(claim_holder) ($CL_STATE); only that session cleans it up — nothing done"
-  CP_CL_KEY="$CL_KEY"; CP_CL_PORT="$CL_PORT"; CP_CL_TREE="$CL_TREE"
-  wt_main; wt_paths
-  cp_tree
-  if [ -n "$CP_TREE" ] && [ -z "$CP_LEGACY" ]; then
-    case "${ASDLC_CALLER_PWD:-}/" in
-      "$CP_TREE"/*) die 2 "refusing: called from inside $CP_ID's worktree $CP_TREE, which this command removes; run it from the main checkout $MAIN — nothing done" ;;
-    esac
-  fi
-  CP_KEPT=""; CP_FINAL=0
-
-  # 1. The test env file: read for step 5, then cleared (test-env.sh clear, which says whose it is if not).
-  te="$CP_TREE"
-  if [ -z "$te" ] && [ -n "$CP_CL_TREE" ] && [ -d "$CP_CL_TREE" ]; then te="$CP_CL_TREE"; fi
-  [ -n "$te" ] || te="$MAIN"
-  cp_read_env "$te"
-  rc=0; out="$("$ASDLC_SHARED_SCRIPTS/test-env.sh" clear "$plan" --tree "$te" 2>&1)" || rc=$?
-  if [ "$rc" = 0 ]; then
-    printf '%s\n' "$out" | grep '^cleared ' || true
-  else
-    echo "kept test env file $te/.asdlc/test.env: $(printf '%s\n' "$out" | head -n1 | tr -cd '[:print:]')"
-    CP_KEPT="its test env file was not cleared (above)"
-    CP_FINAL=12       # with no worktree (or in legacy mode) too: the kept file is reported by the exit code
-  fi
-
-  # 2. and 3. The links, then the worktree: only the plan's own worktree, and only when it is clean.
-  if [ -n "$CP_LEGACY" ]; then
-    # LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.
-    echo "legacy mode: $CP_ID's branch $CP_BRANCH is checked out in the main checkout; no worktree to remove (/asdlc:merged switches the main checkout)"
-  elif [ -z "$CP_TREE" ]; then
-    echo "no worktree: $CP_WHY"
-  else
-    cp_worktree
-  fi
-
-  # 4. A dead claim is reaped; a live one is never touched.
-  cp_claim
-  case "$CL_STATE" in
-    dead|resumable)
-      if claim_reap; then echo "reaped claim $CP_ID (${CL_LABEL:-unknown})"
-      else echo "warn: the claim on $CP_ID changed while it was being reaped; it is kept" >&2; fi ;;
-    mine)
-      # This session's own build is over once its worktree is gone: a claim left naming a removed tree
-      # would keep the edit guard refusing the main checkout (1.16.0). A legacy build (tree = the main
-      # checkout) or a worktree that was kept keeps it.
-      if [ -n "$CL_TREE" ] && [ "$CL_TREE" != "$MAIN" ] && [ ! -e "$CL_TREE" ]; then
-        claim_remove; echo "released claim $CP_ID: this session held it, and its worktree $CL_TREE is gone"
-      else
-        echo "kept claim $CP_ID: this session holds it (plan-state.sh release $CP_ID ends it)"
-      fi ;;
-  esac
-
-  # 5. The test database names, for the user to drop by hand.
-  key="$CP_ENV_KEY"
-  [ -n "$key" ] || key="$CP_CL_KEY"
-  if [ -z "$key" ] && [ -n "$("$PS" get "$plan" branch 2>/dev/null || true)" ]; then key="$WT_ID"; fi
-  if [ -n "$key" ]; then
-    suffix="$CP_ENV_SUFFIX"; [ -n "$suffix" ] || suffix="$(cp_suffix_of "$key")"
-    port="$CP_ENV_PORT"; [ -n "$port" ] || port="$CP_CL_PORT"
-    cp_db_names "$key" "$suffix" "$port"
-  else
-    echo "warn: no run key is known for $CP_ID (no test env file, claim key or recorded branch); no test database names" >&2
-  fi
-  exit "$CP_FINAL"
 }
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0.
@@ -1100,7 +643,15 @@ case "$cmd" in
               else echo "warn: could not release this session's claim on $id" >&2; fi
             fi ;;
         10) echo "skipped $id: another session holds its claim live — $(printf '%s' "$rx" | head -n1 | tr -cd '[:print:]')" ;;
-        11) echo "$id: its approved part changed during the crashed run — re-stamp and have a human re-approve"; refused=$((refused + 1)) ;;
+        11) # No approval hash (a stamp hash, plan-lib.sh read_plan_hash): it was never approved, so the
+            # approved part cannot have changed; say which.
+            plan="$p"; read_plan_hash
+            if [ -z "$STORED_HASH" ]; then
+              echo "$id: executing, but it was never approved with /asdlc:plan approve (its plan_hash is the stamp's), so there is no approval to restore — set it pending, then have a human approve it"
+            else
+              echo "$id: its approved part changed during the crashed run — re-stamp and have a human re-approve"
+            fi
+            refused=$((refused + 1)) ;;
         *)  echo "$id: reset-executing failed (exit $rc)"; refused=$((refused + 1)) ;;
       esac
     done
@@ -1191,6 +742,9 @@ case "$cmd" in
       MISSING) die 16 "no header block in $plan — nothing to advance" ;;
       *) die 2 "refusing: $plan is $STATE, not WAITING — next-slice only follows a slice whose PR is open" ;;
     esac
+    # No approval hash (a stamp hash, plan-lib.sh read_plan_hash): never approved, so nothing to carry over.
+    ns_never="$plan was never approved with /asdlc:plan approve (its plan_hash is the stamp's), so there is no approval to carry to the next slice — set it pending, then have a human approve it"
+    [ -n "$STORED_HASH" ] || die 11 "$ns_never"
     if [ "$CUR_HASH" != "$STORED_HASH" ]; then
       die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve"
     fi
@@ -1229,7 +783,8 @@ case "$cmd" in
     restore_approved WAITING "- slice $SL_CUR: $url merged" "slice=$((SL_CUR + 1))" "branch=" "pr=" || rc=$?
     case "$rc" in
       0) ;;
-      11) die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve" ;;
+      11) [ -n "$STORED_HASH" ] || die 11 "$ns_never"   # restore_approved's compute_state set it afresh
+          die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve" ;;
       *) die 2 "refusing: $plan is no longer WAITING" ;;
     esac
     echo "$(plan_id "$plan"): slice $SL_CUR merged; now on slice $((SL_CUR + 1)) of $SL_N (approved)"

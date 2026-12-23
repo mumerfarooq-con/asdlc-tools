@@ -23,8 +23,11 @@
 #   --no-rg                    search with grep even when rg is on PATH
 #   --now <time>               the Generated time (tests)
 # Uses ripgrep when a real rg binary is on PATH, else grep. Both give the same output for the
-# same tree. Exit: 0 written; 2 bad usage, bad input or refused (bad term, no terms, pass limit),
-# or a failed search (nothing written).
+# same tree.
+# Exit codes: 0 written (--secret-globs: printed); 2 bad usage, bad input or refused (bad term, too
+# many terms, no terms, pass limit), or a failed search (nothing written). The exit 3 in the search
+# is internal: a root it cannot enter ends that subshell with 3, which is reported as a failed
+# search (exit 2).
 set -euo pipefail
 # Byte semantics everywhere, so rg, grep, sort and awk agree on word characters and ordering.
 export LC_ALL=C

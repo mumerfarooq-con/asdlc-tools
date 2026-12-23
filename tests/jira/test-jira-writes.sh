@@ -116,6 +116,23 @@ assert_eq "$(posts | jq -c '.[0] | [.path, .body]')" '["/repositories/acme/widge
 printf '[asdlc] multi\nline' | "$S/bb-pr-comment.sh" 7 >/dev/null
 assert_eq "$(posts | jq -r '.[0].body.content.raw')" "$(printf '[asdlc] multi\nline')" "stdin"
 
+t "PR comment: the PR id must be a plain number; anything else is refused before a file is read or a call is made"
+sandbox; use_fixtures basic
+mkdir -p plans/PROJ-1; printf '[asdlc] brief\n' > plans/PROJ-1/review-brief.md
+: > "$ASDLC_FIXTURE_LOG"
+for bad in '12/../x' '1;rm' '' '-1' 'abc' ' 1' '1 ' '7x' '0' '007' '+7' '1e3' '0x1' '../7' '7/comments' "$(printf '7\n8')" '1234567890123456789' '١'; do
+  run "$S/bb-pr-comment.sh" "$bad" "[asdlc] hi"
+  assert_eq "$CODE" "2" "refused: [$bad]"; assert_contains "$ERR" "pr-id must be a number" "reason: [$bad]"
+  assert_eq "$OUT" "" "nothing on stdout: [$bad]"
+  run "$S/bb-pr-comment.sh" "$bad" --file plans/PROJ-1/review-brief.md
+  assert_eq "$CODE" "2" "refused with --file: [$bad]"
+done
+run "$S/bb-pr-comment.sh"; assert_eq "$CODE" "2" "no PR id at all"; assert_contains "$ERR" "usage"
+assert_eq "$(requests | jq 'length')" "0" "no request of any kind for a bad id"
+run "$S/bb-pr-comment.sh" 123456789012345678 "[asdlc] hi"; assert_eq "$CODE/$OUT" "0/Posted comment to PR 123456789012345678" "18 digits is fine"
+run "$S/bb-pr-comment.sh" 10 "[asdlc] hi"; assert_eq "$CODE/$OUT" "0/Posted comment to PR 10" "an inner zero is fine"
+assert_eq "$(posts | jq -c '[.[].path]')" '["/repositories/acme/widgets/pullrequests/123456789012345678/comments","/repositories/acme/widgets/pullrequests/10/comments"]' "only the valid ids were posted"
+
 t "PR comment: the marker rule (D-H5), judged on the first line, text never echoed"
 sandbox; use_fixtures basic
 : > "$ASDLC_FIXTURE_LOG"

@@ -18,6 +18,20 @@
 # assets/, context.md, fingerprint, and changes.md (written by the stale check;
 # build keeps it only while the .plan.prev.md next to it carries the fingerprint it names).
 # stdout carries only the context path and counts, never ticket text.
+# Exit codes (per verb; jira/README.md "Exit codes" has the full list). A bad PIPELINE_COMMENT_MARKER
+# (empty, blank or more than one line) is 1 wherever it is read: fetch, build, fingerprint, mcp-request.
+#   fetch        0 built; 1 the read failed, no valid capture, config, JIRA_BASE_URL unset or refused;
+#                2 refused, nothing written; 3 (--source mcp) only part of the comments: fetch over REST
+#   build        0 built; 1 the marker; 2 refused (bad arguments or raw/, a plan not STALE, bad data)
+#   fingerprint  0 printed; 1 the marker; 2 usage, or malformed data
+#   check        0 FRESH, 17 STALE, 21 UNCHECKED, 2 not applicable
+#   meta         0 always (an empty line when nothing is saved); 2 usage
+#   transport    0 printed; 2 usage, bad JIRA_TRANSPORT or ASDLC_JIRA_MCP_SERVER
+#   mcp-request  0 opened; 1 the marker, no config, JIRA_BASE_URL unset or refused (not https://<host>,
+#                a host not allowed: the REST rule), the request could not be written; 2 usage,
+#                bad server name, no session, a symbolic link
+# Called from a plan worktree whose main checkout it cannot enter: 2 (check: UNCHECKED, 21, like
+# every other way it ends without a verdict).
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
@@ -58,11 +72,8 @@ guard_plan() {  # <KEY>
   PLAN_WAS="$st"
 }
 
-# What an MCP read needs from the config: where the site is. No token.
-need_jira_base() {
-  [ -n "$JIRA_BASE_URL" ] || asdlc_die "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
-  asdlc_check_jira_url "$JIRA_BASE_URL"
-}
+# What an MCP read needs from the config: where the site is (set and allowed, as for REST). No token.
+need_jira_base() { asdlc_need_jira_base; }
 
 need_inputs() {
   asdlc_need_marker
@@ -640,7 +651,7 @@ cmd_mcp_request() {
     FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment"
   KEY="$key"
   asdlc_need_marker
-  [ -n "$JIRA_BASE_URL" ] || FAIL_CODE=2 fail "JIRA_BASE_URL is not set in $ASDLC_CONF_FILE"
+  need_jira_base     # unset or refused (not https://<host>, a host not allowed): 1, as every other Jira script
   asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" || FAIL_CODE=$? fail "$MCP_WHY"
 }
 
@@ -650,7 +661,7 @@ sub="${1:-}"; [ $# -gt 0 ] && shift
 case "$sub" in
   fetch)       cmd_fetch "$@" ;;
   build)       cmd_build "$@" ;;
-  fingerprint) [ $# -eq 1 ] || usage; asdlc_need_marker || exit 2; asdlc_fingerprint "$1" || exit 2 ;;
+  fingerprint) [ $# -eq 1 ] || usage; asdlc_need_marker; asdlc_fingerprint "$1" || exit 2 ;;   # a bad marker exits 1 (asdlc_die)
   check)       cmd_check "$@" ;;
   mcp-request) cmd_mcp_request "$@" ;;
   meta)        cmd_meta "$@" ;;

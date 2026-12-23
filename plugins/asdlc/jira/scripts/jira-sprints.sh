@@ -2,6 +2,9 @@
 # List sprints for the project's board so you can find a sprint's ID.
 # Usage: jira-sprints.sh [PROJECT_KEY]
 # If the project has several boards, set JIRA_BOARD_ID in .asdlc/jira.conf to choose one.
+# Exit codes: 0 listed; 1 a setup problem (no config, JIRA_BASE_URL unset or refused, JIRA_EMAIL or
+# JIRA_TOKEN unset, no project key and none given), no board found, or no sprint list (not a Scrum
+# board, or the call failed); 2 called from a plan worktree whose main checkout it cannot enter.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
