@@ -1,0 +1,9 @@
+## Goal
+Let users export a report, so that support can stop sending them by hand.
+
+## 2. **Acceptance Criteria:** (must all hold)
+- An admin clicks Export -> gets a CSV file
+- A viewer sees no Export button
+
+## Must still work
+Viewing the report on screen.

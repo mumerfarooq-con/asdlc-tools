@@ -12,7 +12,7 @@
 #   ticket_template_file <bug|feature>    prints the template to use: .asdlc/ticket-templates/<t>.md
 #                                         in the project when it is a regular file and not a symlink
 #                                         (a symlink is ignored with a warning), else the shipped one
-#   ticket_spec <bug|feature>             prints {canon, required, either} (JSON) from the one list of sections
+#   ticket_spec <bug|feature>             prints {canon, required, either, aliases} (JSON) from the one list of sections
 #   ticket_template_ok <file> <bug|feature>   0 when every canonical heading of <t> is in <file>;
 #                                         otherwise prints the first missing name on stderr, returns 2
 #   ticket_template_validate <file> <bug|feature>
@@ -68,6 +68,11 @@ ASDLC_TICKET_TEMPLATES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../templates/ticket
 #   R  required: it is reported missing when absent or empty
 #   E  one of the E lines of the same kind is required (either-or); reported as one name joined by " / "
 #   -  kept by an override template, not required
+# A third field, optional, is an alias: another heading the parser reads as this section ("Examples|E|Acceptance
+# criteria": a ticket whose heading is "Acceptance criteria" has the section "Examples", reported under that name and
+# satisfying the either-or). It is matched like any heading and only counts when the template has the section. When a
+# ticket has both the heading and its alias, the first one is the section and the second is read as an unknown
+# section (canonical null), so one section is never counted twice.
 # The names are the shipped templates' headings. Everything else reads this list: the headings an
 # override template must keep, the parser's missing list, the jq arguments (ticket_spec) and
 # test-ticket-sections.sh, which pins the shipped templates to it. A heading is matched the way the
@@ -82,7 +87,7 @@ Visual reference|-"
 TICKET_SECTIONS_FEATURE="Goal|R
 Who depends on this|-
 What changes, per user type|E
-Examples|E
+Examples|E|Acceptance criteria
 Must still work|R
 Out of scope|-
 Open questions|-
@@ -151,16 +156,31 @@ def ishint($hints): . as $l | ($l | hnormline) as $n
 
 # The template read as a model: its headings (canonical name, normalised name, lines) and, by
 # normalised heading name, the canonical name and the hint lines (the template text under it).
-def tmpl_model($tmpl):
+def tmpl_model($tmpl; $spec):
   ($tmpl | sections([]; false; "md") | map(select(.h != null))
     | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
   | (reduce $ts[] as $t ({}; ($t.canon | sub(",.*$"; "") | hn) as $a
         | if ($t.canon | contains(",")) and $a != "" and ($a | isin($ts | map(.n)) | not) and (has($a) | not) then .[$a] = $t.n else . end)) as $alias
+  | ([($spec.aliases // [])[] | {a: (.alias | hn), t: (.n | hn)}
+      | select(.a != "" and (.t | isin($ts | map(.n))) and (.a | isin($ts | map(.n)) | not) and (.a as $k | $alias | has($k) | not))]) as $sa
+  | ($alias + (reduce $sa[] as $x ({}; .[$x.a] = $x.t))) as $alias
   | {ts: $ts,
      alias: $alias,
+     groups: ($sa | map(.t) | unique | map(. as $t | [$t] + [$sa[] | select(.t == $t) | .a])),
      known: (($ts | map(.n)) + ($alias | keys)),
      hints: (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])),
      canon: (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end))};
+
+# A section and its alias heading (the third field of the section list) are one section: the first one stays, a later one is an
+# unknown section (named as typed, canonical null, and a name no section check matches).
+def dedupe_alias($m):
+  reduce .[] as $s ({seen: [], out: []};
+    ([$m.groups[] | select(. as $g | ($s.n != null and ($s.n | isin($g))))][0]) as $g
+    | if $g != null and (.seen as $sn | $g[0] | isin($sn)) then
+        .out += [$s + {canonical: null, known: false, n: ("~" + $s.n),
+                       name: ($s.raw_h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim)}]
+      else (if $g != null then .seen += [$g[0]] else . end) | .out += [$s] end)
+  | .out;
 
 # The ticket description split into sections: [{h, n, name, canonical, known, empty, body, cbody, bl, hs}].
 # body is the raw text; cbody and bl are the cleaned copy that detection reads.
@@ -175,11 +195,12 @@ def parse_sections($desc; $m; $bold; $src):
       | {name: (if .h == null then "Preamble" elif $k then $m.canon[$n] else (.h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim) end),
          canonical: (if $k then $m.canon[$n] else null end),
          known: ($k or .h == null),
-         n: $n,
+         n: $n, raw_h: .h,
          empty: ($bl | all(.[]; ((. | trim) == "") or ishint($hs))),
          body: ($rl | join("\n")),
          cbody: ($bl | join("\n")),
          bl: $bl, hs: $hs})
+  | dedupe_alias($m)
   | map(select(.n != null or .cbody != ""));
 
 def sec_present($secs; $n): any($secs[]; .n == $n and (.empty | not));
@@ -214,7 +235,7 @@ def compute_missing($secs; $m; $spec):
 
 # The parser proper. Input (--arg/--rawfile/--argjson): tmpl, kind, spec (ticket_spec), bold, src, desc, nonstring.
 TICKET_JQ_PARSE='
-tmpl_model($tmpl) as $m
+tmpl_model($tmpl; $spec) as $m
 | parse_sections($desc; $m; $bold; $src) as $secs
 | {v: 1, template: $kind, nonstring: $nonstring,
    sections: ($secs | map({name, canonical, known, empty, body})),
@@ -225,8 +246,9 @@ tmpl_model($tmpl) as $m
 ticket_spec() {  # <bug|feature> -> {canon:[...], required:[...], either:[...]} from the one list
   local rows
   case "$1" in bug) rows="$TICKET_SECTIONS_BUG" ;; feature) rows="$TICKET_SECTIONS_FEATURE" ;; *) echo "ticket template: unknown template '$1'" >&2; return 2 ;; esac
-  printf '%s\n' "$rows" | jq -Rn '[inputs | split("|") | {n: .[0], f: .[1]}]
-    | {canon: map(.n), required: map(select(.f == "R") | .n), either: map(select(.f == "E") | .n)}'
+  printf '%s\n' "$rows" | jq -Rn '[inputs | split("|") | {n: .[0], f: .[1], alias: .[2]}]
+    | {canon: map(.n), required: map(select(.f == "R") | .n), either: map(select(.f == "E") | .n),
+       aliases: map(select(.alias != null and .alias != "") | {n, alias})}'
 }
 
 ticket_template_for() {  # <issue type> -> bug | feature

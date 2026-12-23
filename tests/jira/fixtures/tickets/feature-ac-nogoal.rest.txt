@@ -1,0 +1,8 @@
+h2. Applies to
+The reports page.
+
+h2. Acceptance criteria
+* An admin clicks Export \-> gets a CSV file
+
+h2. Design
+A button in the toolbar.

@@ -232,7 +232,7 @@ what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its o
 - **Templates.** Two shipped generic templates, `templates/tickets/bug.md` and `feature.md`. An issue whose type is in
   `TEMPLATE_BUG_TYPES` (default `Bug`; a comma list, case-insensitive) uses the bug template, every other type the
   feature one. Required in a bug: What's wrong, What should happen, How to reproduce, Must still work. Required in a
-  feature: Goal, Must still work, and one of "What changes, per user type" or "Examples".
+  feature: Goal, Must still work, and one of "What changes, per user type" or "Examples". A heading "Acceptance criteria" counts as "Examples" (same matching, reported as "Examples"); with both headings the first is the section and the later one is an unknown section. Goal stays required.
 - **Your own text.** `jira-setup.sh templates` copies the two templates to `.asdlc/ticket-templates/` and leaves a file that
   is already there unchanged. Edit them to your team's wording; a file there replaces the shipped one (a symbolic link is
   ignored with a warning). An override must keep every canonical heading above, or `jira-setup.sh check` fails, and
