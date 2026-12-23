@@ -1139,5 +1139,34 @@ assert_contains "$C" "### Other: Extra 20" "the 20th is shown"
 assert_not_contains "$C" "Extra 21" "the 21st is not"
 assert_contains "$C" $'\n3 more unknown sections\n' "the rest is one summary line"
 
+# ---- M4b S2-2 (1.19.0): a stub lets a new context through; a hand-set needs-info or blocked plan does not ------
+PSH="$SHARED/plan-state.sh"
+t "fetch over a stub succeeds and leaves the stub and the .prev next to it where they are, over REST and MCP"
+for src in rest mcp; do
+  for kind in needs-info blocked; do
+    if [ "$src" = rest ]; then ctx_sandbox; else mcp_sandbox; fi
+    mkdir -p plans; printf 'previous plan with a human answer\n' > plans/PROJ-1.plan.prev.md; cp plans/PROJ-1.plan.prev.md "$SB/prev.before"
+    "$PSH" stub plans/PROJ-1.plan.md "$kind" "Missing: Goal" >/dev/null; cp plans/PROJ-1.plan.md "$SB/stub.before"
+    if [ "$src" = rest ]; then run "$JC" fetch PROJ-1; else run "$JC" fetch PROJ-1 --source mcp; fi
+    assert_eq "$CODE" "0" "$src $kind: exit"; assert_file plans/PROJ-1/context.md
+    cmp -s plans/PROJ-1.plan.md "$SB/stub.before" && ok || nok "$src $kind: the stub changed"
+    cmp -s plans/PROJ-1.plan.prev.md "$SB/prev.before" && ok || nok "$src $kind: the .prev changed"
+    if [ "$src" = rest ]; then run "$JC" build PROJ-1 --source rest; else run "$JC" build PROJ-1 --source mcp; fi
+    assert_eq "$CODE" "0" "$src $kind: build over a stub"
+    cmp -s plans/PROJ-1.plan.prev.md "$SB/prev.before" && ok || nok "$src $kind: build touched the .prev"
+  done
+done
+
+t "a needs-info or blocked plan with no stub: line (set by hand before 1.19.0) is still refused, left byte-identical"
+for st in needs-info blocked; do
+  ctx_sandbox; plan_file PROJ-1 $st; cp plans/PROJ-1.plan.md "$SB/before"
+  run "$JC" fetch PROJ-1
+  assert_eq "$CODE" "2" "exit ($st)"; assert_contains "$ERR" "refusing" "message ($st)"
+  cmp -s plans/PROJ-1.plan.md "$SB/before" && ok || nok "plan changed ($st)"
+  assert_eq "$(requests)" "[]" "no request ($st)"
+done
+ctx_sandbox; plan_file PROJ-1 pending; "$PSH" stub plans/PROJ-9.plan.md blocked x >/dev/null
+sed -i.bak 's/^status: pending/status: pending\nstub: blocked/' plans/PROJ-1.plan.md; rm -f plans/PROJ-1.plan.md.bak
+run "$JC" fetch PROJ-1; assert_eq "$CODE" "2" "a pending plan with a stray stub: line is refused"
 
 finish

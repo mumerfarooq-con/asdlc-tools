@@ -1791,4 +1791,21 @@ late="arrives in 1.20"".0"   # spelled in two pieces so this file is not a hit i
 hits="$(grep -rIl -F "$late" "$ROOT/plugins" "$ROOT/tests" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '/test-hygiene\.sh$' | sed "s|^$ROOT/||" | tr '\n' ' ' || true)"
 if [ "$pn" -ge 1020000 ]; then assert_eq "$hits" "" "at $pv no file still says \"$late\""; else ok; fi
 
+t "M4b S2-2: ticket-check.sh keeps stubs and the state file; guard_plan lets only a real stub through; the state writer cleans up"
+tcs2="$P/jira/scripts/ticket-check.sh"; tcl2="$P/jira/scripts/ticket-lib.sh"; jcx2="$P/jira/scripts/jira-context.sh"
+hdr2="$(sed -n '/^# Exit codes/,/^set -euo/p' "$tcs2")"
+assert_contains "$hdr2" "10 another session holds the key's plan claim" "ticket-check.sh header names exit 10"
+hdrall2="$(sed -n '1,/^set -euo/p' "$tcs2")"
+assert_contains "$hdrall2" "BLOCKED <KEY>, <KEY>" "the header lists the BLOCKED verdict"
+assert_contains "$hdrall2" "PLAN cleared | PLAN unblocked" "the header lists the stub-clearing verdicts"
+assert_contains "$(cat "$tcs2")" 'ps_call stub "$PLANF" blocked' "a blocked ticket gets its stub through plan-state.sh stub"
+assert_not_contains "$(grep -v '^#' "$tcs2")" "stub \"\$PLANF\" needs-info" "ticket-check.sh never writes a needs-info stub in 1.19.0"
+assert_contains "$(cat "$tcl2")" "rm -f \"\$dir\"/.ticket-check.json.tmp.*" "the state writer removes its own leftover temp files"
+assert_contains "$(cat "$tcl2")" 'mv "$tmp" "$f"' "the state is written by temp file and mv"
+gp="$(sed -n '/^guard_plan() {/,/^}/p' "$jcx2")"
+assert_contains "$gp" '"$PS" get "plans/$1.plan.md" stub' "guard_plan asks for the stub: line"
+assert_contains "$gp" "NEEDS_INFO|BLOCKED)" "guard_plan treats only those two states as stub candidates"
+assert_contains "$(sed -n '/^cmd_build() {/,/^}/p' "$jcx2")" 'if [ "$PLAN_WAS" = STALE ]; then mv -f' "build moves only a STALE plan to .prev"
+assert_eq "$(grep -c 'ticket-check.sh \(pending\|moved\)' "$P/commands/jira-run.md" | tr -d ' ')" "0" "jira-run does not call pending or moved yet (Task 4 / 1.20.0)"
+
 finish

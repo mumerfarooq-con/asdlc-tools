@@ -68,11 +68,19 @@ plan_state() {  # <KEY>
   "$PS" check "plans/$1.plan.md" 2>/dev/null || true
 }
 
-# A plan that is not STALE must never be touched by a new context: refuse with status 2.
+# A plan that is not STALE must never be touched by a new context: refuse with status 2. The one
+# exception is a stub (a NEEDS_INFO or BLOCKED plan whose header has a stub: line, written by
+# plan-state.sh stub): the ticket check re-checks it on every run, so a new context is built over it
+# and the stub (and any .prev next to it) stays where it is. A plan in those states with no stub:
+# line (set by hand before 1.19.0) is still refused.
 guard_plan() {  # <KEY>
   local st; st="$(plan_state "$1")"
-  case "$st" in NONE|STALE) ;; *)
-    FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, or a STALE one." ;;
+  case "$st" in
+    NONE|STALE) ;;
+    NEEDS_INFO|BLOCKED)
+      [ -n "$("$PS" get "plans/$1.plan.md" stub 2>/dev/null || true)" ] ||
+        FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, a STALE one, or a stub." ;;
+    *) FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, or a STALE one." ;;
   esac
   PLAN_WAS="$st"
 }
