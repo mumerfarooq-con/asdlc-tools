@@ -20,7 +20,10 @@
 #                                         parses .fields.description by the template's headings and
 #                                         writes (atomically):
 #     {v:1, template, nonstring, sections:[{name, canonical|null, known, empty, body}],
-#      missing:[canonical names, in template order], not_sure, guess:{written_by, confidence}|null}
+#      missing:[canonical names, in template order], not_sure,
+#      guesses:{reporters_guess:{written_by, confidence}|null, suggested_approach:{...}|null}}
+#      (the first section of each kind; null when the ticket has none; values outside the fixed
+#      vocabulary are "unknown" and never echoed)
 #   Returns 0, 2 (unreadable input, or <out> is a symlink) or 1 (jq failed). Ticket text is only
 #   in .sections[].body and in the name of an unknown section: the caller keeps the file under
 #   plans/<KEY>/ or a temp dir and never prints it.
@@ -125,8 +128,13 @@ def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to
   ($secs | map(select(.n == "must still work")
           | .hs as $h | [.bl[] | select((. | trim) != "") | select(ishint($h) | not)]
           | length > 0 and all(.[]; hnormline == "not sure")) | any) as $notsure
-| ($secs | map(select(.n | isin(["reporter s guess", "suggested approach"]))) | .[0]) as $g
-| ("What changes, per user type / Examples") as $combo
+| def gv($b; $k; $vals): ([$b | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
+  def guess($n): ([$secs[] | select(.n == $n)] | .[0]) as $g
+    | if $g == null then null else
+        ($g.body | gsub("[*_]"; "")) as $b
+        | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
+      end;
+  ("What changes, per user type / Examples") as $combo
 | (reduce $ts[] as $t ([];
     if ($t.n | isin(reqs | map(hn))) then (if present($t.n) then . else . + [$t.canon] end)
     elif $kind == "feature" and ($t.n | isin(["what changes per user type", "examples"])) then
@@ -135,11 +143,7 @@ def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to
 | {v: 1, template: $kind, nonstring: $nonstring,
    sections: ($secs | map({name, canonical, known, empty, body})),
    missing: $missing, not_sure: $notsure,
-   guess: (if $g == null then null else
-     ($g.body | gsub("[*_]"; "")) as $b
-     | {written_by: (([$b | scan("written by\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin(["human", "ai"]) then . else "unknown" end),
-        confidence: (([$b | scan("confidence\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin(["low", "medium", "high"]) then . else "unknown" end)}
-   end)}
+   guesses: {reporters_guess: guess("reporter s guess"), suggested_approach: guess("suggested approach")}}
 '
 
 ticket_template_for() {  # <issue type> -> bug | feature

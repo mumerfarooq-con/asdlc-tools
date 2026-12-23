@@ -1080,6 +1080,9 @@ assert_contains "$(ctxmd)" "### Reporter's guess (not binding; Written by: ai; C
 ctx_sandbox; printf "h2. What's wrong\nx\n\nh2. Reporter's guess\nWritten by: Robert | Confidence: certain\n" > "$SB/d.txt"; set_desc "$SB/d.txt"; run "$JC" fetch PROJ-1
 assert_contains "$(ctxmd)" "### Reporter's guess (not binding; Written by: unknown; Confidence: unknown)" "values outside the vocabulary read unknown"
 assert_not_contains "$(ctxmd | grep '^### ')" "Robert" "the typed value is never echoed in the label"
+ctx_sandbox; printf "h2. Goal\nx\n\nh2. Suggested approach\nWritten by: AI | Confidence: Low\n\nh2. Reporter's guess\nWritten by: human | Confidence: high\n" > "$SB/d.txt"; set_desc "$SB/d.txt" Story; run "$JC" fetch PROJ-1
+assert_contains "$(ctxmd)" "### Suggested approach (not binding; Written by: ai; Confidence: low)" "each guess label reads its own section (the parser's guesses)"
+assert_not_contains "$(ctxmd)" "### Reporter's guess" "a feature ticket's Reporter's guess is not a known section there (it is Other)"
 
 t "Ticket check: an override template in the project's .asdlc/ticket-templates/ is used"
 ctx_sandbox; mkdir -p .asdlc/ticket-templates; cp "$TICKETS/override-bug.md" .asdlc/ticket-templates/bug.md

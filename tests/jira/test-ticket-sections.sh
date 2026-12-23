@@ -173,16 +173,19 @@ assert_eq "$(jq -c .missing "$TMP/o.json")" '["What'"'"'s wrong","How to reprodu
 
 t "rule 7: Reporter's guess and Suggested approach carry Written by and Confidence in a fixed vocabulary"
 for v in rest mcp; do
-  parse bug-complete $v Bug; assert_eq "$(q .guess)" '{"written_by":"human","confidence":"medium"}' "bug-complete $v"
-  parse guess-filled $v Bug; assert_eq "$(q .guess)" '{"written_by":"ai","confidence":"high"}' "guess-filled $v (bold labels, any case)"
+  parse bug-complete $v Bug; assert_eq "$(q .guesses)" '{"reporters_guess":{"written_by":"human","confidence":"medium"},"suggested_approach":null}' "bug-complete $v"
+  parse guess-filled $v Bug; assert_eq "$(q .guesses.reporters_guess)" '{"written_by":"ai","confidence":"high"}' "guess-filled $v (bold labels, any case)"
   assert_eq "$(q '[.sections[]|select(.canonical=="Reporter'"'"'s guess")|.empty]')" "[false]" "guess-filled $v: filled"
-  parse guess-unfilled $v Bug; assert_eq "$(q .guess)" '{"written_by":"unknown","confidence":"unknown"}' "guess-unfilled $v: the unfilled line is unknown"
+  parse guess-unfilled $v Bug; assert_eq "$(q .guesses.reporters_guess)" '{"written_by":"unknown","confidence":"unknown"}' "guess-unfilled $v: the unfilled line is unknown"
   assert_eq "$(q '[.sections[]|select(.canonical=="Reporter'"'"'s guess")|.empty]')" "[true]" "guess-unfilled $v: a section holding only that line is empty"
-  parse feature-bare $v Story; assert_eq "$(q .guess)" '{"written_by":"ai","confidence":"low"}' "feature-bare $v: Suggested approach"
-  parse not-sure $v Bug; assert_eq "$(q .guess)" "null" "not-sure $v: no guess section, no guess"
+  parse feature-bare $v Story; assert_eq "$(q .guesses)" '{"reporters_guess":null,"suggested_approach":{"written_by":"ai","confidence":"low"}}' "feature-bare $v: Suggested approach only"
+  parse not-sure $v Bug; assert_eq "$(q .guesses)" '{"reporters_guess":null,"suggested_approach":null}' "not-sure $v: no guess section, no guess"
 done
 printf '## Reporter'"'"'s guess\nWritten by: robot | Confidence: certain\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json"
-assert_eq "$(jq -c .guess "$TMP/o.json")" '{"written_by":"unknown","confidence":"unknown"}' "values outside the vocabulary are unknown"
+assert_eq "$(jq -c .guesses.reporters_guess "$TMP/o.json")" '{"written_by":"unknown","confidence":"unknown"}' "values outside the vocabulary are unknown"
+assert_eq "$(jq -c '.guesses|tostring|test("robot")' "$TMP/o.json")" "false" "guesses never hold the typed value"
+printf '## Goal\nx\n## Suggested approach\nWritten by: AI | Confidence: Low\n## Reporter'"'"'s guess\nWritten by: human\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"
+assert_eq "$(jq -c .guesses "$TMP/o.json")" '{"reporters_guess":{"written_by":"human","confidence":"unknown"},"suggested_approach":{"written_by":"ai","confidence":"low"}}' "both guess sections are read separately, whatever their order"
 
 t "bold-only lines are headings only when they name a known section (OPEN-2), behind one flag"
 for v in rest mcp; do

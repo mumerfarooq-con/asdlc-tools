@@ -398,10 +398,11 @@ cmd_build() {
      --slurpfile issue "$view/issue.json" --slurpfile c "$d/c.json" --slurpfile parent "$d/parent.json" \
      --slurpfile tk "$d/ticket.json" --slurpfile meta "$d/meta.json" --slurpfile have "$d/have.json" --slurpfile figma "$d/figma.json" \
      "$JQ_COMMON$TICKET_JQ_DEFS"'
-     def gv($b; $k; $vals): ([$b | gsub("[*_]"; "") | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
      def heading: if .known and .canonical == null then "### Preamble"
        elif .known and (.canonical | hn | isin(["reporter s guess", "suggested approach"]))
-       then "### \(.canonical) (not binding; Written by: \(gv(.body; "written by"; ["human", "ai"])); Confidence: \(gv(.body; "confidence"; ["low", "medium", "high"])))"
+       then ((.canonical | hn) == "reporter s guess") as $rg
+         | (($tk[0].guesses | if $rg then .reporters_guess else .suggested_approach end) // {written_by: "unknown", confidence: "unknown"}) as $g
+         | "### \(.canonical) (not binding; Written by: \($g.written_by); Confidence: \($g.confidence))"
        elif .known then "### \(.canonical)"
        else "### Other: \(.name | one | .[0:80])" end;
      $issue[0].fields as $f
