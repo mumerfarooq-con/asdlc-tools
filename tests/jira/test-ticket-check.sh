@@ -234,6 +234,38 @@ sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks
 "$PSH" stub "$(planf PROJ-1)" needs-info "x" >/dev/null
 run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "verdict"; assert_eq "$("$PSH" get "$(planf PROJ-1)" stub)" "blocked" "kind rewritten"
 
+t "re-check: the same keys with another reason class (status unknown <-> unfinished) rewrites the stub"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "no category: blocks"; assert_contains "$(cat "$(planf PROJ-1)")" "status of PROJ-9 unknown" "reason: unknown"
+i1="$(inode "$(planf PROJ-1)")"; run "$TC" run PROJ-1; assert_eq "$(inode "$(planf PROJ-1)")" "$i1" "same keys, same reason: not rewritten"
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "same keys"
+assert_contains "$(cat "$(planf PROJ-1)")" "Blocked by unfinished PROJ-9" "reason refreshed to unfinished"; assert_not_contains "$(cat "$(planf PROJ-1)")" "unknown" "the old reason is gone"
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9
+run "$TC" run PROJ-1; assert_contains "$(cat "$(planf PROJ-1)")" "status of PROJ-9 unknown" "and back"
+
+t "re-check: the unchanged-keys branch looks at the claim first (exit 10 under another session's claim, nothing written)"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+run "$TC" run PROJ-1; assert_eq "$CODE" "0" "first run writes the stub"
+tc_before="$(shasum "$SB/plans/PROJ-1/ticket-check.json" | cut -c1-40)"; sleep 1
+mkfifo "$SB/hold"; cat "$SB/hold" >/dev/null 2>&1 & HOLD=$!
+ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$HOLD" CLAUDE_CODE_SESSION_ID=hhhh-holder "$PSH" claim PROJ-1 plan >/dev/null
+CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID=aaaa-me run "$TC" run PROJ-1
+assert_eq "$CODE" "10" "exit 10"; assert_eq "$OUT" "" "no verdict"; assert_contains "$ERR" "claimed by another session" "says so"
+assert_eq "$(shasum "$SB/plans/PROJ-1/ticket-check.json" | cut -c1-40)" "$tc_before" "ticket-check.json untouched"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "no claim: the unchanged run still works"
+
+t "a hand-set needs-info plan with no stub: line is refused when the ticket is blocked, and passes when it is not"
+sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new
+printf '# PROJ-1: plan\n\n## Changes\n### Task 1\n1. do it\n' > "$(planf PROJ-1)"; "$PSH" stamp "$(planf PROJ-1)" >/dev/null
+awk '/^status:/ {print "status: needs-info"; next} {print}' "$(planf PROJ-1)" > "$SB/x.md" && mv "$SB/x.md" "$(planf PROJ-1)"
+assert_eq "$("$PSH" check "$(planf PROJ-1)" 2>/dev/null)" "NEEDS_INFO" "set up: NEEDS_INFO with no stub"
+cp "$(planf PROJ-1)" "$SB/orig"
+run "$TC" run PROJ-1; assert_eq "$CODE" "2" "blocked: exit 2"; assert_eq "$OUT" "" "no verdict"; assert_same "$(planf PROJ-1)" "$SB/orig" "the plan is untouched"
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug
+run "$TC" run PROJ-1; assert_eq "$CODE" "0" "not blocked: exit 0"; assert_eq "$OUT" "PLAN pass" "passes"; assert_same "$(planf PROJ-1)" "$SB/orig" "and still untouched"
+
 t "blocker: a missing status category is read over REST when a login is ready, else it blocks (status unknown)"
 sandbox; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9
 run "$TC" run PROJ-1; assert_eq "$OUT" "BLOCKED PROJ-9" "no login: blocks"; assert_contains "$(cat "$(planf PROJ-1)")" "status of PROJ-9 unknown" "reason"

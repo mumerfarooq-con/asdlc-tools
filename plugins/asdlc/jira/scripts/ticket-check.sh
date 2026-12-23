@@ -21,10 +21,10 @@
 # status category is not done blocks. A link with no category is read once over REST when a Jira login is
 # ready, else it blocks ("status of <KEY> unknown"). It runs for every ticket about to be planned.
 # A stub (plans/<KEY>.plan.md with a stub: line, written by plan-state.sh stub) is re-checked on every run:
-# still blocked -> rewritten only if the blocking keys changed; no longer blocked -> unstub. A needs-info
+# still blocked -> rewritten only if the blocking keys or the reason changed (the unchanged case looks at the plan's claim first: exit 10, nothing written); no longer blocked -> unstub. A needs-info
 # stub is cleared (nothing in the plan or the ticket is left to wait for) and says on stderr that the ticket may still be in STATUS_NEEDS_INFO in Jira.
 # plans/<KEY>/ticket-check.json is written (atomically) on every blocked or unblocked run: a still-blocked run
-# with the same keys skips the stub rewrite but refreshes the file (checked_at, missing, not_sure).
+# with the same keys and reason skips the stub rewrite but refreshes the file (checked_at, missing, not_sure).
 # stdout carries only template vocabulary: the verdict word, canonical section names, validated Jira keys
 # and counts. Never a heading the reporter typed and never section text. Nothing is fetched or written to
 # Jira: the check reads what jira-context.sh fetch saved, REST or MCP (fetch.json names which).
@@ -184,7 +184,17 @@ case "$SUB" in
       JOINED="$(printf '%s\n' "$BLOCK_KEYS" | awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }')"
       [ -n "$JOINED" ] || JOINED="a blocking link"
       OLD_KEYS="$(tc_state_read "$KEY" | jq -c '.blockers // []' 2>/dev/null || true)"
-      if [ "$STUBKIND" = blocked ] && [ "$OLD_KEYS" = "$KEYS_JSON" ]; then
+      # The stub's own reason line (first non-blank line after its heading): "same keys" is not "same stub" when
+      # the reason class changed (unfinished <-> status unknown, or the unreadable-link note).
+      OLD_REASON=""
+      if [ "$STUBKIND" = blocked ]; then OLD_REASON="$(awk 'f && NF {print; exit} /^# .*: stub \(/ {f=1}' "$PLANF")"; fi
+      if [ "$STUBKIND" = blocked ] && [ "$OLD_KEYS" = "$KEYS_JSON" ] && [ "$OLD_REASON" = "$BLOCK_REASON" ]; then
+        # This branch writes no stub, so plan-state.sh's claim guard does not run: look at the claim here,
+        # before the state file is touched (exit 10 under another session's claim, nothing written).
+        CLAIMED="$("$PS" claimed "$PLANF" 2>/dev/null || true)"
+        case "$CLAIMED" in
+          live*|other-host*) echo "ticket-check: $KEY is claimed by another session; nothing written" >&2; DONE=1; exit 10 ;;
+        esac
         PATCH="$(jq -nc --arg mode "$TICKET_CHECK_MODE" --arg t "$KIND" --argjson miss "$MISSING_JSON" --argjson ns "$NOT_SURE" --argjson b "$KEYS_JSON" \
           '{mode:$mode, template:$t, verdict:"blocked", missing:$miss, not_sure:$ns, blockers:$b}')"
       else

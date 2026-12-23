@@ -287,7 +287,7 @@ A ticket that is blocked gets a stub, `plans/<KEY>.plan.md`, instead of a plan. 
   `plan-state.sh stamp` and `replan` refuse a stub (exit 2), so a stub never overwrites a `.prev` that holds your answers.
   `plan-state.sh set` refuses every change to a stub except the way out below.
 - **Checked on every run.** Each run of the ticket check re-reads the stub's ticket. Still blocked: the stub is rewritten only
-  when the blocking keys changed. No longer blocked: `plan-state.sh unstub` moves the stub to `plans/<KEY>/last-stub.md`
+  when the blocking keys or the reason changed (and then only if no other session holds the claim). No longer blocked: `plan-state.sh unstub` moves the stub to `plans/<KEY>/last-stub.md`
   (replacing an older one) and `run` prints `PLAN unblocked` (or `PLAN cleared` for a needs-info stub, with a note on stderr
   when the ticket may still be in `STATUS_NEEDS_INFO` in Jira). The ticket is then planned as a new one.
 - **Parking.** `/asdlc:plan skip <KEY>` (that is, `plan-state.sh set <KEY> status skip`; `rejected` works too) turns the stub into
