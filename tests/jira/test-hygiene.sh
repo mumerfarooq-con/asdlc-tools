@@ -440,7 +440,11 @@ while IFS= read -r ref; do
   ok
   case "$arg" in
     --*|fetch|check|build|mcp-request|fingerprint|transport|guard|bb)
-      grep -q -- "$arg" "$found" && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
+      # The subcommand's case arm (<arg>) or <arg>|) at the start of a code line or after a ;, or a mode test
+      # ([ "$MODE" = <arg> ]), not the bare word: a renamed subcommand whose old name stays in a comment must
+      # fail (PR #10 N-7).
+      { grep -v '^[[:space:]]*#' "$found" | grep -qE -- "(^|;)[[:space:]]*([A-Za-z-]+\|)*${arg}(\|[A-Za-z-]+)*\)" ||
+        grep -qE -- "\"\\\$MODE\" = ${arg}( |\\])" "$found"; } && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
   esac
 done < <(grep -oE '[a-z][a-z-]*\.sh( (--)?[a-z-]+)?' "$HOOK" | sort -u)
 [ "$n" -ge 6 ] && ok || nok "found only $n script references in the hook"
@@ -1684,4 +1688,22 @@ assert_contains "$fl3" 'Inputs: the PRD path' "the flow has an Inputs line"
 assert_contains "$(sed -n '/^5\. /,/^6\. /p' "$P/docs/plan-only-flow.md")" 'this insert prompts for confirmation on purpose' "step 5 says the critic-row Edit prompts on purpose"
 assert_not_contains "$(sed -n '/Approval stop/,$p' "$P/docs/plan-only-flow.md")" 'also runs approved plans for Jira tickets' "step 9 does not name jira-run as the flow's own caller"
 assert_contains "$(cat "$P/jira/README.md")" 'measured on Claude Code 2.1.294' "the README records the Glob/Grep measurement version"
+
+t "M4b S1-2: no request carries purpose, and every request field the hook reads is written by an opener (PR #10 N-5, N-6)"
+HOOK="$P/hooks/mcp-capture.sh"; JS="$P/jira/scripts"
+assert_eq "$(grep -c 'purpose' "$JS/mcp-lib.sh")" "0" "mcp-lib.sh has no purpose field"
+assert_contains "$(grep -B4 '^mcp_pick_capture()' "$JS/mcp-lib.sh")" "must be an" "mcp_pick_capture says its filter must be an MCP_FILTER_* constant"
+# What the hook reads from a request: the fields of its `jq -r '[.v, .kind, ...]'` lines, its rq '.x' reads and its $r[0].x reads.
+hook_reads="$({ grep -E "jq -r '\[\.v," "$HOOK" | grep -oE '\.[a-z_]+' | sed 's/^\.//'
+               grep -oE "rq '\.[a-z_]+" "$HOOK" | sed "s/^rq '\.//"
+               grep -oE '\$r\[0\]\.[a-z_]+' "$HOOK" | sed 's/^.*\]\.//'; } | sort -u)"
+# What the openers write: the base fields of mcp_request_open and each opener's extra-json object.
+opener_writes="$({ sed -n '/^mcp_request_open()/,/^}/p' "$JS/mcp-lib.sh"
+                   for f in "$JS/mcp-lib.sh" "$JS/jira-mine.sh" "$JS/lib.sh"; do sed -n '/extra="\$(jq/,/'"')\""'/p' "$f"; done; } | grep -oE '(^|[{ ,(])[a-z_]+:' | tr -d '{ ,(:' | sort -u)"
+assert_eq "$(printf '%s\n' "$hook_reads" | grep -c '^kind$')" "1" "the extraction finds the hook's kind read"
+[ "$(printf '%s\n' "$hook_reads" | wc -l)" -ge 9 ] && ok || nok "found only $(printf '%s\n' "$hook_reads" | wc -l) request fields in the hook"
+for fld in $hook_reads; do
+  printf '%s\n' "$opener_writes" | grep -qx "$fld" && ok || nok "the hook reads request field '$fld', which no opener writes"
+done
+
 finish

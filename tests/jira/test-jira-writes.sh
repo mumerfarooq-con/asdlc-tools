@@ -234,7 +234,7 @@ assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p | jq -c '[.tool, .args.cloudId, .a
   '["mcp__fixture_atlassian__getJiraIssue","example.atlassian.net","PROJ-1",["status"],"markdown"]' "first call"
 assert_eq "$(printf '%s\n' "$OUT" | sed -n 2p | jq -c '[.tool, .args]')" \
   '["mcp__fixture_atlassian__getTransitionsForJiraIssue",{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1"}]' "second call"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "transition" "request purpose"
+assert_eq "$(jq -r '.kind' plans/PROJ-1/.mcp/$SESS/request.json)" "transition" "request purpose"
 no_rest
 
 t "transition --from-mcp: ALREADY when the ticket is in the target status (case-insensitive), request closed"
@@ -382,7 +382,7 @@ assert_eq "$(jq -r '[.type, .version] | join(" ")' <<<"$OUT")" "doc 1" "a doc"
 assert_eq "$(jq -r '.content[0].content[0].text | startswith("[asdlc] ")' <<<"$OUT")" "true" "starts with the marker and a space"
 assert_contains "$ERR" "mcp__fixture_atlassian__addCommentToJiraIssue" "stderr names the tool"
 assert_contains "$ERR" '"cloudId":"example.atlassian.net"' "stderr names the cloudId"
-assert_eq "$(jq -r '.purpose' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request"
+assert_eq "$(jq -r '.kind' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "request"
 no_rest
 run "$S/jira-notify.sh" --adf PROJ-1
 assert_contains "$(jq -r '.content[0].content[0].text' <<<"$OUT")" "Moved to Testing" "default note"

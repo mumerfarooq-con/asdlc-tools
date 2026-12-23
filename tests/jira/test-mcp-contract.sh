@@ -168,7 +168,7 @@ ctx_sandbox
 for k in fetch check transition comment; do
   run "$JC" mcp-request PROJ-1 --for "$k"; assert_eq "$CODE" "0" "mcp-request --for $k"
   assert_eq "$(kind_of "$TR")" "1 $k true 600" "a $k request"
-  assert_eq "$(jq -r '.purpose' "$TR")" "$k" "purpose stays the same as kind"
+  assert_eq "$(jq -r 'has("purpose")' "$TR")" "false" "a ticket request has no purpose field"
 done
 sandbox; run "$S/jira-mine.sh" --mcp-args --anyone --any-status; assert_eq "$CODE" "0" "mine --mcp-args"
 assert_eq "$(kind_of plans/.mcp/search/sess-1/request.json)" "1 search true 600" "a search request"

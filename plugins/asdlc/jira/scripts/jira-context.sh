@@ -196,16 +196,8 @@ source_read() {  # <source> <KEY> <rawdir> <fetch|check>
 # all captures are deleted once an issue capture was taken (use once). Never exits; returns 0 or 1
 # with READ_WHY set.
 mcp_consume() {  # <KEY> <purpose> <outdir>
-  local key="$1" purpose="$2" out="$3" tmpc
-  tmpc="$(mktemp -d)"
-  if ! asdlc_mcp_take "$key" "$purpose" "$tmpc" issue parent; then
-    rm -rf "$tmpc"
-    READ_WHY="${MCP_WHY/no valid issue capture of/no valid capture of}"; return 1
-  fi
-  mkdir -p "$out"
-  mv "$tmpc/issue.json" "$out/mcp-issue.json"
-  if [ -f "$tmpc/parent.json" ]; then mv "$tmpc/parent.json" "$out/mcp-parent.json"; fi
-  rm -rf "$tmpc"
+  local key="$1" purpose="$2" out="$3"
+  asdlc_mcp_take "$key" "$purpose" "$out" issue=mcp-issue.json parent=mcp-parent.json || { READ_WHY="$MCP_WHY"; return 1; }
   asdlc_mcp_close "$key"
 }
 

@@ -778,10 +778,10 @@ t "mcp capture consumption: nonce, purpose, age, expiry, newest wins, use once"
 ctx_sandbox; run "$JC" fetch PROJ-1 --source mcp
 assert_eq "$CODE" "1" "no request"; assert_contains "$ERR" "no open MCP request for PROJ-1" "message"; [ ! -e plans/PROJ-1/raw ] && ok || nok "wrote raw"
 ctx_sandbox; run "$JC" mcp-request PROJ-1 --for fetch
-run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "request but no capture"; assert_contains "$ERR" "no valid capture of PROJ-1" "message"
+run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "request but no capture"; assert_contains "$ERR" "no valid issue capture of PROJ-1" "message"
 assert_file plans/PROJ-1/.mcp/$SESS/request.json
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" 0 "ffffffffffffffffffffffff"
-run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "another request's nonce"; assert_contains "$ERR" "no valid capture" "message"
+run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "another request's nonce"; assert_contains "$ERR" "no valid issue capture" "message"
 write_cap PROJ-1 issue "$MCPFX/issue.response.json" -1
 run "$JC" fetch PROJ-1 --source mcp; assert_eq "$CODE" "1" "a capture older than the request"
 assert_file plans/PROJ-1/.mcp/$SESS/request.json; assert_eq "$(ls "plans/PROJ-1/.mcp/$SESS" | grep -c '^cap-')" "2" "rejected captures are left alone, not used"
@@ -880,13 +880,13 @@ assert_contains "$(cat plans/PROJ-1/changes.md)" "Jira wiki markup written by pe
 
 t "mcp check: UNCHECKED, plan byte-identical, for no capture, no request, an old, an expired and a mismatched capture, truncation, and a wrong purpose"
 mcp_approved_plan; run "$JC" mcp-request PROJ-1 --for check
-run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "21" "request, no capture"; assert_contains "$OUT" "no valid capture of PROJ-1" "reason"
+run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "21" "request, no capture"; assert_contains "$OUT" "no valid issue capture of PROJ-1" "reason"
 assert_contains "$OUT" "connect the Atlassian MCP (/mcp)" "connect or replan"; unchanged_plan "no capture"
 assert_file plans/PROJ-1/.mcp/$SESS/request.json
 mcp_approved_plan; run "$JC" check plans/PROJ-1.plan.md
 assert_eq "$CODE" "21" "no request"; assert_contains "$OUT" "no open MCP request for PROJ-1" "reason"; unchanged_plan "no request"
 mcp_approved_plan; check_caps "" -1; run "$JC" check plans/PROJ-1.plan.md
-assert_eq "$CODE" "21" "a capture older than its request"; assert_contains "$OUT" "no valid capture" "reason"; unchanged_plan "older capture"
+assert_eq "$CODE" "21" "a capture older than its request"; assert_contains "$OUT" "no valid issue capture" "reason"; unchanged_plan "older capture"
 mcp_approved_plan; check_caps; jq '.expires_epoch = (now | floor) - 5' plans/PROJ-1/.mcp/$SESS/request.json > "$SB/r" && mv "$SB/r" plans/PROJ-1/.mcp/$SESS/request.json
 run "$JC" check plans/PROJ-1.plan.md; assert_eq "$CODE" "21" "an expired request"; assert_contains "$OUT" "has expired" "reason"; unchanged_plan "expired"
 mcp_approved_plan; check_caps '.key = "PROJ-2"'; run "$JC" check plans/PROJ-1.plan.md
