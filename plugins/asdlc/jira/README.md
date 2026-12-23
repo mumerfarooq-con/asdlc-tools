@@ -534,7 +534,7 @@ the command pre-approves. Approve them, or add them to your own settings. The pr
 around it. (Seen once in a headless two-slice smoke test; an interactive run on Claude Code 2.1.294
 did not show it.)
 
-**No Glob or Grep.** The main session has no Glob or Grep tool, so a command never searches by pattern:
+**No Glob or Grep.** The main session has no Glob or Grep tool (an agent that lists `Glob, Grep` in its `tools:` does get them; measured on Claude Code 2.1.294, to be re-measured after an upgrade), so a command never searches by pattern:
 it reads a known path or calls a script (for example `plan-state.sh find-branch <branch>`). The plugin
 pre-approves neither `rg` nor `find`: `rg --pre <program>` runs a program.
 

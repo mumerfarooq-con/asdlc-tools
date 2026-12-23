@@ -1676,4 +1676,12 @@ assert_contains "$(cat "$P/agents/prd-reviewer.md")" 'spelled `<ROLE> <VERDICT> 
 assert_contains "$(cat "$P/agents/prd-tester.md")" 'Spell it `<ROLE> <VERDICT> — <note>` for every plan, stamped or not' "the tester spells one verdict for every plan"
 for v in '`REVIEW APPROVED — <note>`' '`REVIEW CHANGES_REQUESTED — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-reviewer.md")" "$v" "the reviewer lists $v"; done
 for v in '`TEST PASS — <note>`' '`TEST FAIL — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-tester.md")" "$v" "the tester lists $v"; done
+t "M4b S1-3: the plan-only flow is named after the flow, has an Inputs line, a neutral step 9 and says the Edit prompts"
+fl3="$(cat "$P/docs/plan-only-flow.md")"
+assert_contains "$fl3" '## Plan-only flow — produce a plan and STOP' "the flow's heading names the flow, not one caller's flag"
+assert_not_contains "$fl3" '## Plan-only mode' "the old flow heading is gone"
+assert_contains "$fl3" 'Inputs: the PRD path' "the flow has an Inputs line"
+assert_contains "$(sed -n '/^5\. /,/^6\. /p' "$P/docs/plan-only-flow.md")" 'this insert prompts for confirmation on purpose' "step 5 says the critic-row Edit prompts on purpose"
+assert_not_contains "$(sed -n '/Approval stop/,$p' "$P/docs/plan-only-flow.md")" 'also runs approved plans for Jira tickets' "step 9 does not name jira-run as the flow's own caller"
+assert_contains "$(cat "$P/jira/README.md")" 'measured on Claude Code 2.1.294' "the README records the Glob/Grep measurement version"
 finish
