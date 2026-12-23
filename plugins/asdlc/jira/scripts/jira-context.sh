@@ -684,13 +684,14 @@ cmd_transport() {
 # another session's. No network, and no token needed. The server name is per install:
 # ASDLC_JIRA_MCP_SERVER (default claude_ai_Atlassian), set in the user's environment, not the repo.
 cmd_mcp_request() {
-  local key="${1:-}" purpose="${3:-}"
+  local key="${1:-}" purpose="${3:-}" tag=""
+  if [ $# -eq 5 ] && [ "${4:-}" = "--tag" ] && [ "$purpose" = comment ] && [[ ${5:-} =~ ^[0-9a-f]{8}$ ]]; then tag="$5"; set -- "$1" "$2" "$3"; fi
   asdlc_is_key "$key" && [ "${2:-}" = "--for" ] && [ $# -eq 3 ] && case "$purpose" in fetch|check|transition|comment) true ;; *) false ;; esac ||
-    FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment"
+    FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment [--tag <8 hex>, comment only]"
   KEY="$key"
   asdlc_need_marker
   need_jira_base     # unset or refused (not https://<host>, a host not allowed): 1, as every other Jira script
-  asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" || FAIL_CODE=$? fail "$MCP_WHY"
+  asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" "$tag" || FAIL_CODE=$? fail "$MCP_WHY"
 }
 
 # --- dispatch --------------------------------------------------------------------

@@ -1861,4 +1861,27 @@ assert_not_contains "$(grep -n 'plan-state.sh \(stub\|unstub\)\( \|:\)' "$P"/com
 assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$jr4" | grep '^allowed-tools:')" "plan-state.sh stub:" "stub is not pre-approved"
 assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$jr4" | grep '^allowed-tools:')" "plan-state.sh unstub:" "unstub is not pre-approved"
 
+t "M4b S3-1: the questions comment words, the NOTIFY_ACCOUNT_IDS check, and the MCP route (critic #3, #9)"
+jn="$P/jira/scripts/jira-notify.sh"
+assert_contains "$(sed -n '1,/^set -euo/p' "$jn")" 'ALREADY_POSTED <id>' "the Exit codes header names the stdout word"
+assert_contains "$(sed -n '1,/^set -euo/p' "$jn")" 'whatever the exit code' "the header says only COMMENT or ALREADY_POSTED counts, whatever the exit code"
+# the questions branch: no watcher, no mention, no note-less default; "already posted" is a word on stdout with exit 0
+qb="$(awk '/^# The questions comment: no account ids/ {on=1} /^NOTE=/ {on=0} on' "$jn")"
+assert_contains "$qb" 'echo "ALREADY_POSTED $qold"; exit 0' "already posted is a word with exit 0"
+assert_not_contains "$qb" "add_watchers" "the questions modes add no watcher"
+assert_not_contains "$qb" "NOTIFY_ACCOUNT_IDS" "nor read NOTIFY_ACCOUNT_IDS (comment text aside)"
+assert_not_contains "$qb" "mention" "nor build a mention"
+assert_eq "$(printf '%s\n' "$qb" | grep -c "exit 2")" "2" "exit 2 only where the pending questions are refused (body, tag)"
+assert_contains "$qb" "tc_record_comment" "jira-notify records the comment id itself"
+assert_contains "$(sed -n '/^if \[ "\$MODE" = from \]/,/^fi/p' "$jn")" "tc_record_comment" "--from-mcp records it too"
+assert_contains "$(grep -n 'NOTIFY_ACCOUNT_IDS" \]' "$jn")" 'asdlc_die' "the NOTIFY_ACCOUNT_IDS check is still there, after the questions branch"
+assert_eq "$(awk '/^# The questions comment: no account ids/ {q=NR} /NOTIFY_ACCOUNT_IDS" \]/ {n=NR} END {print (q < n) ? "after" : "before"}' "$jn")" "after" "the check sits after the questions branch (mention modes only)"
+assert_contains "$(cat "$P/jira/scripts/mcp-lib.sh")" "questions_tag" "the opener writes questions_tag"
+assert_contains "$(cat "$P/jira/scripts/jira-context.sh")" '--tag <8 hex' "mcp-request documents --tag"
+assert_contains "$(cat "$P/jira/README.md")" '`--questions`' "README names the questions modes"
+for f in "$P"/commands/*.md; do
+  assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)" "jira-notify.sh" "$(basename "$f"): jira-notify.sh is not pre-approved"
+  assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)" "addCommentToJiraIssue" "$(basename "$f"): addCommentToJiraIssue is not pre-approved"
+done
+
 finish

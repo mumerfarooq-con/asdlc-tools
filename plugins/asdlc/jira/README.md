@@ -943,7 +943,7 @@ confirm a merge or empty the review queue.
   instead of any `council`, fail-closed included.
 - `jira-transition.sh` — move a ticket by status name, or `:todo :in-progress :testing :needs-info`.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
-- `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
+- `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment; `--questions` / `--questions-adf` post the strict-mode questions comment (no mention, no watcher, de-duplicated by its tag line).
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
 - `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers (warn mode), prints a verdict word and canonical section names, never ticket text; `run` writes or removes a blocked stub and `plans/<KEY>/ticket-check.json`; `pending` and `moved` are inert (strict, which sets a move, arrives in 1.20.0).
 - `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.

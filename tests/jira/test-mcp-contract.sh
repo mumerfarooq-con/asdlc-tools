@@ -170,6 +170,15 @@ for k in fetch check transition comment; do
   assert_eq "$(kind_of "$TR")" "1 $k true 600" "a $k request"
   assert_eq "$(jq -r 'has("purpose")' "$TR")" "false" "a ticket request has no purpose field"
 done
+# questions_tag is an opener-only field (M4b S3-1): only a comment request opened with --tag has it; the hook never reads it.
+for k in fetch check transition comment; do
+  run "$JC" mcp-request PROJ-1 --for "$k"; assert_eq "$(jq -r 'has("questions_tag")' "$TR")" "false" "a $k request without --tag has no questions_tag"
+done
+run "$JC" mcp-request PROJ-1 --for comment --tag 0123abcd; assert_eq "$CODE" "0" "mcp-request --for comment --tag"
+assert_eq "$(kind_of "$TR")" "1 comment true 600" "a tagged comment request keeps the shared fields"
+assert_eq "$(jq -r '.questions_tag' "$TR")" "0123abcd" "and carries the tag"
+assert_eq "$(jq -r 'del(.questions_tag) | keys | join(",")' "$TR")" "$(run "$JC" mcp-request PROJ-1 --for comment >/dev/null; jq -r 'keys | join(",")' "$TR")" "the tag is the only extra field"
+assert_not_contains "$(cat "$ROOT/plugins/asdlc/hooks/mcp-capture.sh")" "questions_tag" "the capture hook does not read questions_tag"
 sandbox; run "$S/jira-mine.sh" --mcp-args --anyone --any-status; assert_eq "$CODE" "0" "mine --mcp-args"
 assert_eq "$(kind_of plans/.mcp/search/sess-1/request.json)" "1 search true 600" "a search request"
 sandbox 'BB_TRANSPORT=mcp'

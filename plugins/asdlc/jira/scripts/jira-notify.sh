@@ -15,37 +15,89 @@
 #                                                COMMENT <id> (the id M4's "no second comment" needs)
 #   jira-notify.sh --watchers <KEY>              the watchers alone: over REST when a Jira login is
 #                                                ready, else it says "watchers skipped"
+#
+# The questions comment (strict mode, M4b): no mention, no watcher, no NOTIFY_ACCOUNT_IDS. Its body comes
+# from plans/<KEY>/ticket-check.json (ticket-state-lib.sh) and ends with the line "asdlc-check: <tag>".
+#   jira-notify.sh --questions <KEY>             over REST: posts it, records the comment id in the state
+#                                                file itself and prints COMMENT <id>; ALREADY_POSTED <id> when
+#                                                this tag is already recorded (nothing is posted)
+#   jira-notify.sh --questions-adf <KEY>         over MCP, no network: ALREADY_POSTED <id> on stdout and no
+#                                                request, or a comment request that carries the tag, the body
+#                                                on stdout and the call on stderr
+# --from-mcp then records the id when the request carried the tag, and prints COMMENT <id> as before.
+# ONLY "COMMENT <id>" or "ALREADY_POSTED <id>" on stdout means the questions are posted. Anything else,
+# whatever the exit code, means not posted.
 # Exit codes: 0 done (REST: watchers added, each failure only a warning, and the comment posted;
 # --adf: the ADF body printed; --from-mcp: COMMENT <id> printed; --watchers: watchers added, or
-# "watchers skipped" with no Jira login); 1 a setup problem (no config, JIRA_BASE_URL unset or refused,
-# checked in every mode; REST: JIRA_EMAIL or JIRA_TOKEN unset; REST and --adf: a bad
-# PIPELINE_COMMENT_MARKER; all but --from-mcp: NOTIFY_ACCOUNT_IDS unset), no key or not a Jira key, the comment call
-# failed, or (--from-mcp) no valid capture: check the ticket before posting again; 2 run from a plan
-# worktree whose main checkout cannot be entered. --adf passes on jira-context.sh mcp-request's code
-# when that fails (1 the request could not be written; 2 no session or a bad setup).
+# "watchers skipped" with no Jira login; --questions: COMMENT <id> or ALREADY_POSTED <id>;
+# --questions-adf: the body printed, or ALREADY_POSTED <id>); 1 a setup problem (no config, JIRA_BASE_URL
+# unset or refused, checked in every mode; REST and --questions: JIRA_EMAIL or JIRA_TOKEN unset; every mode
+# but --from-mcp and --watchers: a bad PIPELINE_COMMENT_MARKER; the mention modes (REST, --adf, --watchers):
+# NOTIFY_ACCOUNT_IDS unset), no key or not a Jira key, the comment call failed, or (--from-mcp) no valid
+# capture: check the ticket before posting again; for --questions an HTTP 000 (unreachable) also says the
+# comment may have been posted, that the next run finds it by its tag, and never to post it by hand; 2 run
+# from a plan worktree whose main checkout cannot be entered, or the questions modes refused: no pending
+# questions (no state file, nothing missing, a bad template). --adf and --questions-adf pass on
+# jira-context.sh mcp-request's code when that fails (1 the request could not be written; 2 no session or a
+# bad setup), so for --questions-adf 2 is never "already posted".
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+. "$(dirname "$0")/ticket-state-lib.sh"   # tc_questions_*, tc_record_comment (the questions modes)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 MODE=rest
-case "${1:-}" in --adf) MODE=adf; shift ;; --from-mcp) MODE=from; shift ;; --watchers) MODE=watchers; shift ;; esac
+case "${1:-}" in --adf) MODE=adf; shift ;; --from-mcp) MODE=from; shift ;; --watchers) MODE=watchers; shift ;;
+  --questions) MODE=questions; shift ;; --questions-adf) MODE=qadf; shift ;; esac
 # Every mode checks the URL the same way (set, https://<host>, an allowed host): --watchers sends the
 # Jira token when a login is set, so it is refused (1) before anything is sent, login or not.
 case "$MODE" in
-  rest) asdlc_need_jira ;;
+  rest|questions) asdlc_need_jira ;;
   *) asdlc_need_jira_base ;;
 esac
 [ "$MODE" = from ] || [ "$MODE" = watchers ] || asdlc_need_marker
-KEY="${1:?usage: jira-notify.sh [--adf|--from-mcp|--watchers] <KEY> [note]}"
+KEY="${1:?usage: jira-notify.sh [--adf|--from-mcp|--watchers|--questions|--questions-adf] <KEY> [note]}"
 asdlc_is_key "$KEY" || asdlc_die "not a Jira key: $(printf '%s' "$KEY" | tr -cd '[:print:]' | cut -c1-40)"
 
 if [ "$MODE" = from ]; then
   tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
   asdlc_mcp_take "$KEY" comment "$tmpd" addCommentToJiraIssue ||
     asdlc_die "$MCP_WHY. If the comment call may have gone through, check the ticket before posting again."
+  cid="$(jq -r '.id // "unknown"' "$tmpd/addCommentToJiraIssue.json")"
+  qt="$(jq -r '.questions_tag // ""' "$MCP_DIR/request.json" 2>/dev/null)" || qt=""
   asdlc_mcp_close "$KEY"
-  echo "COMMENT $(jq -r '.id // "unknown"' "$tmpd/addCommentToJiraIssue.json")"
+  if [[ $qt =~ ^[0-9a-f]{8}$ ]]; then   # a questions comment: record its id here, so a crash after the post never posts twice
+    [[ $cid =~ ^[0-9]+$ ]] || cid=unknown
+    tc_record_comment "$KEY" "$qt" "$cid" || echo "warn: posted, but could not record the comment id; the next run finds it by its tag" >&2
+  fi
+  echo "COMMENT $cid"
+  exit 0
+fi
+
+# The questions comment: no account ids, no watcher (OPEN-9).
+if [ "$MODE" = questions ] || [ "$MODE" = qadf ]; then
+  qdoc="$(tc_questions_adf "$KEY")" || { echo "no questions to post for $KEY (no ticket-check state, nothing missing, or a template that is not bug or feature)" >&2; exit 2; }
+  qtag="$(tc_state_read "$KEY" | jq -r '.missing | join("\n")' | { names=(); while IFS= read -r n; do names+=("$n"); done; tc_questions_tag "${names[@]}"; })" || exit 2
+  qold="$(tc_state_read "$KEY" | jq -r --arg t "$qtag" 'select(.comment.tag == $t) | .comment.id // empty')"
+  if [ -n "$qold" ]; then echo "ALREADY_POSTED $qold"; exit 0; fi
+  if [ "$MODE" = qadf ]; then
+    first="$(ASDLC_JIRA_CONF="$ASDLC_CONF_FILE" "$ASDLC_JIRA_SCRIPTS/jira-context.sh" mcp-request "$KEY" --for comment --tag "$qtag")" || exit $?
+    echo "post it with: $(jq -c '{tool, args: (.args + {contentFormat: "adf", commentBody: "<the ADF JSON on stdout, as a string>"})}' <<<"$first")" >&2
+    printf '%s\n' "$qdoc"
+    exit 0
+  fi
+  qtmp="$(mktemp)"; trap 'rm -f "$qtmp"' EXIT
+  qcode="$(asdlc_http jira POST "/rest/api/3/issue/$KEY/comment" "$qtmp" -H "Content-Type: application/json" \
+             -d "$(jq -nc --argjson d "$qdoc" '{body:$d}')")"
+  if ! asdlc_http_ok "$qcode"; then
+    asdlc_http_fail jira "$qcode" "$qtmp" "POST /rest/api/3/issue/$KEY/comment"
+    [ "$qcode" != 000 ] || echo "The comment may have been posted: the next run finds it by its tag. Never post it again by hand." >&2
+    exit 1
+  fi
+  qid="$(jq -r '.id // "" | tostring' "$qtmp" 2>/dev/null)" || qid=""
+  [[ $qid =~ ^[0-9]+$ ]] || qid=unknown
+  tc_record_comment "$KEY" "$qtag" "$qid" || echo "warn: posted, but could not record the comment id; the next run finds it by its tag" >&2
+  echo "COMMENT $qid"
   exit 0
 fi
 

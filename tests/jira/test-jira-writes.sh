@@ -465,4 +465,112 @@ run "$S/bb-open-pr.sh" feature/x "T" --description-file; assert_eq "$CODE" "2" "
 assert_eq "$(requests)" "[]" "no request was made"
 run "$S/bb-open-pr.sh" --description-file plans/PROJ-1/edge.md feature/x "T"; assert_eq "$CODE" "0" "exactly 32768 bytes"
 
+# ---- the questions comment (M4b S3 Task 1): jira-notify.sh --questions / --questions-adf / --from-mcp ----
+QSTATE='{"mode":"strict","template":"bug","verdict":"needs-info","missing":["What should happen","How to reproduce"]}'
+qstate() {  # [json]: write plans/PROJ-1/ticket-check.json the way the check does
+  run bash -c '. "$1/ticket-state-lib.sh"; tc_state_write PROJ-1 "$2"' _ "$S" "${1:-$QSTATE}"; assert_eq "$CODE" "0" "state written"
+}
+qtag() { bash -c '. "$1/ticket-state-lib.sh"; tc_questions_tag "What should happen" "How to reproduce"' _ "$S"; }
+qcomments() { posts | jq -c '[.[] | select(.path == "/rest/api/3/issue/PROJ-1/comment")]'; }
+
+t "notify --questions (REST): one POST, marker first, tag last, no mention, no watcher, no NOTIFY_ACCOUNT_IDS; the id is recorded"
+sandbox; use_fixtures basic; qstate
+printf '{"id":"10099"}' > fx/jira/rest/api/3/issue/PROJ-1/comment.POST.json
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE/$OUT" "0/COMMENT 10099" "exit and output (NOTIFY_ACCOUNT_IDS is not set)"
+assert_eq "$(posts | jq 'length')" "1" "exactly one POST"
+assert_eq "$(qcomments | jq 'length')" "1" "to the comment path"
+assert_eq "$(qcomments | jq -r '.[0].body.body.content[0].content[0].text | startswith("[asdlc] This ticket is missing parts of the team")')" "true" "marker first"
+assert_eq "$(qcomments | jq -r '.[0].body.body.content[-1].content[0].text')" "asdlc-check: $(qtag)" "tag last"
+assert_not_contains "$(qcomments)" "mention" "no mention"
+assert_eq "$(posts | jq '[.[] | select(.path | endswith("/watchers"))] | length')" "0" "no watcher POST"
+assert_eq "$(jq -c '.comment | [.tag, .id]' plans/PROJ-1/ticket-check.json)" "[\"$(qtag)\",\"10099\"]" "id recorded by jira-notify itself"
+: > "$ASDLC_FIXTURE_LOG"
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE/$OUT" "0/ALREADY_POSTED 10099" "second call: its own word, exit 0"
+assert_eq "$(posts)" "[]" "no second POST"
+qstate '{"missing":["Goal","How to reproduce"]}'
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE/$OUT" "0/COMMENT 10099" "a changed list has another tag, so it posts again"
+assert_eq "$(posts | jq 'length')" "1" "one POST for the new list"
+
+t "notify --questions (REST): a response without an id records unknown; HTTP 500 records nothing; HTTP 000 says never post by hand"
+sandbox; use_fixtures basic; qstate
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE/$OUT" "0/COMMENT unknown" "no id in the answer"
+assert_eq "$(jq -r '.comment.id' plans/PROJ-1/ticket-check.json)" "unknown" "recorded as unknown"
+run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$OUT" "ALREADY_POSTED unknown" "and the tag still de-dups"
+sandbox; use_fixtures basic; qstate
+printf '500' > fx/jira/rest/api/3/issue/PROJ-1/comment.POST.code; printf '{}' > fx/jira/rest/api/3/issue/PROJ-1/comment.POST.json
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE" "1" "HTTP 500: exit 1"; assert_not_contains "$OUT" "COMMENT" "nothing posted on stdout"; assert_not_contains "$OUT" "ALREADY_POSTED" "never the already-posted word"
+assert_eq "$(jq -r '.comment' plans/PROJ-1/ticket-check.json)" "null" "nothing recorded"
+printf '000' > fx/jira/rest/api/3/issue/PROJ-1/comment.POST.code
+run "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE" "1" "HTTP 000: exit 1"; assert_contains "$ERR" "may have been posted" "says so"
+assert_contains "$ERR" "by its tag" "the next run finds it by its tag"; assert_contains "$ERR" "Never post it again by hand" "and never by hand"
+assert_eq "$(jq -r '.comment' plans/PROJ-1/ticket-check.json)" "null" "nothing recorded"
+
+t "notify --questions: no pending questions is a refusal (exit 2, nothing posted); a bad key or marker is exit 1"
+sandbox; use_fixtures basic
+run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$CODE" "2" "no state file"; assert_eq "$(posts)" "[]" "no POST"
+qstate '{"template":"bug","missing":[]}'
+run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$CODE" "2" "nothing missing"; assert_eq "$(posts)" "[]" "no POST"
+qstate '{"template":"task","missing":["Goal"]}'
+run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$CODE" "2" "a template that is not bug or feature"
+run "$S/jira-notify.sh" --questions notakey; assert_eq "$CODE" "1" "a bad key"
+sandbox 'PIPELINE_COMMENT_MARKER='; use_fixtures basic; qstate
+run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$CODE" "1" "an empty marker"; assert_eq "$(posts)" "[]" "no POST"
+sandbox; use_fixtures basic; qstate
+run env -u ASDLC_FIXTURES -u JIRA_EMAIL -u JIRA_TOKEN "$S/jira-notify.sh" --questions PROJ-1
+assert_eq "$CODE" "1" "no Jira login: a setup problem (exit 1)"; assert_not_contains "$OUT" "COMMENT" "not posted"
+
+t "notify --questions-adf (MCP): the request carries questions_tag, the body is on stdout, no REST, no watcher"
+sandbox; use_fixtures basic; qstate
+run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_eq "$CODE" "0" "exit (NOTIFY_ACCOUNT_IDS is not set)"; QADF="$OUT"
+assert_eq "$(jq -r '.questions_tag' plans/PROJ-1/.mcp/$SESS/request.json)" "$(qtag)" "the request carries the tag"
+assert_eq "$(jq -r '.kind' plans/PROJ-1/.mcp/$SESS/request.json)" "comment" "a comment request"
+assert_eq "$(jq -r '.content[0].content[0].text | startswith("[asdlc] ")' <<<"$QADF")" "true" "marker first"
+assert_eq "$(jq -r '.content[-1].content[0].text' <<<"$QADF")" "asdlc-check: $(qtag)" "tag last"
+assert_contains "$ERR" "mcp__fixture_atlassian__addCommentToJiraIssue" "stderr names the tool"
+assert_not_contains "$ERR$OUT" "watcher" "no watchers step"
+no_rest
+mkcap PROJ-1 addCommentToJiraIssue addCommentToJiraIssue '{"id":"10042"}'
+run "$S/jira-notify.sh" --from-mcp PROJ-1
+assert_eq "$CODE/$OUT" "0/COMMENT 10042" "--from-mcp prints COMMENT <id>"
+assert_eq "$(jq -c '.comment | [.tag, .id]' plans/PROJ-1/ticket-check.json)" "[\"$(qtag)\",\"10042\"]" "and records the id"
+assert_eq "$(ls -A plans/PROJ-1/.mcp 2>/dev/null)" "" "the request is closed"
+run "$S/jira-notify.sh" --questions-adf PROJ-1
+assert_eq "$CODE/$OUT" "0/ALREADY_POSTED 10042" "the same list again: ALREADY_POSTED on stdout"
+assert_eq "$(ls -A plans/PROJ-1/.mcp 2>/dev/null)" "" "and no request was opened"
+t "notify --questions-adf: --from-mcp records unknown when the hook kept no id; a plain --adf request records nothing"
+sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'; use_fixtures basic; qstate
+run "$S/jira-notify.sh" --questions-adf PROJ-1 >/dev/null 2>&1
+mkcap PROJ-1 addCommentToJiraIssue addCommentToJiraIssue '{"id":null}'
+run "$S/jira-notify.sh" --from-mcp PROJ-1; assert_eq "$CODE/$OUT" "0/COMMENT unknown" "no id kept"
+assert_eq "$(jq -r '.comment.id' plans/PROJ-1/ticket-check.json)" "unknown" "recorded as unknown"
+qstate '{"comment":null}'
+run "$S/jira-notify.sh" --adf PROJ-1 "x" >/dev/null 2>&1; assert_eq "$(jq -r 'has("questions_tag")' plans/PROJ-1/.mcp/$SESS/request.json)" "false" "a mention request has no tag"
+mkcap PROJ-1 addCommentToJiraIssue addCommentToJiraIssue '{"id":"5"}'
+run "$S/jira-notify.sh" --from-mcp PROJ-1; assert_eq "$OUT" "COMMENT 5" "as today"
+assert_eq "$(jq -r '.comment' plans/PROJ-1/ticket-check.json)" "null" "no questions record from a mention comment"
+
+t "notify --questions-adf: a refused request is never ALREADY_POSTED (no session: non-zero, nothing on stdout)"
+sandbox; use_fixtures basic; qstate
+run env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ASDLC_SESSION_COMM=no-such-session-process "$S/jira-notify.sh" --questions-adf PROJ-1
+assert_eq "$CODE" "2" "mcp-request's own code"; assert_eq "$OUT" "" "nothing on stdout, so not posted"
+qstate '{"comment":{"tag":"deadbeef","id":"7","posted_at":"x"}}'
+run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_not_contains "$OUT" "ALREADY_POSTED" "a recorded tag for another list does not count"; assert_eq "$CODE" "0" "a new request"
+run "$S/jira-context.sh" mcp-request PROJ-1 --for comment --tag nothex; assert_eq "$CODE" "2" "a bad --tag is a usage error"
+run "$S/jira-context.sh" mcp-request PROJ-1 --for fetch --tag deadbeef; assert_eq "$CODE" "2" "--tag is for comment only"
+run "$S/jira-context.sh" mcp-request PROJ-1 --for comment --tag deadbeef; assert_eq "$CODE" "0" "a good --tag"
+assert_eq "$(jq -r '.questions_tag' plans/PROJ-1/.mcp/$SESS/request.json)" "deadbeef" "carried"
+
+t "the mention modes still need NOTIFY_ACCOUNT_IDS; the questions modes do not (critic #9)"
+sandbox; use_fixtures basic; qstate
+for m in "" --adf --watchers; do
+  run "$S/jira-notify.sh" $m PROJ-1; assert_eq "$CODE" "1" "mode [$m] needs it"; assert_contains "$ERR" "NOTIFY_ACCOUNT_IDS" "reason [$m]"
+done
+run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_eq "$CODE" "0" "--questions-adf does not"
+
 finish
