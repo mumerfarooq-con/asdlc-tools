@@ -1,7 +1,7 @@
 ---
 description: Execute approved Jira plans, then plan new tickets (batched, file-based approval)
 argument-hint: "[PROJECT] | --key K (since 1.13.0: builds and plans only K) | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh sections:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stub-kind:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git worktree list --porcelain), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh sections:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stub-kind:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git worktree list --porcelain), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
 ---
 
 # /asdlc:jira-run
@@ -14,7 +14,7 @@ Atlassian MCP rule, for every step below: call an Atlassian MCP tool ONLY with t
 printed (or that the capture hook's receipt tells you to use), unchanged, and never read its raw
 output. While a request is open, the plugin's hook stores the response and shows you a receipt
 (counts, no ticket text); the scripts read what was stored. The only Atlassian write you may make is the
-one a script printed (`transitionJiraIssue`, or the comment of "Jira over MCP" with my confirmation);
+one a script printed (`transitionJiraIssue`, or one of the two comments of "Jira over MCP" with my confirmation);
 never call `editJiraIssue`, `createJiraIssue` or a worklog tool here.
 (The capture protocol is written once, in `jira/README.md` under "Capture protocol".)
 
@@ -317,6 +317,13 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
   my `STATUS_DEFAULT` tickets in `JIRA_PROJECT_KEY`.)
   - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh <selection>`.
   - `mcp`: do the "Search" of "Jira over MCP", with this selection.
+- Pending moves first (strict mode leaves some: a ticket whose move to To Do or Needs info did not happen): run
+  `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending`. It prints one line `<KEY> :todo|:needs-info` per undone move whose
+  plan is not a stub; no output = nothing to do. With `--key K`, handle only K's line. For each line: claim the key
+  (`plan-state.sh claim ./plans/<KEY>.plan.md plan`; exit 10 or 2 → skip it, say "<KEY>: claimed by <label>" for 10), do the
+  transition of step 1b.2 below with that target, run `ticket-check.sh moved <KEY> <target>` on success, release the claim
+  (step 4). Report each: "<KEY>: moved to <status>" or "<KEY>: not moved to <status> — <what it says>; retried next run".
+  Never re-post a comment here. A failed move never stops Phase B.
 - The work list is every plan that is STALE (from Phase A, or any `./plans/*.plan.md` for which
   `plan-state.sh check` prints `STALE`), whatever the selection says, plus every plan that is a stub (`plan-state.sh stub-kind <plan>`
   prints `needs-info` or `blocked`; `check` prints `NEEDS_INFO` or `BLOCKED` and `a stub, not a plan` on stderr), plus each jira-mine ticket
@@ -336,19 +343,41 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
      - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch <KEY>`.
      - `mcp`: do the "Fetch" of "Jira over MCP".
   1b. Ticket check: run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run <KEY>` (it reads what step 1 saved,
-     over REST or MCP, and prints one line: no ticket text). It never needs a new MCP call. `PLAN pass`,
-     `PLAN warn <n> missing: <names>`, `PLAN unblocked` or `PLAN cleared` (a stub's ticket is now fine; the script cleared it) →
-     step 2; keep `<n>` for the step 3 report (each gap becomes an open question in the plan). `BLOCKED <KEY>, <KEY>` → the
-     script wrote or refreshed the blocked stub: report "<KEY>: blocked by <keys> (re-checked each run)", go to step 4 (release).
+     over REST or MCP, and prints one verdict line, then `NEXT` lines: no ticket text). It never needs a new MCP call.
+     Verdicts: `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked` or `PLAN cleared` (a stub's ticket is now fine; the
+     script cleared it), or `PLAN answered <n> missing, <m> new comments` (strict: a needs-info ticket got new comments; the script
+     cleared the stub) → step 2; keep `<n>` for the step 3 report (each gap becomes an open question in the plan).
+     `NEEDS_INFO new <names>`, `NEEDS_INFO changed <names>` or `NEEDS_INFO same` (strict: the ticket is incomplete; the script wrote
+     or kept the needs-info stub) → do not plan it; do the `NEXT` lines below, then step 4 (release). `BLOCKED <KEY>, <KEY>` → the
+     script wrote or refreshed the blocked stub: report "<KEY>: blocked by <keys> (re-checked each run)", do the `NEXT` lines
+     (a cleared needs-info stub may still print `NEXT transition :todo`), then step 4 (release).
      Exit 10 → another session holds the plan claim, and nothing was written: read the holder with
      `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed ./plans/<KEY>.plan.md`, report "<KEY>: claimed by <label>", go to step 4.
-     Exit 2 or 1, or a first word that is not `PLAN` → report "<KEY>: ticket check failed —
+     Exit 2 or 1, or a first word that is not `PLAN`, `NEEDS_INFO` or `BLOCKED` → report "<KEY>: ticket check failed —
      <what it says>", go to step 4 (release); never plan an unchecked ticket.
+     The `NEXT` lines come after the verdict, in this order; do each one that is printed, in this order (a `NEXT` line is never
+     run on its own initiative, and no step runs `stub` or `unstub`):
+     1. `NEXT comment` → the questions comment. Show me the command and wait for my go (the comment is confirm-each).
+        REST: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-notify.sh --questions <KEY>`. MCP: the "Questions comment" of "Jira over MCP".
+        Only `COMMENT <id>` or `ALREADY_POSTED <id>` means the questions are posted. Anything else (I declined, it was denied, an exit
+        code, no output) → report "<KEY>: needs info — questions not posted (<why>)" and SKIP the `NEXT transition :needs-info`
+        line. Exit 1 (HTTP 000: the comment may have been posted): never post it again by hand; the next run finds it by its tag.
+        Exit 2: nothing to ask; report it.
+     2. `NEXT transition :needs-info` or `NEXT transition :todo` → the move, automatic (strict mode's standing authorization, below):
+        under `mcp` the "Transition" of "Jira over MCP" with that target, under `rest`
+        `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :needs-info|:todo`. On `MOVED`, `ALREADY` or REST success:
+        `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved <KEY> <target>`, then report "<KEY>: moved to <status>". On a failure
+        or `NOT MOVED` → report "<KEY>: not moved to <status> — <what it says>; retried next run", and go on (never repeat it with
+        another form; never mark anything `failed`).
+     3. Then: a `PLAN …` verdict → step 2 (a `:todo` move after `PLAN answered` or `PLAN cleared` is done before planning); a
+        `NEEDS_INFO …` or `BLOCKED …` verdict → step 4. Report a needs-info ticket as "needs info: <KEY> (<n> gaps, questions posted,
+        moved)", or as "<KEY>: needs info — questions not posted (<why>)" when the comment step did not post.
   2. Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD `./plans/<KEY>/context.md`
      (it writes + stamps ./plans/<KEY>.plan.md, then stops; on a re-plan it reuses the `.prev` answers and
      handles `changes.md`). Where the flow says STOP, it ends for this key: go on to step 3.
   3. Report: `<KEY> planned — answer open questions, then /asdlc:plan approve <KEY>`
-     (a re-plan: `<KEY> re-planned after ticket change — ...`). When step 1b counted gaps, say so:
+     (a re-plan: `<KEY> re-planned after ticket change — ...`). After `PLAN answered`, add "answered in comments, planned, moved to
+     To Do: <KEY>" (or "not moved" as above); after `PLAN cleared` (a needs-info stub whose ticket is fixed), "back to To Do and planned: <KEY>". When step 1b counted gaps, say so:
      `<KEY> planned — <n> ticket gaps became open questions — answer them, then /asdlc:plan approve <KEY>`.
   4. Release it, after the stamp or on any way out of steps 1-3 (1b included):
      `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release ./plans/<KEY>.plan.md`. Then the next key.
@@ -376,7 +405,7 @@ unchanged, never read raw output. The steps above name the part they use.
   Exit 3 (the comment thread was cut off by the connector) → run the plain REST fetch
   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch <KEY>` instead. Exit 1 (for example
   a capture that was rejected or has expired) → report it, next key; a retry needs a new request.
-- Transition (step 2 of *Run a plan*; may run automatically, like the REST form):
+- Transition (step 2 of *Run a plan*, step 1b's `NEXT transition` and the pending moves; may run automatically, like the REST form):
   1. `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh --mcp-args <KEY>` prints two
      `{"tool":…,"args":{…}}` lines. Call each tool once with its args (the first reads the status, the
      second the available transitions; the hook shows you receipts only).
@@ -414,8 +443,24 @@ unchanged, never read raw output. The steps above name the part they use.
      `jira-notify.sh <KEY> ["note"]` instead. If the call FAILED or was blocked, do NOT fall back: the comment may
      already be posted. Tell me what happened and ask me what to do.
 
+- Questions comment (step 1b's `NEXT comment`; a Jira write to other people, and I confirm the call). It has no watchers step and
+  no mention; the comment is the questions the ticket check asked and nothing else:
+  1. `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-notify.sh --questions-adf <KEY>`. If it prints `ALREADY_POSTED <id>` (exit 0, no
+     request opened), the questions are already posted: done. Otherwise it prints the ADF comment body on stdout (and the call on
+     stderr): call `addCommentToJiraIssue` with `{cloudId, issueIdOrKey, contentFormat: "adf", commentBody: <that JSON, as a
+     string>}`. This tool is never pre-approved: I am asked each time. Any failure of the script keeps its exit code with nothing
+     on stdout: report it, do not call the tool.
+  2. Then run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-notify.sh --from-mcp <KEY>`; it prints `COMMENT <id>`. Only after that line
+     may the `NEXT transition :needs-info` of step 1b run; the transition's own request is opened after this step, never before.
+  3. If the `addCommentToJiraIssue` tool is not in your tools, use the REST form `jira-notify.sh --questions <KEY>` when a Jira
+     login is ready (`rest_ready=yes`); otherwise report "<KEY>: questions not posted (no comment tool, no Jira login)". Never the
+     plain `jira-notify.sh <KEY>` here. If the call FAILED or was blocked, do NOT retry and do NOT fall back: the comment may
+     already be posted (the next run finds it by its tag). Report it.
+
 ## Standing authorization (this run)
 - Moving a ticket to In Progress (`:in-progress`) may happen automatically.
+- In strict mode, moving a ticket to Needs info (after its questions comment is posted) and back to To Do happens automatically,
+  and is reported. The comment itself stays confirm-each.
 - On REQUEST_CHANGES you MAY re-run the executor on the same plan automatically, up to 2 cycles, then escalate.
 - The plugin pre-approves no commit, push or Bitbucket write. You MUST pause and show me the exact
   command before every commit, push and Bitbucket write (open PR, post comment), then wait for my go.
