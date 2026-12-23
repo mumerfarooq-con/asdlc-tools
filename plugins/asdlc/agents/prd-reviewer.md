@@ -88,9 +88,9 @@ A plan without that line: see your *Verdict* or *On completion* section below.
 <!-- progress-contract:end -->
 
 ## Verdict
-**Task mode** — report in chat, with the verdict as the first line. You never write or edit the plan; for a stamped plan the orchestrator logs your verdict:
-- `REVIEW: APPROVED` (stamped plan: `REVIEW APPROVED — <note>`) — may include MINOR notes.
-- `REVIEW: CHANGES_REQUESTED` (stamped plan: `REVIEW CHANGES_REQUESTED — <note>`) — any BLOCKER/MAJOR present. Each finding: file:line, issue, why it matters, suggested fix direction.
+**Task mode** — report in chat, with the verdict as the first line, spelled `<ROLE> <VERDICT> — <note>` for every plan, stamped or not. You never write or edit the plan; for a stamped plan the orchestrator logs your verdict:
+- `REVIEW APPROVED — <note>` — may include MINOR notes.
+- `REVIEW CHANGES_REQUESTED — <note>` — any BLOCKER/MAJOR present. Each finding: file:line, issue, why it matters, suggested fix direction.
 
 You have no shell, so you ran nothing: your approval is a code reading, not a test signal. Start every task-mode note with `code read only, no tests run;`, for example `REVIEW APPROVED — code read only, no tests run; <note>`.
 

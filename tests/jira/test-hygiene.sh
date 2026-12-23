@@ -1123,7 +1123,7 @@ assert_contains "$bl" 'A `TEST FAIL` whose note starts with `environment:`' "the
 assert_contains "$bl" 'code'"'"'s fault: do not re-invoke `prd-executor`.' "an environment FAIL is never retried by the executor"
 assert_contains "$bl" 'plan-state.sh reset-executing <plan>`, so the plan is approved again' "Execute puts the plan back to approved"
 env_ln="$(printf '%s\n' "$bl" | grep -n 'whose note starts with `environment:`' | cut -d: -f1)"
-oth_ln="$(printf '%s\n' "$bl" | grep -n 'On any other `TEST: FAIL`' | cut -d: -f1)"
+oth_ln="$(printf '%s\n' "$bl" | grep -n 'On any other `TEST FAIL`' | cut -d: -f1)"
 if [ -n "$env_ln" ] && [ -n "$oth_ln" ] && [ "$env_ln" -lt "$oth_ln" ]; then ok; else nok "the environment rule comes before the retry rule"; fi
 assert_contains "$(sed -n '/^allowed-tools:/p' "$P/commands/implement-prd.md")" 'plan-state.sh reset-executing:*' "implement-prd pre-approves reset-executing"
 wu="$(sed -n '/^## Wrap-up/,/^## Retrospective/p' "$P/commands/implement-prd.md")"
@@ -1663,4 +1663,17 @@ assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$P/jira/scripts/ticket-lib.sh")
 bash -n "$P/jira/scripts/ticket-lib.sh" && ok || nok "ticket-lib.sh syntax"
 for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
 assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
+t "M4b S1-1: one verdict spelling, no colon forms"
+for f in agents/prd-executor.md agents/prd-reviewer.md agents/prd-tester.md commands/implement-prd.md commands/jira-run.md; do
+  if grep -qE '(^|[^A-Z])(REVIEW|TEST):' "$P/$f"; then nok "$f has no REVIEW: or TEST: colon verdict"; else ok; fi
+done
+brl="$(sed -n '/^## Build loop/,/^## Wrap-up/p' "$P/commands/implement-prd.md")"
+assert_contains "$brl" 'On `REVIEW CHANGES_REQUESTED`, re-invoke' "the build loop routes on REVIEW CHANGES_REQUESTED"
+assert_contains "$brl" 'On `REVIEW APPROVED`, invoke `prd-tester`' "the build loop routes on REVIEW APPROVED"
+assert_contains "$brl" 'On any other `TEST FAIL`, re-invoke' "the build loop routes on TEST FAIL"
+assert_contains "$brl" 'On `TEST PASS`, proceed' "the build loop routes on TEST PASS"
+assert_contains "$(cat "$P/agents/prd-reviewer.md")" 'spelled `<ROLE> <VERDICT> — <note>` for every plan, stamped or not' "the reviewer spells one verdict for every plan"
+assert_contains "$(cat "$P/agents/prd-tester.md")" 'Spell it `<ROLE> <VERDICT> — <note>` for every plan, stamped or not' "the tester spells one verdict for every plan"
+for v in '`REVIEW APPROVED — <note>`' '`REVIEW CHANGES_REQUESTED — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-reviewer.md")" "$v" "the reviewer lists $v"; done
+for v in '`TEST PASS — <note>`' '`TEST FAIL — <note>`'; do assert_contains "$(sed -n '/^## Verdict/,$p' "$P/agents/prd-tester.md")" "$v" "the tester lists $v"; done
 finish

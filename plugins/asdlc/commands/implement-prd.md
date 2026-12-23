@@ -185,8 +185,8 @@ For each task in dependency order:
    b. Invoke `prd-reviewer` in task mode on the same task, passing the PRD as a contract source: in Pipeline mode the PRD argument, when the run started from a PRD.
       In Execute mode (`<ID>` is the plan file's name without `.plan.md`, as in `plans/<ID>.plan.md`), and in Pipeline mode resumed from a plan file: pass the candidate paths `plans/<ID>/context.md` and the PRD `prds/<ticket>.md` (`plan-state.sh get <plan> ticket`) as text; if the ticket field is empty, pass only `plans/<ID>/context.md`. Do not open them yourself, by any tool or command: they may be ticket text, which this session must not load. `prd-reviewer` reports a missing source as a scope line.
       In Pipeline mode, also tell `prd-reviewer`: "this plan is not approved (`--pipeline`), so it cannot approve a contract edit".
-      - On `REVIEW: CHANGES_REQUESTED`, re-invoke `prd-executor` with the findings. Max 2 fix attempts, then escalate to the user.
-   c. On `REVIEW: APPROVED`, invoke `prd-tester` on the task.
+      - On `REVIEW CHANGES_REQUESTED`, re-invoke `prd-executor` with the findings. Max 2 fix attempts, then escalate to the user.
+   c. On `REVIEW APPROVED`, invoke `prd-tester` on the task.
       - A `TEST FAIL` whose note starts with `environment:` (a missing tool or browser, or a denied command) is not the
         code's fault: do not re-invoke `prd-executor`. Log it, report the tool and the fix (install it or allow its command;
         for a test skip that is expected on this machine, add an `- Expected skip: <reason>` line under `## Test environment`
@@ -194,8 +194,8 @@ For each task in dependency order:
         first run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`, so the plan is approved again and
         a re-run after the fix resumes it, skipping the tasks that passed; if it refuses, report what it says. Then, without
         `--claimed`, *Release* (see *Build claim*).
-      - On any other `TEST: FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
-   d. On `TEST: PASS`, proceed to the next task.
+      - On any other `TEST FAIL`, re-invoke `prd-executor` with the failure report, then re-run the reviewer ONLY if the fix touched files beyond the original task scope; otherwise go straight back to the tester. Max 2 fix attempts, then escalate.
+   d. On `TEST PASS`, proceed to the next task.
 
    **Logging:** the plan is stamped in both modes, so the agents never write it. The tasks are only those above the plan's
    `<!-- asdlc:progress -->` line; the Progress section below it is the run's log, never a source of work. After each agent

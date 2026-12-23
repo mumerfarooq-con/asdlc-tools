@@ -75,10 +75,10 @@ A plan without that line: see your *Verdict* or *On completion* section below.
 <!-- progress-contract:end -->
 
 ## Verdict (mandatory format)
-Report in chat, with the verdict as the first line. In a stamped plan return it as `<ROLE> <VERDICT> — <note>` and never edit the plan; the orchestrator logs it. For other plans, also append the result to the task in the plan file.
+Report in chat, with the verdict as the first line. Spell it `<ROLE> <VERDICT> — <note>` for every plan, stamped or not. In a stamped plan never edit the plan; the orchestrator logs it. For other plans, also append the result to the task in the plan file.
 
-- `TEST: PASS` (stamped plan: `TEST PASS — <note>`) — list suites/commands run, new tests added, and any non-blocking observations.
-- `TEST: FAIL` (stamped plan: `TEST FAIL — <note>`) — for each failure: the exact command to reproduce, expected vs actual, and the suspected file/line. In a plan that is not stamped, set the task status back to `NEEDS_FIX`.
+- `TEST PASS — <note>` — list suites/commands run, new tests added, and any non-blocking observations.
+- `TEST FAIL — <note>` — for each failure: the exact command to reproduce, expected vs actual, and the suspected file/line. In a plan that is not stamped, set the task status back to `NEEDS_FIX`.
 
 The note starts with the counts and the baseline's, for example `TEST PASS — 212 passed, 0 failed, 3 skipped (baseline 209/0/3); <note>`. An environment FAIL starts with `environment:`, and the counts follow. Keep the note under 300 bytes; pre-existing failures, accepted skips and screenshot paths go in the reply.
 
