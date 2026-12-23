@@ -1639,7 +1639,7 @@ exit_codes_unlisted() {  # <script>
 ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
-    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh)
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
   esac
