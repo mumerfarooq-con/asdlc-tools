@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The ticket check (M4b): does the fetched ticket follow the team's template, and is it blocked? It
-# parses plans/<KEY>/raw/ with the section parser (ticket-lib.sh), prints one verdict line, and for a
+# parses plans/<KEY>/raw/ with the section parser (ticket-lib.sh; the state file is ticket-state-lib.sh), prints one verdict line, and for a
 # blocked ticket or a stub it keeps the stub and plans/<KEY>/ticket-check.json up to date.
 # Usage:
 #   ticket-check.sh run <KEY>        one verdict line (below)
@@ -41,6 +41,7 @@ set -euo pipefail
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # fp_source_ok (used by raw_source)
 . "$(dirname "$0")/context-lib.sh"                 # raw_source, mcp_view
 . "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file/validate
+. "$(dirname "$0")/ticket-state-lib.sh"            # tc_state_read/write, tc_record_move (plans/<KEY>/ticket-check.json)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 D=""; DONE=""

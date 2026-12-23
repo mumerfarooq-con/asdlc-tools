@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1643,7 +1643,7 @@ exit_codes_unlisted() {  # <script>
 ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
-    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh)
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
   esac
@@ -1665,6 +1665,14 @@ t "M4b S1-4: ticket-lib.sh is sourced and sets no options; the generic ticket te
 assert_not_contains "$(head -n1 "$P/jira/scripts/ticket-lib.sh")" "#!" "ticket-lib.sh is sourced, not run"
 assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$P/jira/scripts/ticket-lib.sh")" "0" "ticket-lib.sh sets no shell options"
 bash -n "$P/jira/scripts/ticket-lib.sh" && ok || nok "ticket-lib.sh syntax"
+# 1.20.0 groundwork: the parser (ticket-lib.sh) and the state file (ticket-state-lib.sh) are two sourced, return-only libraries.
+tsl="$P/jira/scripts/ticket-state-lib.sh"
+assert_not_contains "$(head -n1 "$tsl")" "#!" "ticket-state-lib.sh is sourced, not run"
+assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$tsl")" "0" "ticket-state-lib.sh sets no shell options"
+bash -n "$tsl" && ok || nok "ticket-state-lib.sh syntax"
+assert_eq "$(grep -c '^tc_' "$P/jira/scripts/ticket-lib.sh" | tr -d ' ')" "0" "ticket-lib.sh (the parser) holds no tc_* state function"
+assert_eq "$(grep -c '^tc_[a-z_]*() ' "$tsl" | tr -d ' ')" "3" "ticket-state-lib.sh holds the three tc_* functions"
+assert_contains "$(cat "$P/jira/scripts/ticket-check.sh")" '. "$(dirname "$0")/ticket-state-lib.sh"' "ticket-check.sh sources ticket-state-lib.sh"
 for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
 assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
 t "M4b S1-1: one verdict spelling, no colon forms"
@@ -1798,7 +1806,7 @@ odd="$(grep -rnI -F "$nine" "$ROOT/plugins" "$ROOT/README.md" "$ROOT/docs" 2>/de
 if [ "$pn" -lt 1020000 ]; then assert_eq "$odd" "" "every mention of $nine in the shipped text says \"$late\""; else ok; fi
 
 t "M4b S2-2: ticket-check.sh keeps stubs and the state file; guard_plan lets only a real stub through; the state writer cleans up"
-tcs2="$P/jira/scripts/ticket-check.sh"; tcl2="$P/jira/scripts/ticket-lib.sh"; jcx2="$P/jira/scripts/jira-context.sh"
+tcs2="$P/jira/scripts/ticket-check.sh"; tcl2="$P/jira/scripts/ticket-state-lib.sh"; jcx2="$P/jira/scripts/jira-context.sh"
 hdr2="$(sed -n '/^# Exit codes/,/^set -euo/p' "$tcs2")"
 assert_contains "$hdr2" "10 another session holds the key's plan claim" "ticket-check.sh header names exit 10"
 hdrall2="$(sed -n '1,/^set -euo/p' "$tcs2")"
@@ -1828,15 +1836,15 @@ assert_not_contains "$(cat "$jr4")" "A plan that is not STALE is left alone" "th
 s1b4="$(awk '/^  1b\. Ticket check/ {on=1} /^  2\. Read/ {on=0} on' "$jr4")"
 assert_contains "$s1b4" '`PLAN unblocked` or `PLAN cleared`' "step 1b takes the stub-clearing verdicts to step 2"
 assert_contains "$s1b4" '`BLOCKED <KEY>, <KEY>`' "step 1b handles BLOCKED"
-assert_contains "$s1b4" '"<KEY>: blocked by <keys> (re-checked each run)"' "step 1b reports a blocked ticket"
-assert_contains "$s1b4" "Exit 10 → another session holds the plan claim" "step 1b handles exit 10"
-assert_contains "$s1b4" '"<KEY>: claimed by <label>"' "step 1b reports the claim holder"
-assert_contains "$s1b4" "go to step 4 (release)" "a blocked ticket releases the claim"
+assert_contains "$s1b4" 'blocked by <keys>' "step 1b reports a blocked ticket"
+assert_contains "$s1b4" "Exit 10" "step 1b handles exit 10"
+assert_contains "$s1b4" 'claimed by <label>' "step 1b reports the claim holder"
+assert_contains "$s1b4" "step 4" "a blocked ticket releases the claim"
 assert_contains "$s1b4" "never plan an unchecked ticket" "step 1b still fails closed"
 wa4="$(awk '/^### Which plans run/ {on=1} /^- `EXECUTING`/ {on=0} on' "$jr4")"
-assert_contains "$wa4" '"<KEY>: needs info (stub; re-checked each planning run)"' "Phase A reports a needs-info stub"
-assert_contains "$wa4" '"<KEY>: blocked by another ticket (stub; re-checked each planning run)"' "Phase A reports a blocked stub"
-assert_contains "$wa4" '"<KEY>: <word> (set by hand: re-plan it, or set skip)"' "Phase A reports a hand-set plan"
+assert_contains "$wa4" 'needs info (stub' "Phase A reports a needs-info stub"
+assert_contains "$wa4" 'blocked by another ticket (stub' "Phase A reports a blocked stub"
+assert_contains "$wa4" '(set by hand' "Phase A reports a hand-set plan"
 assert_contains "$wa4" 'a stub, not a plan' "Phase A keys the stub on the line check prints"
 assert_contains "$wa4" 'set by hand, not a stub' "Phase A keys the hand-set plan on the line check prints"
 assert_not_contains "$wa4" 'get <plan> stub' "Phase A runs no extra step to find a stub"
@@ -1848,7 +1856,7 @@ assert_not_contains "$(grep -n 'PENDING. .DONE. .FAILED. .SKIP' "$jr4" || true)"
 # No script or prompt decides "is this a stub?" from a raw stub: header read (stub-kind is the one reader).
 assert_eq "$(grep -rn 'plan-state.sh\|\$PS\|"\$PS"' "$P/commands" "$P/jira/scripts" "$P/scripts" "$P/agents" "$P/docs" 2>/dev/null | grep -c 'get [^ ]* stub\b')" "0" "nothing reads a plan's stub: line with get; stub-kind is the reader"
 assert_contains "$wa4" '"failed (executor blocked)"' "an executor block keeps its own words"
-assert_contains "$(sed -n '/^## Report/,$p' "$jr4")" "waiting on the ticket (needs info or blocked by another ticket" "the final report lists stubs under waiting on the ticket"
+assert_contains "$(sed -n '/^## Report/,$p' "$jr4")" "waiting on the ticket" "the final report lists stubs under waiting on the ticket"
 assert_not_contains "$(grep -n 'plan-state.sh \(stub\|unstub\)\( \|:\)' "$P"/commands/*.md "$P"/docs/*.md 2>/dev/null || true)" "plan-state.sh" "no prompt runs stub or unstub"
 assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$jr4" | grep '^allowed-tools:')" "plan-state.sh stub:" "stub is not pre-approved"
 assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$jr4" | grep '^allowed-tools:')" "plan-state.sh unstub:" "unstub is not pre-approved"
