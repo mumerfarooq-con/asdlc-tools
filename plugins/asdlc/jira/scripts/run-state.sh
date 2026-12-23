@@ -268,7 +268,7 @@
 # this process's; a bad WORKTREE_LINKS; a symlinked or tracked .worktrees); 10 lock: this session id's registration
 # is held by another live process (the session was resumed twice);
 # start-branch and next-slice: another session holds the plan's claim live (nothing written); 11 reset-executing refused
-# some plan (its approved part changed); 12 start-branch: the plan's worktree has uncommitted changes on another branch
+# some plan (its approved part changed, it was never approved: a stamp hash, or it is EDITED); 12 start-branch: the plan's worktree has uncommitted changes on another branch
 # (gc --remove: the worktree to remove has changes);
 # 13 the branch exists but this plan didn't record it; 14 the plan's recorded branch is gone;
 # 15 the plan has logged progress but records no branch (the branch is gone or was cleared);
@@ -289,7 +289,8 @@
 # test env file was kept.
 # main-status: 0 printed; 1 git failed; 2 usage, or not in a git checkout.
 # next-slice: 0 moved to the next slice; 2 refused (not waiting, no later slice, bad config); 10 claimed live by
-# another session; 11 the approved part changed (re-stamp, re-approve); 16 no header block; 19 the merge is not confirmed.
+# another session; 11 the approved part changed (re-stamp, re-approve), or the plan was never approved (a stamp hash);
+# 16 no header block; 19 the merge is not confirmed.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -642,7 +643,15 @@ case "$cmd" in
               else echo "warn: could not release this session's claim on $id" >&2; fi
             fi ;;
         10) echo "skipped $id: another session holds its claim live — $(printf '%s' "$rx" | head -n1 | tr -cd '[:print:]')" ;;
-        11) echo "$id: its approved part changed during the crashed run — re-stamp and have a human re-approve"; refused=$((refused + 1)) ;;
+        11) # No approval hash (a stamp hash, plan-lib.sh read_plan_hash): it was never approved, so the
+            # approved part cannot have changed; say which.
+            plan="$p"; read_plan_hash
+            if [ -z "$STORED_HASH" ]; then
+              echo "$id: executing, but it was never approved with /asdlc:plan approve (its plan_hash is the stamp's), so there is no approval to restore — set it pending, then have a human approve it"
+            else
+              echo "$id: its approved part changed during the crashed run — re-stamp and have a human re-approve"
+            fi
+            refused=$((refused + 1)) ;;
         *)  echo "$id: reset-executing failed (exit $rc)"; refused=$((refused + 1)) ;;
       esac
     done
@@ -733,6 +742,9 @@ case "$cmd" in
       MISSING) die 16 "no header block in $plan — nothing to advance" ;;
       *) die 2 "refusing: $plan is $STATE, not WAITING — next-slice only follows a slice whose PR is open" ;;
     esac
+    # No approval hash (a stamp hash, plan-lib.sh read_plan_hash): never approved, so nothing to carry over.
+    ns_never="$plan was never approved with /asdlc:plan approve (its plan_hash is the stamp's), so there is no approval to carry to the next slice — set it pending, then have a human approve it"
+    [ -n "$STORED_HASH" ] || die 11 "$ns_never"
     if [ "$CUR_HASH" != "$STORED_HASH" ]; then
       die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve"
     fi
@@ -771,7 +783,8 @@ case "$cmd" in
     restore_approved WAITING "- slice $SL_CUR: $url merged" "slice=$((SL_CUR + 1))" "branch=" "pr=" || rc=$?
     case "$rc" in
       0) ;;
-      11) die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve" ;;
+      11) [ -n "$STORED_HASH" ] || die 11 "$ns_never"   # restore_approved's compute_state set it afresh
+          die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve" ;;
       *) die 2 "refusing: $plan is no longer WAITING" ;;
     esac
     echo "$(plan_id "$plan"): slice $SL_CUR merged; now on slice $((SL_CUR + 1)) of $SL_N (approved)"

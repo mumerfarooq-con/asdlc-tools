@@ -37,6 +37,14 @@
 # checkout), legacy mode (tree_of_plan's tp_legacy, wt_print's third line, tree-path's LEGACY line,
 # stage's suffix) and wt_move_out_ok exist only for plans started under asdlc 1.13 or 1.14. Remove
 # them in 2.0, or once no 1.13 or 1.14 plan can still be in flight.
+#
+# Exit codes: a sourced library, so its codes are run-state.sh's, and run-state.sh's header is the
+# specification of what each means for start-branch, tree-path, tree-status, main-status and stage. The
+# literal codes here: 0 start-branch done (wt_done, and legacy mode's resume, exit 0 once the lines are
+# printed); 1 a git step failed, or (tree_of_plan) the plan has no worktree now; 2 refused or bad input,
+# and loading this file without what it needs; 12 the plan's worktree has uncommitted changes on another
+# branch; 13 the branch exists but the plan did not record it; 14 the recorded branch is gone; 15 progress
+# logged but no branch recorded; 20 a worktree is in the way.
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! declare -F has_eol >/dev/null 2>&1 \
    || ! declare -F sha >/dev/null 2>&1 || ! declare -F asdlc_worktree_list >/dev/null 2>&1 || [ -z "${PS:-}" ]; then
   echo "tree-lib.sh: source jira/scripts/lib.sh and plan-lib.sh first, and set PS to plan-state.sh" >&2

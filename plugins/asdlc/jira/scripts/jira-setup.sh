@@ -10,8 +10,10 @@
 #                                  # (a bad one fails) and what it could link, untracked CLAUDE.md
 #                                  # or ACCESS_RULES_PATH (warnings)
 #   jira-setup.sh docs             # create the access-rules and known-traps files if missing
-# Exit 1 when a check fails; warnings alone exit 0. Exit 2 in a linked git worktree (all three
-# subcommands): setup belongs in the main checkout.
+# Exit codes: 0 done (init leaves an existing config unless --force; check: every check passed,
+# warnings alone exit 0); 1 no subcommand given, at least one check printed a FAIL line, or (check,
+# docs) no config; 2 in a linked git worktree (all three subcommands: setup belongs in the main
+# checkout), or an unknown subcommand.
 set -euo pipefail
 # Snapshot legacy env vars whose names are also config keys: loading the
 # config's defaults below overwrites them.

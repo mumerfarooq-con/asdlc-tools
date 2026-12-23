@@ -3,6 +3,15 @@
 # Sourced by the scripts in this directory; not meant to be run on its own.
 # Written for bash 3.2 (macOS): no associative arrays, and never expand a
 # possibly-empty array under `set -u` without the ${a[@]+"${a[@]}"} guard.
+# Exit codes: a sourced library, so what it exits with is the calling script's exit code, and each
+# script's header and the README's exit-code tables say what it means there. The literal codes here:
+# 1 (asdlc_die, asdlc_check_jira_url, asdlc_get_json, asdlc_send_json) no config where one is required,
+# a --fixtures directory that does not exist, a setting unset or refused (JIRA_BASE_URL, BB_WORKSPACE,
+# BB_REPO, PIPELINE_COMMENT_MARKER), a Jira or Bitbucket call refused, or an MCP request that could not
+# be written; 2 a refusal before anything is read or written (asdlc_refuse_test_modes,
+# asdlc_refuse_worktree, a PR id or source branch that gives no slot name, no Claude Code session, or a
+# Bitbucket MCP setup that is not usable). A token unset (asdlc_need_jira, asdlc_need_bb) is 1 too,
+# from bash's ${VAR:?}. Every other function returns a status, described where it is defined.
 
 ASDLC_JIRA_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASDLC_JIRA_HOME="$(dirname "$ASDLC_JIRA_SCRIPTS")"

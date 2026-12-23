@@ -12,6 +12,14 @@
 #   bb-pr-comment.sh --mcp-args <pr-id> "text"   # opens a request, prints the one call to make
 #   bb-pr-comment.sh --from-mcp <pr-id>          # prints "Posted comment to PR <id>" once the capture is there
 #   (the request lives in plans/.mcp/bb/pr-<pr-id>@<session>/, one per PR and session)
+# Exit codes: 0 posted (REST, --from-mcp), or the request opened and its call printed (--mcp-args);
+# 1 a setup problem (no config, BB_WORKSPACE or BB_REPO unset or refused, BITBUCKET_TOKEN unset, or
+# BITBUCKET_EMAIL with BB_AUTH=basic), Bitbucket refused the call, the MCP request could not be written,
+# or (--from-mcp) no valid capture, or BB_TRANSPORT is not mcp; 2 refused, nothing posted: no pr-id or
+# one that is not a plain number, the marker rules above, a bad --file, --file and text together,
+# --fixtures/--conf without the test opt-in, BB_TRANSPORT not rest (REST) or not mcp (--mcp-args) or not
+# valid, no Claude Code session, an MCP server or profile that is not usable, or run from a plan
+# worktree whose main checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

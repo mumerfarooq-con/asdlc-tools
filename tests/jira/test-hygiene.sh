@@ -601,10 +601,10 @@ printf '%s\n' '<!-- asdlc' 'ticket: A-2' 'status: done' 'branch: feature/A-2-y' 
 printf '%s\n' '<!-- asdlc' 'ticket: A-3' 'status: pending' 'branch:' 'pr:' '-->' '# body' > plans/A-3.plan.md
 run "$PS" find-pr 7; assert_eq "$CODE/$OUT" "0/plans/A-1.plan.md" "a match prints the one plan"
 run "$PS" find-pr 17; assert_eq "$CODE/$OUT" "0/plans/A-2.plan.md" "a trailing slash on the recorded pr still matches"
-run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "0/plans/A-1.plan.md" "leading zeros are read as the number"
+run "$PS" find-pr 007; assert_eq "$CODE/$OUT" "2/" "a leading zero is refused, not read as the number (1.16.1: the one PR id rule)"
 run "$PS" find-pr 1; assert_eq "$CODE/$OUT" "1/" "17 is not 1, and 7 is not 17: no match"
 run "$PS" find-pr 8; assert_eq "$CODE/$OUT" "1/" "a pr line in the body is not read"
-for bad in "" -7 7a "1234567890" "$(printf '7\n')x"; do
+for bad in "" -7 7a 0 "1234567890123456789" "$(printf '7\n')x"; do
   run "$PS" find-pr "$bad"; assert_eq "$CODE" "2" "bad id refused: $(printf '%s' "$bad" | tr -cd '[:print:]')"
 done
 cp plans/A-1.plan.md plans/A-4.plan.md
@@ -1632,23 +1632,25 @@ exit_codes_unlisted() {  # <script>
   for n in $codes; do printf '%s' "$para" | grep -qE "(^|[^0-9.])$n([^0-9.]|\$)" || echo "$n"; done
 }
 # Every script of both plugins (asdlc's impact-core.sh and ovo's are links to shared/scripts/impact-core.sh),
-# with two kinds left out. The sourced libraries that never exit return a status, described at each
+# with one kind left out: the sourced libraries that never exit return a status, described at each
 # function; they are pinned to have no literal exit code, so one that gains an exit must get a header.
-ec_n=0
+# The libraries that do exit (lib.sh, plan-lib.sh, tree-lib.sh, gc-lib.sh, claim-lib.sh) have a header,
+# which may name the caller's header as the specification of what each code means.
+ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
     */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
-    # INTEGRATION-PENDING: headers being written in the 1.16.1 integration commit
-    */scripts/plan-lib.sh|*/scripts/tree-lib.sh|*/jira/scripts/lib.sh|*/bb-pr-comment.sh|*/bb-open-pr.sh|\
-    */review-record.sh|*/jira-notify.sh|*/jira-setup.sh)
-      continue ;;
   esac
-  ec_n=$((ec_n + 1))
+  ec_n=$((ec_n + 1)); ec_seen="$ec_seen ${f#"$ROOT"/plugins/}"
   assert_eq "$(exit_codes_unlisted "$f" | tr '\n' ' ')" "" "${f#"$ROOT"/plugins/}: codes missing from its Exit codes header"
 done
-[ "$ec_n" -ge 21 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 21"
+[ "$ec_n" -ge 36 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 36"
+# the sourced libraries whose codes are their callers' are checked too (gc-lib.sh moved out of run-state.sh in 1.16.1)
+for lib in asdlc/scripts/gc-lib.sh asdlc/scripts/tree-lib.sh asdlc/scripts/plan-lib.sh asdlc/scripts/claim-lib.sh asdlc/jira/scripts/lib.sh; do
+  assert_contains "$ec_seen " " $lib " "the Exit codes check covers $lib"
+done
 # the check itself: a code the header leaves out is caught, and so is a script with no such header
 ec="$(mktemp)"; printf '#!/usr/bin/env bash\n# Exit codes: 0 done, 2 refused.\nset -euo pipefail\nexit 0; exit 2; exit 7; asdlc_die x\n# exit 9\n' > "$ec"
 assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is reported (and a commented one is not)"

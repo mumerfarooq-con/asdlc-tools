@@ -186,6 +186,20 @@ run "$RS" reset-executing; assert_eq "$CODE" "11" "exit"
 assert_contains "$OUT" "PROJ-14: executing but EDITED — delete the extra progress line"
 run "$RS" list; assert_contains "$OUT" "EDITED (executing)"
 
+t "1.16.1: reset-executing says a plan executing over a stamp hash was never approved, not that it changed"
+git_sandbox; plan PROJ-18
+printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' PROJ-19 > plans/PROJ-19.plan.md
+"$PS" stamp plans/PROJ-19.plan.md >/dev/null; human_status plans/PROJ-19.plan.md executing   # never approved
+"$PS" set plans/PROJ-18.plan.md status executing >/dev/null
+sed 's/^Do it\.$/Do something else./' plans/PROJ-18.plan.md > t && mv t plans/PROJ-18.plan.md   # approved, then changed
+cp plans/PROJ-19.plan.md "$SB/before19"
+run "$RS" reset-executing; assert_eq "$CODE" "11" "exit"
+assert_contains "$OUT" "PROJ-19: executing, but it was never approved with /asdlc:plan approve (its plan_hash is the stamp's)" "never approved: says so"
+assert_not_contains "$(printf '%s\n' "$OUT" | grep '^PROJ-19')" "approved part changed" "never approved: not 'changed'"
+assert_contains "$OUT" "PROJ-18: its approved part changed during the crashed run" "an approved plan that changed: still 'changed'"
+cmp -s plans/PROJ-19.plan.md "$SB/before19" && ok || nok "the never-approved plan was written"
+assert_eq "$("$PS" get plans/PROJ-19.plan.md status)" "executing" "PROJ-19 untouched"
+
 t "list: a plan with no branch and no pr keeps four aligned columns"
 git_sandbox; plan PROJ-15; plan PROJ-16; "$PS" set plans/PROJ-16.plan.md branch feature/PROJ-16-x >/dev/null
 run "$RS" list

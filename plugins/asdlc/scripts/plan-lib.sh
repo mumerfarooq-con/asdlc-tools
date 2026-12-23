@@ -3,6 +3,11 @@
 # the state computation, and the plan validator. Both scripts must agree on the hash and the
 # state, so they use one copy. It sets no shell options; the sourcing script owns those.
 # The sourcing script sets the global "plan" (the plan file path) before calling anything here.
+# Exit codes: a sourced library with no literal exit code. die <code> <message> exits with the code its
+# caller passes, and the sourcing script's header (plan-state.sh, plan-approve.sh, run-state.sh) is the
+# specification of what each code means. The functions here return a status instead, described at each:
+# compute_state sets STATE_CODE (plan-state.sh check's codes), restore_approved returns 2 or 11, and the
+# validator returns 20 (INVALID).
 MARKER='<!-- asdlc'
 # jira-run:approval is read so plans written by the pre-plugin in-repo version keep working;
 # drop that alternation once those plans are retired.

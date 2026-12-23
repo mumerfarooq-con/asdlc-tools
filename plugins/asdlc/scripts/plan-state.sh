@@ -38,6 +38,8 @@
 #   plan-state.sh report-id <plan>           # <KEY>, or <KEY>-s<k> on slice k > 1: names plans/pr-review-<id>.md (read-only; 16 = no header)
 #   plan-state.sh find-branch <branch>       # print the one ./plans/*.plan.md whose branch header equals <branch> (read-only; 1 = none, 2 = two plans claim it or a bad branch, 3 = none found and run from a linked worktree)
 #   plan-state.sh find-pr <id>               # print the one ./plans/*.plan.md whose pr header ends in /pull-requests/<id> (read-only; same exits, 3 included)
+#                                          # <id> follows the one PR id rule (asdlc_pr_id_ok, review-lib.sh): digits, no leading
+#                                          # zero, at most 18, else exit 2; a pr URL whose id is not in that form (/007) never matches
 #                                          # from a linked git worktree both also search the main checkout's plans/ and print an absolute path;
 #                                          # a plan present in both (a tracked plans/) counts once, as the main checkout's copy
 #   plan-state.sh claim <plan> build|plan    # take this session's claim on the plan (see Claims below)
@@ -183,8 +185,10 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
     case "$fb" in -*) die 2 "refusing: a branch cannot start with '-'" ;; esac
     re_ok "$fb" '^[^[:cntrl:]]*$' || die 2 "refusing: the branch contains a control character"
   else
-    re_ok "$fb" '^[0-9]{1,9}$' || die 2 "refusing: a PR id is 1 to 9 digits"
-    fb="$((10#$fb))"
+    # The one PR id rule of 1.16.1, asdlc_pr_id_ok in jira/scripts/review-lib.sh (which this script does not
+    # source): ASCII digits, no leading zero, at most 18; re_ok checks under LC_ALL=C. A non-canonical id
+    # (0, 007) is refused, never rewritten, and ids are compared as strings, so one PR has one name.
+    re_ok "$fb" '^[1-9][0-9]{0,17}$' || die 2 "refusing: a PR id is a number: digits, no leading zero, at most 18"
   fi
   [ ! -L plans ] || die 2 "refusing: plans is a symbolic link"
   # From a linked worktree the plans may be in the main checkout (plans/ is not in git): search both,
@@ -212,7 +216,8 @@ if [ "$cmd" = find-branch ] || [ "$cmd" = find-pr ]; then
         fb_pr="$(hdr_get "$fb_f" pr)"; fb_pr="${fb_pr%/}"
         case "$fb_pr" in */pull-requests/*) ;; *) continue ;; esac
         fb_id="${fb_pr##*/pull-requests/}"
-        re_ok "$fb_id" '^[0-9]{1,9}$' && [ "$((10#$fb_id))" -eq "$fb" ] || continue
+        # Canonical ids only (the rule above): a plan URL ending /007 never matches PR 7.
+        re_ok "$fb_id" '^[1-9][0-9]{0,17}$' && [ "$fb_id" = "$fb" ] || continue
       fi
       fb_rel="${fb_f##*/}"
       case "$fb_seen" in *$'\n'"$fb_rel"$'\n'*) continue ;; esac

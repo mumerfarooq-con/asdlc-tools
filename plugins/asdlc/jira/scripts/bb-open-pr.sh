@@ -15,6 +15,16 @@
 #   names the same source branch, from the same session)
 # Auth: BB_AUTH=bearer (default; workspace/repo access tokens and user API tokens)
 #       or BB_AUTH=basic with BITBUCKET_EMAIL, for personal API tokens Bearer rejects.
+# Exit codes: 0 the PR opened and "<pr_id> <pr_url>" printed (REST, --from-mcp), or the request opened
+# and its call printed (--mcp-args); 1 a setup problem (no config, BB_WORKSPACE or BB_REPO unset or
+# refused, BITBUCKET_TOKEN unset, or BITBUCKET_EMAIL with BB_AUTH=basic), no source branch or title, no
+# dest branch and TARGET_BRANCH empty, Bitbucket refused the call, its answer has no usable PR id or
+# https:// URL (the PR may be open: check before opening another), the MCP request could not be
+# written, or (--from-mcp) no valid capture, or BB_TRANSPORT is not mcp; 2 refused before any request:
+# a bad --description-file, --description-file with --from-mcp, no branch given to --from-mcp, a branch
+# that gives no slot name, BB_TRANSPORT not rest (REST) or not mcp (--mcp-args) or not valid, no Claude
+# Code session, an MCP server or profile that is not usable, or run from a plan worktree whose main
+# checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)

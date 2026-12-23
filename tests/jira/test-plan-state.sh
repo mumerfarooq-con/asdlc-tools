@@ -1050,6 +1050,20 @@ assert_eq "$(ls -A plans | tr '\n' ' ')" "AW.plan.md AX.plan.md AY.plan.md " "no
 chmod 755 "$NOTMP"
 
 
+t "1.16.1: find-pr takes the one PR id rule (no leading zero, at most 18 digits) and compares ids as written"
+sandbox; mkdir plans
+U=https://bitbucket.org/acme/widgets/pull-requests
+printf '%s\n' '<!-- asdlc' 'ticket: B-1' 'status: waiting' 'branch: feature/B-1-x' "pr: $U/007" '-->' '# body' > plans/B-1.plan.md
+printf '%s\n' '<!-- asdlc' 'ticket: B-2' 'status: done' 'branch: feature/B-2-y' "pr: $U/123456789012345678" '-->' '# body' > plans/B-2.plan.md
+for bad in 007 0 00 1234567890123456789; do
+  run "$PS" find-pr "$bad"; assert_eq "$CODE/$OUT" "2/" "find-pr $bad refused"
+  assert_contains "$ERR" "no leading zero, at most 18" "find-pr $bad: the rule is named"
+done
+run "$PS" find-pr 7; assert_eq "$CODE/$OUT" "1/" "a plan URL ending /007 is not PR 7's"
+run "$PS" find-pr 123456789012345678; assert_eq "$CODE/$OUT" "0/plans/B-2.plan.md" "18 digits: taken, and matched"
+printf '%s\n' '<!-- asdlc' 'ticket: B-3' 'status: waiting' 'branch: feature/B-3-z' "pr: $U/7" '-->' '# body' > plans/B-3.plan.md
+run "$PS" find-pr 7; assert_eq "$CODE/$OUT" "0/plans/B-3.plan.md" "with a /7 plan beside the /007 one: only that one, not two"
+
 t "a missing argument exits 2, not 0, under every bash (1.16.0: bash 3.2's EXIT trap turned \${1:?} into 0)"
 sandbox; mkdir plans; body > plans/PROJ-1.plan.md
 RS="$ROOT/plugins/asdlc/jira/scripts/run-state.sh"

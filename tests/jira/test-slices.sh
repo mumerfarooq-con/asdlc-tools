@@ -292,8 +292,18 @@ sed 's/^- Goal: do step 2$/- Goal: do something else/' plans/PROJ-1.plan.md > pl
 cp plans/PROJ-1.plan.md "$SB/before"
 run "$RS" next-slice plans/PROJ-1.plan.md
 assert_eq "$CODE" "11" "exit"; assert_contains "$ERR" "re-stamp and have a human re-approve" "advice"
+assert_contains "$ERR" "the approved part of the plan changed since it was approved" "an approved plan that changed: still 'changed'"
 assert_same plans/PROJ-1.plan.md "$SB/before" "plan"; assert_eq "$(requests | jq -r 'length')" "0" "no request"
 assert_eq "$("$PS" get plans/PROJ-1.plan.md status)" "waiting" "still waiting"
+
+t "1.16.1: next-slice says a waiting plan over a stamp hash was never approved (11), not that it changed"
+git_box; pr_state MERGED
+stamped PROJ-1 3 "$ROWS3"; human_status plans/PROJ-1.plan.md waiting; "$PS" set PROJ-1 pr "$URL" >/dev/null
+cp plans/PROJ-1.plan.md "$SB/before"
+run "$RS" next-slice plans/PROJ-1.plan.md
+assert_eq "$CODE" "11" "exit"; assert_contains "$ERR" "was never approved with /asdlc:plan approve" "says never approved"
+assert_not_contains "$ERR" "approved part of the plan changed" "not 'changed'"
+assert_same plans/PROJ-1.plan.md "$SB/before" "plan"; assert_eq "$(requests | jq -r 'length')" "0" "no request"
 
 t "next-slice: refuses anything but a waiting plan with a later slice and a Bitbucket PR; no request"
 git_box; pr_state MERGED

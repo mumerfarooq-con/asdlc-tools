@@ -330,7 +330,7 @@ rm -f .asdlc/test.env
 waiting_built() {
   local id="$1"
   printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n\n### Task 2\nThen this.\n\n## PR slices\n| Slice | Tasks | Why separate |\n|---|---|---|\n| 1 | 1 | first |\n| 2 | 2 | second |\n' "$id" > "plans/$id.plan.md"
-  "$PS" stamp "plans/$id.plan.md" >/dev/null; human_status "plans/$id.plan.md" approved
+  "$PS" stamp "plans/$id.plan.md" >/dev/null; approve_plan "plans/$id.plan.md"   # an approval hash (helpers.sh): a stamp hash is never RUNNABLE
   as_a ps_ claim "$id" build >/dev/null || nok "claim $id failed"
   as_a rs_ start-branch "plans/$id.plan.md" "work" >/dev/null 2>&1 || nok "start-branch $id failed"
   as_a te_ write "$id" --tree "$W/$id" >/dev/null || nok "test-env write $id failed"

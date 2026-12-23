@@ -25,6 +25,13 @@
 #   cleanup-plan            cp_suffix_of, cp_key_of_plan, cp_read_env, cp_claim, cp_db_names, cp_tree,
 #                           cp_worktree, cleanup_plan
 # The tree_* functions kept the names they had in tree-lib.sh.
+#
+# Exit codes: a sourced library, so its codes are run-state.sh's, and run-state.sh's header is the
+# specification of what each means for gc, gc --remove and cleanup-plan. The literal codes here: 1 git
+# could not list the worktrees, or git worktree remove failed; 2 refused or bad input, nothing removed or
+# done, and loading this file without what it needs; 10 another session holds the plan's claim; 12
+# (gc --remove) the worktree has changes. cleanup_plan exits with CP_FINAL: 0 done, or 12 when something
+# was kept (the worktree, or a test env file not cleared).
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! declare -F has_eol >/dev/null 2>&1 \
    || ! declare -F claim_state >/dev/null 2>&1 || ! declare -F claim_each >/dev/null 2>&1 \
    || ! declare -F claim_reap >/dev/null 2>&1 || ! declare -F tree_of_plan >/dev/null 2>&1 \

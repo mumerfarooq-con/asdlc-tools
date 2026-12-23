@@ -8,6 +8,11 @@
 #   review-record.sh last <KEY> [<PR_ID>]   prints the sha of the newest record (for that PR), or nothing
 #   review-record.sh parse-comment          reads one comment body on stdin; prints the sha if its first
 #                                           line is "[asdlc] Human review: hunks <h>, ... at <sha40>", else exit 1
+# Exit codes: 0 done (add: the record written and the comment path printed; last: the sha printed,
+# or nothing when there is no record; parse-comment: the sha printed); 1 parse-comment: the first line
+# is not a human-review record; 2 refused, nothing written: no or unknown verb, a missing argument, a
+# bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha or hunk, a symbolic link
+# in plans/<KEY> or at a record file, or run from a plan worktree whose main checkout cannot be entered.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
