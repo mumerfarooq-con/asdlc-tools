@@ -1784,5 +1784,11 @@ fm="$(sed -n '/^---$/,/^---$/p' "$P/commands/plan.md")"
 assert_not_contains "$fm" "plan-state.sh set" "plan.md does not pre-approve set (skip asks the human)"
 assert_contains "$fm" "plan-state.sh check:*" "plan.md pre-approves the read-only check"
 assert_eq "$(grep -l 'plan-state.sh \(un\)\?stub' "$P"/commands/*.md 2>/dev/null | wc -l | tr -d ' ')" "0" "no command's text runs stub or unstub yet (Task 4 wires jira-run through ticket-check.sh, never directly)"
+t "M4b S2-c: no text says strict arrives in 1.20.0 once the plugin is at 1.20.0 or later"
+pv="$(jq -r .version "$P/.claude-plugin/plugin.json")"
+pn="$(printf '%s' "$pv" | sed -E 's/[^0-9.].*$//' | awk -F. '{ printf "%d", $1 * 1000000 + $2 * 1000 + $3 }')"
+late="arrives in 1.20"".0"   # spelled in two pieces so this file is not a hit itself
+hits="$(grep -rIl -F "$late" "$ROOT/plugins" "$ROOT/tests" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '/test-hygiene\.sh$' | sed "s|^$ROOT/||" | tr '\n' ' ' || true)"
+if [ "$pn" -ge 1020000 ]; then assert_eq "$hits" "" "at $pv no file still says \"$late\""; else ok; fi
 
 finish
