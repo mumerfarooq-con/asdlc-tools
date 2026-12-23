@@ -4,7 +4,7 @@
     "summary": "Course page shows wrong badge",
     "issuetype": {"name": "Bug"},
     "status": {"name": "To Do"},
-    "description": "h2. What is wrong\nThe badge says Enrolled for guests.\n\n{code}\n```\nfence inside\n```\n{code}\nDesign: [mockup|https://www.figma.com/file/AbC123/badge?node-id=1] and https://example.org/other",
+    "description": "h2. What is wrong\nThe badge shows the wrong label for guests.\n\n{code}\n```\nfence inside\n```\n{code}\nDesign: [mockup|https://www.figma.com/file/AbC123/badge?node-id=1] and https://example.org/other",
     "parent": {"key": "PROJ-0", "fields": {"summary": "Badge epic"}},
     "issuelinks": [
       {"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},

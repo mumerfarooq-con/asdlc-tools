@@ -1706,4 +1706,14 @@ for fld in $hook_reads; do
   printf '%s\n' "$opener_writes" | grep -qx "$fld" && ok || nok "the hook reads request field '$fld', which no opener writes"
 done
 
+t "M4b S1-5: context.md carries the Ticket check and the sections; a bad override template is exit 4"
+jcs="$P/jira/scripts/jira-context.sh"
+assert_contains "$(cat "$jcs")" '. "$(dirname "$0")/ticket-lib.sh"' "jira-context.sh sources ticket-lib.sh"
+assert_contains "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs")" "4 an override ticket template" "the header names exit 4 for fetch"
+assert_eq "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs" | grep -c '4 a bad override ticket template')" "1" "the header names exit 4 for build"
+assert_eq "$(grep -c 'FAIL_CODE=4 fail' "$jcs")" "2" "exit 4 is raised in one place (two messages)"
+assert_eq "$(grep -c 'guard_plan "\$KEY"; check_templates' "$jcs")" "2" "fetch and build check the templates right after the plan guard, before any write"
+assert_not_contains "$(cat "$jcs")" '"### Description"' "the whole-description block is gone"
+assert_contains "$(cat "$jcs")" '(not binding; Written by:' "the guess sections say not binding"
+
 finish
