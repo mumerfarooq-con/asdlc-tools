@@ -83,7 +83,7 @@ check_templates() {
   local t f err
   for t in bug feature; do
     f="$(ticket_template_file "$t")" || FAIL_CODE=4 fail "ticket templates invalid: cannot find the $t template"
-    err="$(ticket_template_ok "$f" "$t" 2>&1)" || FAIL_CODE=4 fail "ticket templates invalid: $(printf '%s' "$err" | oneline) (fix .asdlc/ticket-templates/; jira-setup check)"
+    err="$(ticket_template_validate "$f" "$t")" || FAIL_CODE=4 fail "ticket templates invalid: $err (fix .asdlc/ticket-templates/; jira-setup check)"
   done
 }
 
@@ -363,7 +363,7 @@ cmd_build() {
   guard_plan "$KEY"; check_templates
   # The sections and the Ticket check: parsed from the same view, by the template of the issue type.
   local tkind tfile psrc=wiki
-  tkind="$(ticket_template_for "$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$view/issue.json")")"
+  tkind="$(ticket_kind_of "$view/issue.json")"
   tfile="$(ticket_template_file "$tkind")"
   [ "$src" != mcp ] || psrc=md
   ticket_parse "$view/issue.json" "$tfile" "$d/ticket.json" "$psrc" 2>/dev/null || FAIL_CODE=2 fail "could not read the sections of the description in $raw (malformed data)"

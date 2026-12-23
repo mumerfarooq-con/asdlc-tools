@@ -7,12 +7,18 @@
 # Functions:
 #   ticket_template_for <issue type>      prints "bug" when the type equals one of TEMPLATE_BUG_TYPES
 #                                         (comma list, trimmed, case-insensitive), else "feature"
+#   ticket_kind_of <issue.json>           prints bug|feature for the issue's type (ticket_template_for of
+#                                         .fields.issuetype.name); returns 2 when the file is not JSON
 #   ticket_template_file <bug|feature>    prints the template to use: .asdlc/ticket-templates/<t>.md
 #                                         in the project when it is a regular file and not a symlink
 #                                         (a symlink is ignored with a warning), else the shipped one
 #   ticket_spec <bug|feature>             prints {canon, required, either} (JSON) from the one list of sections
 #   ticket_template_ok <file> <bug|feature>   0 when every canonical heading of <t> is in <file>;
 #                                         otherwise prints the first missing name on stderr, returns 2
+#   ticket_template_validate <file> <bug|feature>
+#                                         ticket_template_ok, with the reason printed on STDOUT instead of
+#                                         stderr, control characters removed and cut to 200 characters
+#                                         (one line a caller can put in its own message); returns 2 when bad
 #   ticket_parse <issue.json> <template.md> <out.json> [wiki|md]
 #                                         the 4th argument is the description's markup: wiki for a
 #                                         REST read (Jira wiki markup), md for an MCP read (Markdown).
@@ -112,53 +118,75 @@ def trow: trim | if test("^\\|") and (test("^\\|\\|") | not) then
   else false end;
 def ishint($hints): . as $l | ($l | hnormline) as $n
   | ($l | trow) or $n == "" or ($n | isin(["n a", "na", "tbd", "none"])) or ($n | isin($hints));
-'
 
-# The parser proper. Input (--arg/--rawfile/--argjson): tmpl, kind, spec (ticket_spec), bold, desc, nonstring.
-TICKET_JQ_PARSE='
-def reqs: $spec.required;
-($tmpl | sections([]; false; "md") | map(select(.h != null))
-  | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
-| ($ts | map(.n)) as $known
-| (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])) as $hints
-| (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end)) as $canon
-| ($desc | sections($known; $bold; $src)
-   | map(
-       (.lines | blanklines) as $rl
-       | ($rl | map(unesc($src))) as $bl
-       | (if .h == null then null else (.h | hn) end) as $n
-       | ($n != null and ($n | isin($known))) as $k
-       | (if $n == null then [] else ($hints[$n] // []) end) as $hs
-       | {name: (if .h == null then "Preamble" elif $k then $canon[$n] else (.h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim) end),
-          canonical: (if $k then $canon[$n] else null end),
-          known: ($k or .h == null),
-          n: $n,
-          empty: ($bl | all(.[]; ((. | trim) == "") or ishint($hs))),
-          body: ($rl | join("\n")),
-          cbody: ($bl | join("\n")),
-          bl: $bl, hs: $hs})
-   | map(select(.n != null or .cbody != ""))) as $secs
-| def present($n): any($secs[]; .n == $n and (.empty | not));
-  ($secs | map(select(.n == "must still work")
-          | .hs as $h | [.bl[] | select((. | trim) != "") | select(ishint($h) | not)]
-          | length > 0 and all(.[]; hnormline == "not sure")) | any) as $notsure
-| def gv($b; $k; $vals): ([$b | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
-  def guess($n): ([$secs[] | select(.n == $n)] | .[0]) as $g
-    | if $g == null then null else
-        ($g.cbody | gsub("[*_]"; "")) as $b
-        | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
-      end;
+# The template read as a model: its headings (canonical name, normalised name, lines) and, by
+# normalised heading name, the canonical name and the hint lines (the template text under it).
+def tmpl_model($tmpl):
+  ($tmpl | sections([]; false; "md") | map(select(.h != null))
+    | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
+  | {ts: $ts,
+     known: ($ts | map(.n)),
+     hints: (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])),
+     canon: (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end))};
+
+# The ticket description split into sections: [{h, n, name, canonical, known, empty, body, cbody, bl, hs}].
+# body is the raw text; cbody and bl are the cleaned copy that detection reads.
+def parse_sections($desc; $m; $bold; $src):
+  $desc | sections($m.known; $bold; $src)
+  | map(
+      (.lines | blanklines) as $rl
+      | ($rl | map(unesc($src))) as $bl
+      | (if .h == null then null else (.h | hn) end) as $n
+      | ($n != null and ($n | isin($m.known))) as $k
+      | (if $n == null then [] else ($m.hints[$n] // []) end) as $hs
+      | {name: (if .h == null then "Preamble" elif $k then $m.canon[$n] else (.h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim) end),
+         canonical: (if $k then $m.canon[$n] else null end),
+         known: ($k or .h == null),
+         n: $n,
+         empty: ($bl | all(.[]; ((. | trim) == "") or ishint($hs))),
+         body: ($rl | join("\n")),
+         cbody: ($bl | join("\n")),
+         bl: $bl, hs: $hs})
+  | map(select(.n != null or .cbody != ""));
+
+def sec_present($secs; $n): any($secs[]; .n == $n and (.empty | not));
+
+# "Not sure" as the only content of "Must still work" is an answer.
+def not_sure($secs):
+  $secs | map(select(.n == "must still work")
+    | .hs as $h | [.bl[] | select((. | trim) != "") | select(ishint($h) | not)]
+    | length > 0 and all(.[]; hnormline == "not sure")) | any;
+
+def gv($b; $k; $vals): ([$b | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
+# Written by / Confidence of the first section whose normalised name is $n, or null.
+def parse_guess($secs; $n):
+  ([$secs[] | select(.n == $n)] | .[0]) as $g
+  | if $g == null then null else
+      ($g.cbody | gsub("[*_]"; "")) as $b
+      | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
+    end;
+
+# The required sections that are absent or empty: canonical names in template order; the either-or
+# pair is reported once, as its names joined by " / ".
+def compute_missing($secs; $m; $spec):
   ($spec.either | join(" / ")) as $combo
   | ($spec.either | map(hn)) as $either
-| (reduce $ts[] as $t ([];
-    if ($t.n | isin(reqs | map(hn))) then (if present($t.n) then . else . + [$t.canon] end)
-    elif ($t.n | isin($either)) then
-      (if any($either[]; present(.)) or any(.[]; . == $combo) then . else . + [$combo] end)
-    else . end)) as $missing
+  | ($spec.required | map(hn)) as $reqs
+  | reduce $m.ts[] as $t ([];
+      if ($t.n | isin($reqs)) then (if sec_present($secs; $t.n) then . else . + [$t.canon] end)
+      elif ($t.n | isin($either)) then
+        (if any($either[]; sec_present($secs; .)) or any(.[]; . == $combo) then . else . + [$combo] end)
+      else . end);
+'
+
+# The parser proper. Input (--arg/--rawfile/--argjson): tmpl, kind, spec (ticket_spec), bold, src, desc, nonstring.
+TICKET_JQ_PARSE='
+tmpl_model($tmpl) as $m
+| parse_sections($desc; $m; $bold; $src) as $secs
 | {v: 1, template: $kind, nonstring: $nonstring,
    sections: ($secs | map({name, canonical, known, empty, body})),
-   missing: $missing, not_sure: $notsure,
-   guesses: {reporters_guess: guess("reporter s guess"), suggested_approach: guess("suggested approach")}}
+   missing: compute_missing($secs; $m; $spec), not_sure: not_sure($secs),
+   guesses: {reporters_guess: parse_guess($secs; "reporter s guess"), suggested_approach: parse_guess($secs; "suggested approach")}}
 '
 
 ticket_spec() {  # <bug|feature> -> {canon:[...], required:[...], either:[...]} from the one list
@@ -179,6 +207,12 @@ ticket_template_for() {  # <issue type> -> bug | feature
     if [ -n "$item" ] && [ "$item" = "$want" ]; then echo bug; return 0; fi
   done
   echo feature
+}
+
+ticket_kind_of() {  # <issue.json> -> bug | feature
+  local type
+  type="$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$1" 2>/dev/null)" || return 2
+  ticket_template_for "$type"
 }
 
 ticket_template_file() {  # <bug|feature>
@@ -206,8 +240,15 @@ ticket_template_ok() {  # <file> <bug|feature>
   return 0
 }
 
+ticket_template_validate() {  # <file> <bug|feature>: the reason on stdout, on one line
+  local err
+  err="$(ticket_template_ok "$1" "$2" 2>&1)" && return 0
+  printf '%s\n' "$err" | tr -d '\000-\037' | cut -c1-200
+  return 2
+}
+
 ticket_parse() {  # <issue.json> <template.md> <out.json>
-  local issue="$1" tmpl="$2" out="$3" src="${4:-}" type kind spec bold tmp ns
+  local issue="$1" tmpl="$2" out="$3" src="${4:-}" kind spec bold tmp ns
   [ -f "$issue" ] && [ -f "$tmpl" ] || { echo "ticket_parse: unreadable input" >&2; return 2; }
   [ ! -L "$out" ] || { echo "ticket_parse: refusing a symbolic link at $out" >&2; return 2; }
   case "$src" in
@@ -215,8 +256,7 @@ ticket_parse() {  # <issue.json> <template.md> <out.json>
     "") if jq -e '.fields.description | type == "string" and test("(^|\n)\\s*h[1-6]\\.\\s"; "i")' "$issue" >/dev/null 2>&1; then src=wiki; else src=md; fi ;;
     *) echo "ticket_parse: unknown markup '$src' (wiki or md)" >&2; return 2 ;;
   esac
-  type="$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$issue" 2>/dev/null)" || { echo "ticket_parse: $issue is not valid JSON" >&2; return 2; }
-  kind="$(ticket_template_for "$type")"
+  kind="$(ticket_kind_of "$issue")" || { echo "ticket_parse: $issue is not valid JSON" >&2; return 2; }
   spec="$(ticket_spec "$kind")" || return 2
   bold=true; [ "${TICKET_BOLD_HEADINGS:-1}" != 0 ] || bold=false
   ns="$(jq -r '.fields.description | if . == null or type == "string" then "false" else "true" end' "$issue")" || return 2

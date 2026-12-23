@@ -26,7 +26,7 @@ LEGACY_COUNCIL_FILES="${REVIEW_COUNCIL_FILES:-}"
 LEGACY_COUNCIL_LINES="${REVIEW_COUNCIL_LINES:-}"
 LEGACY_COUNCIL_PATHS="${REVIEW_COUNCIL_PATHS:-}"
 . "$(dirname "$0")/lib.sh"
-. "$(dirname "$0")/ticket-lib.sh"   # ticket_template_ok: the override ticket templates
+. "$(dirname "$0")/ticket-lib.sh"   # ticket_template_validate: the override ticket templates
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_worktree "jira-setup.sh"
 TEMPLATES="$ASDLC_JIRA_HOME/templates"
@@ -124,8 +124,8 @@ do_check_templates() {
     if [ -L "$f" ]; then fail "ticket template override $t.md is a symbolic link"; continue; fi
     [ -f "$f" ] || continue
     found=1
-    if err="$(ticket_template_ok "$f" "$t" 2>&1)"; then ok "ticket template override: .asdlc/ticket-templates/$t.md keeps every required heading"
-    else fail "ticket template override: $(printf '%s' "$err" | tr -d '\000-\037' | cut -c1-200)"; fi
+    if err="$(ticket_template_validate "$f" "$t")"; then ok "ticket template override: .asdlc/ticket-templates/$t.md keeps every required heading"
+    else fail "ticket template override: $err"; fi
   done
   [ "$found" -eq 1 ] || ok "ticket templates: the shipped generic ones are used (jira-setup.sh templates copies them here for your team's text)"
   return 0

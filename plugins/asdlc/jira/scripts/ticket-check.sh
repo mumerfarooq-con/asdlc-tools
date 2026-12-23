@@ -21,7 +21,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # fp_source_ok (used by raw_source)
 . "$(dirname "$0")/context-lib.sh"                 # raw_source, mcp_view
-. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_template_for/file/ok
+. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file/validate
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 D=""; DONE=""
@@ -60,10 +60,9 @@ case "$SRC" in
 esac
 jq -e --arg k "$KEY" '.key == $k' "$ISSUE" >/dev/null 2>&1 || die2 "the saved ticket in $RAW is not $KEY"
 
-TYPE="$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$ISSUE")"
-KIND="$(ticket_template_for "$TYPE")"
+KIND="$(ticket_kind_of "$ISSUE")"
 TFILE="$(ticket_template_file "$KIND")" || die2 "cannot find the $KIND ticket template"
-ERR="$(ticket_template_ok "$TFILE" "$KIND" 2>&1)" || die2 "ticket templates invalid: $(printf '%s' "$ERR" | tr -d '\000-\037' | cut -c1-200) (fix .asdlc/ticket-templates/; jira-setup check)"
+ERR="$(ticket_template_validate "$TFILE" "$KIND")" || die2 "ticket templates invalid: $ERR (fix .asdlc/ticket-templates/; jira-setup check)"
 ticket_parse "$ISSUE" "$TFILE" "$D/ticket.json" "$MARKUP" 2>/dev/null || die2 "could not read the sections of the description in $RAW (malformed data)"
 
 # The missing names are canonical template names, one per line; control characters and long names are cut.

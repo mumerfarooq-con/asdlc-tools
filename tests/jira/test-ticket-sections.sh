@@ -79,6 +79,34 @@ assert_eq "$(TEMPLATE_BUG_TYPES='Bug, Defect ,Issue' ticket_template_for issue)"
 assert_eq "$(TEMPLATE_BUG_TYPES='Defect' ticket_template_for Bug)" "feature" "Bug is not special once the list is set"
 assert_eq "$(TEMPLATE_BUG_TYPES='' ticket_template_for Bug)" "feature" "an empty list has no bug type"
 
+t "helpers: issue type -> template kind, template validation with a one-line reason"
+printf '{"fields":{"issuetype":{"name":"Bug"}}}' > "$TMP/k1.json"; printf '{"fields":{"issuetype":{"name":"Story"}}}' > "$TMP/k2.json"
+printf '{"fields":{"issuetype":{"name":7}}}' > "$TMP/k3.json"; printf '{"fields":{}}' > "$TMP/k4.json"; printf 'not json' > "$TMP/k5.json"
+assert_eq "$(ticket_kind_of "$TMP/k1.json")" "bug" "ticket_kind_of: Bug"
+assert_eq "$(ticket_kind_of "$TMP/k2.json")" "feature" "ticket_kind_of: Story"
+assert_eq "$(ticket_kind_of "$TMP/k3.json")" "feature" "ticket_kind_of: a type that is not a string"
+assert_eq "$(ticket_kind_of "$TMP/k4.json")" "feature" "ticket_kind_of: no type"
+assert_eq "$(TEMPLATE_BUG_TYPES='Defect' ticket_kind_of "$TMP/k1.json")" "feature" "ticket_kind_of reads TEMPLATE_BUG_TYPES"
+run ticket_kind_of "$TMP/k5.json"; assert_eq "$CODE" "2" "ticket_kind_of: not JSON"
+run ticket_template_validate "$TPL/bug.md" bug; assert_eq "$CODE:$OUT:$ERR" "0::" "validate: a good template prints nothing"
+printf '## Goal\nx\n' > "$TMP/v.md"; run ticket_template_validate "$TMP/v.md" feature
+assert_eq "$CODE:$ERR" "2:" "validate: a bad template returns 2 and prints nothing on stderr"
+assert_eq "$OUT" "ticket template: $TMP/v.md has no \"Who depends on this\" heading" "validate: the reason is on stdout"
+printf '## Goal\n## Must still work\n' > "$TMP/v2.md"; mv "$TMP/v2.md" "$TMP/v	ab.md"; run ticket_template_validate "$TMP/v	ab.md" feature
+assert_not_contains "$OUT" "$(printf '\t')" "validate: control characters are removed"
+
+t "the parser's named jq defs work on their own (jq -n)"
+D="$TICKET_JQ_DEFS"
+assert_eq "$(jq -nc "$D"'"What'"'"'s wrong (required)" | hn')" '"what is wrong"' "hn"
+assert_eq "$(jq -nc --argjson spec "$(ticket_spec feature)" "$D"'
+  tmpl_model("## Goal\n## Examples (x)\n## Must still work\n") as $m
+  | parse_sections("## Goal\nwhy\n## Must still work\nn/a\n"; $m; true; "md") as $s
+  | [($s | map(select(.empty | not) | .n)), compute_missing($s; $m; $spec), not_sure($s)]')" '[["goal"],["What changes, per user type / Examples","Must still work"],false]' "tmpl_model, parse_sections, compute_missing, not_sure"
+assert_eq "$(jq -nc "$D"'
+  tmpl_model("## Suggested approach\n") as $m
+  | parse_sections("## Suggested approach\nWritten by: AI\nConfidence: high\n"; $m; true; "md") as $s
+  | parse_guess($s; "suggested approach")')" '{"written_by":"ai","confidence":"high"}' "parse_guess"
+
 t "rule 1: headings match ignoring case, punctuation, levels and the (required) suffix; What's = What is"
 for v in rest mcp; do
   parse heading-variants $v Bug; assert_eq "$(q .missing)" "[]" "heading-variants $v: nothing missing"
