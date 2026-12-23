@@ -247,16 +247,66 @@ what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its o
   `-` lines are list items (a numbered "1. step" comes back as `# step`, never a heading). An MCP read is Markdown, where `#`
   to `######` followed by a space is a heading.
 - **Bold lines.** In both, a line that is only bold text (`*Goal*` in wiki, `**Goal**` in Markdown) counts as a heading
-  when it names a known section. `TICKET_BOLD_HEADINGS=0` turns that off.
+  when it names a known section; a colon after the closing markers is allowed (`**Goal**:`). An escaped bold line stays
+  text. `TICKET_BOLD_HEADINGS=0` turns that off.
+- **Numbered headings, code, leading parts** (since 1.19.0). A leading number does not change a match (`1. Goal`, `2) Goal`).
+  Inside a Markdown fence or a wiki `{code}` or `{noformat}` block no line is a heading. A heading that is a leading part
+  of a template heading up to its first comma matches it (`What changes` for `What changes, per user type`), and the
+  section is reported under the full name. The parser, the template check and the tests read one list of section names.
 - **Warn mode.** `TICKET_CHECK_MODE=warn` (the default): the ticket is planned, and each gap becomes an open question in the
   plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). `strict` is accepted but
-  checked as warn until 1.20.0, with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet.
-- **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line, `PLAN pass` or `PLAN warn <n> missing: <names>`,
-  and `sections <KEY>` one `<name> filled|empty` line per section: canonical template names and counts only, never a heading
+  checked as warn until 1.20.0, with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet and no needs-info
+  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (harmless until 1.20.0).
+- **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line: `PLAN pass`, `PLAN warn <n> missing: <names>`,
+  `PLAN unblocked` or `PLAN cleared` (a stub was removed, see below), or `BLOCKED <KEY>, <KEY>` (do not plan). `sections <KEY>`
+  prints one `<name> filled|empty` line per section: canonical template names, ticket keys and counts only, never a heading
   the reporter typed and never ticket text. The text goes to the planner in `context.md`.
 - **A writer's rules file.** `templates/tickets/ai-writer-rules.md` is for your own agents or tools that write tickets: use the
   matching template, set "Written by: AI", leave the suggested approach empty unless the code was read, and write open
   questions instead of confident guesses. No agent of this plugin writes tickets.
+
+### The blocker check
+
+Since 1.19.0 the check also asks whether the ticket waits on another one. It runs in both modes, for every ticket about to be
+planned. A link whose type is in `LINK_BLOCKER_TYPES` (default `Blocks`, a comma list, case-insensitive) and whose inward
+issue ("is blocked by") has a status category other than `done` blocks the ticket. When the saved link carries no status
+category, the check reads that one issue's status once over REST if a Jira login is ready; with no login (MCP only) the
+ticket stays blocked and the reason says `status of <KEY> unknown`. A blocking link with no readable key blocks too.
+`ticket-check.sh run` then prints `BLOCKED <KEY>, <KEY>` and exits 0.
+
+### Stubs
+
+A ticket that is blocked gets a stub, `plans/<KEY>.plan.md`, instead of a plan. The planner is not started for it.
+
+- **Shape.** A header with `ticket:`, `status: blocked` and `stub: blocked`, no `plan_hash` and no progress line; the body is
+  `# <KEY>: stub (blocked)`, the reason (one printable line, at most 300 bytes) and a line saying it is a stub, not a plan.
+  `plan-state.sh stub <plan> needs-info|blocked <reason>` is the only writer; it needs the plan's claim (exit 10 when another
+  session holds it) and writes over a missing plan or an earlier stub, nothing else. `needs-info` is written by nothing yet.
+- **Never a plan.** `plan-state.sh check` prints `BLOCKED` (19) or `NEEDS_INFO` (18). `plan-approve.sh` refuses a stub
+  before it validates anything, and so does `/asdlc:plan approve` and `validate`, with "this is a stub, not a plan".
+  `plan-state.sh stamp` and `replan` refuse a stub (exit 2), so a stub never overwrites a `.prev` that holds your answers.
+  `plan-state.sh set` refuses every change to a stub except the way out below.
+- **Checked on every run.** Each run of the ticket check re-reads the stub's ticket. Still blocked: the stub is rewritten only
+  when the blocking keys changed. No longer blocked: `plan-state.sh unstub` moves the stub to `plans/<KEY>/last-stub.md`
+  (replacing an older one) and `run` prints `PLAN unblocked` (or `PLAN cleared` for a needs-info stub, with a note on stderr
+  when the ticket may still be in `STATUS_NEEDS_INFO` in Jira). The ticket is then planned as a new one.
+- **Parking.** `/asdlc:plan skip <KEY>` (that is, `plan-state.sh set <KEY> status skip`; `rejected` works too) turns the stub into
+  an ordinary skipped plan header, keeping the stub body, and the ticket leaves the work list. It asks you to confirm.
+- **`/asdlc:jira-run`.** Phase B's work list includes every plan with a `stub:` header, so a stub is re-checked each run; a
+  `BLOCKED <keys>` verdict is reported and the ticket skipped. A needs-info or blocked plan with no `stub:` line is reported
+  as set by hand, not planned.
+- **Hand-set states.** `plan-state.sh set <plan> status needs-info|blocked` is refused (exit 2): only `stub` writes those states.
+  `jira-context.sh fetch` and `build` let a real stub through (the stub and any `.prev` stay where they are) but still refuse a
+  plan in either state that has no `stub:` line.
+
+### The state file
+
+`plans/<KEY>/ticket-check.json` is written (atomically, never through a symbolic link) only when a stub is written or removed.
+It holds `{v, key, checked_at, mode, template, verdict, missing, not_sure, blockers, seen_comment_ids, comment, move}`:
+canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` and `move` stay `null` until
+1.20.0, which posts the questions comment and moves a ticket in Jira. `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
+line per state file whose move is not done and whose plan is not a stub, and `moved <KEY> <:todo|:needs-info>` records a move
+as done; both print nothing useful until 1.20.0 sets a move. A state file is the run's own record, not an approval.
 
 ## Transport
 Jira is reached two ways, chosen by `JIRA_TRANSPORT` in `.asdlc/jira.conf`:
@@ -896,7 +946,7 @@ confirm a merge or empty the review queue.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
-- `ticket-check.sh` — `run <KEY> | sections <KEY>`: checks a fetched ticket against the team's template (warn mode; read-only, prints a verdict word and canonical section names, never ticket text).
+- `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers (warn mode), prints a verdict word and canonical section names, never ticket text; `run` writes or removes a blocked stub and `plans/<KEY>/ticket-check.json`; `pending` and `moved` are inert until 1.20.0.
 - `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.
 
 The Jira search endpoint used is `/rest/api/2/search/jql` (`/rest/api/3/search` returns 410), and
@@ -905,7 +955,7 @@ KEY, not its display name — JQL accepts either.
 
 ## Exit codes
 
-What each script's exit code means (1.18.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
+What each script's exit code means (1.19.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
 
 ### `jira/scripts/`
 
@@ -941,7 +991,9 @@ What each script's exit code means (1.18.0). Common to nearly every script and n
 | `jira-transition.sh --from-mcp <KEY> <target>` | `0` prints `ALREADY "<status>"` or `TRANSITION <id>` and the call; `1` no open request or valid capture (no session included), or no transition to the target |
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
-| `ticket-check.sh run <KEY>` | `0` printed `PLAN pass` or `PLAN warn <n> missing: <names>`; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
+| `ticket-check.sh run <KEY>` | `0` printed `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked`, `PLAN cleared` or `BLOCKED <keys>`; `10` another session holds the plan's claim, nothing written; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
+| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none until 1.20.0); `2` usage |
+| `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
 | `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
@@ -974,13 +1026,15 @@ What each script's exit code means (1.18.0). Common to nearly every script and n
 | `impact-core.sh --id … --terms … --out … --top …` | `0` written, prints one line; `2` nothing written: bad usage, bad or too many terms, no terms, pass limit reached, failed search |
 | `impact-core.sh --secret-globs` | `0` |
 | `impact-scan.sh <ID> [--reset]` | `0` `impact.md` written; `2` nothing written: usage, bad ID, no `terms.txt`, plugin template missing, bad term, no terms, third pass (use `--reset`), failed search |
-| `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input, not approved: no such plan, STALE (re-plan), not pending/needs-info/blocked or a cleanly edited approved plan, a symlinked `plans/<ID>` or copy, the copy could not be written, or the plan changed while being approved; `16` no header block; `20` plan INVALID, nothing written |
+| `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input, not approved: no such plan, STALE (re-plan), a stub or a plan that checks NEEDS_INFO or BLOCKED (refused first, before validation), not pending or a cleanly edited approved plan, a symlinked `plans/<ID>` or copy, the copy could not be written, or the plan changed while being approved; `16` no header block; `20` plan INVALID, nothing written |
 | `plan-state.sh check <plan>` | `0` RUNNABLE; `10` PENDING; `11` EDITED; `12` EXECUTING; `13` DONE; `14` FAILED; `15` SKIP (also rejected); `16` MISSING; `17` STALE; `18` NEEDS_INFO; `19` BLOCKED; `21` WAITING; `2` no plan given, or a bad one |
-| `plan-state.sh stamp <plan> [ticket]` | `0` stamped (pending); `2` no such plan, bad ticket, or malformed fingerprint file; `3` nothing written: header not closed, empty body, or a progress-line problem (more than one, one in a plan with no header block, or one not followed by `## Progress`); `10` another session holds the plan |
-| `plan-state.sh set <plan> <field> <val>` | `0` set; `2` refused: field not status/branch/pr, bad value, a move not allowed (approved never), `slice` or a fingerprint field; `10` another session holds the plan; `16` no header block |
+| `plan-state.sh stamp <plan> [ticket]` | `0` stamped (pending); `2` no such plan, a stub, bad ticket, or malformed fingerprint file; `3` nothing written: header not closed, empty body, or a progress-line problem (more than one, one in a plan with no header block, or one not followed by `## Progress`); `10` another session holds the plan |
+| `plan-state.sh set <plan> <field> <val>` | `0` set; `2` refused: field not status/branch/pr, bad value, a move not allowed (approved, needs-info and blocked never; a stub only to skip or rejected), `slice` or a fingerprint field; `10` another session holds the plan; `16` no header block |
 | `plan-state.sh reset-executing <plan>` | `0` executing to approved (a dead claim is released); `2` not EXECUTING; `10` another session holds the plan; `11` the approved part changed, or the plan has no approval hash (never approved) (re-stamp, re-approve); `16` no header block |
 | `plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]` | `0` logged; `2` bad input: role/verdict pair, task number, note, no such task, no single progress line, no such plan; `10` another session holds the plan; `16` no header block |
-| `plan-state.sh replan <plan>` | `0` moved to `<ID>.plan.prev.md`; `2` no such plan, not `*.plan.md`, or executing; `10` another session holds the plan |
+| `plan-state.sh replan <plan>` | `0` moved to `<ID>.plan.prev.md`; `2` no such plan, not `*.plan.md`, a stub, or executing; `10` another session holds the plan |
+| `plan-state.sh stub <plan> needs-info\|blocked <reason>` | `0` stub written; `2` refused, nothing written: the plan is not a stub or a missing plan, a bad kind or ticket, an empty, multi-line or over-300-byte reason, a symlink; `10` another session holds the plan |
+| `plan-state.sh unstub <plan>` | `0` moved to `plans/<ID>/last-stub.md`; `2` not a stub, or a symlink or directory at `last-stub.md`; `10` another session holds the plan |
 | `plan-state.sh get <plan> <field>` | `0` printed (empty when the field is absent); `2` the plan file cannot be read |
 | `plan-state.sh validate <plan>` | `0` VALID; `20` INVALID; `2` no such plan |
 | `plan-state.sh diff-approved <plan>` | read-only. `0` no change since approval; `1` changed, prints the unified diff (approved, then current); `2` refused: usage, no such plan, not `*.plan.md`, no single `plan_hash` line, no approval hash (never approved), no copy (approved before 1.17.0), a symlinked copy or `plans/<ID>`, or a copy that is not what the approval hash covers; `16` no header block |

@@ -4,6 +4,32 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.19.0] - 2026-12-23
+
+Blocked tickets get a stub instead of a plan, and the ticket-section parser reads more of what people actually write.
+
+### Added
+
+- **Stubs.** `plan-state.sh stub <plan> needs-info|blocked <reason>` writes a stub, a header with a `stub:` line and a one-line reason, in place of a plan; `unstub` moves it to `plans/<ID>/last-stub.md`. A stub is never approvable, stampable or re-plannable. `set <plan> status skip|rejected` parks one, and `/asdlc:plan skip <ID>` does that for you.
+- **The blocker check** in `ticket-check.sh run`, in both modes. A link of a `LINK_BLOCKER_TYPES` type to an inward issue whose status category is not done blocks the ticket; with no category saved it is read once over REST, and with no login it stays blocked ("status of <KEY> unknown"). Verdicts: `BLOCKED <keys>`, `PLAN unblocked`, `PLAN cleared`. A stub is re-checked on every run. Exit 10 when another session holds the plan's claim.
+- **`plans/<KEY>/ticket-check.json`**, the check's record (canonical names, keys and ids only, no ticket text), and `ticket-check.sh pending` and `moved`, which do nothing until 1.20.0.
+- **`/asdlc:plan skip <ID>`**.
+
+### Changed
+
+- **`plan-state.sh set <plan> status needs-info|blocked` is refused** (exit 2); only `stub` writes those states. On a stub, `set` allows only `skip` or `rejected`.
+- **`plan-approve.sh` refuses a stub, and any plan that checks NEEDS_INFO or BLOCKED, before it validates anything** (exit 2). `/asdlc:plan approve` and `validate` stop with "this is a stub, not a plan"; `replan` refuses a stub.
+- **`jira-context.sh fetch` and `build` let a real stub through** (a NEEDS_INFO or BLOCKED plan with a `stub:` line); a plan in those states with no `stub:` line is still refused.
+- **`jira-mine.sh`** in strict mode adds `STATUS_NEEDS_INFO` to the search (harmless until 1.20.0).
+- **The section parser** reads one list of section names, accepts a colon after bold (`**Goal**:`), numbered headings (`1. Goal`), ignores headings inside code fences and `{code}` blocks, and matches a heading that is a leading part of a template heading (`What changes`).
+- **`/asdlc:jira-run`** skips a stub in Phase A and re-checks it in Phase B.
+
+### Upgrading
+
+- A plan set to needs-info or blocked by hand is neither approvable nor settable to those states: re-plan it (`/asdlc:plan replan`) or skip it (`/asdlc:plan skip`).
+- `strict` is still checked as warn until 1.20.0: no ticket is moved to `STATUS_NEEDS_INFO` and no needs-info stub is written.
+- Plans, approvals and fingerprints are unchanged; no plan goes stale.
+
 ## [1.18.0] - 2026-12-23
 
 The ticket check: a Jira ticket is read against a bug or feature template before it is planned, and each gap becomes an open question in the plan.
