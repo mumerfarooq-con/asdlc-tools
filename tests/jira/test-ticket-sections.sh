@@ -84,6 +84,7 @@ t "heading syntax depends on the markup: wiki only h1.-h6.; Markdown # to ######
 printf '####### What'"'"'s wrong\nx\n\n#What should happen\ny\n\n## How to reproduce\n1. Log in as an admin\n2. Open the page\n' > "$TMP/h.txt"
 mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" md
 assert_eq "$(jq -c '[.sections[]|.name]' "$TMP/o.json")" '["Preamble","How to reproduce"]' "md: only the real heading starts a section"
+assert_contains "$(jq -r '.sections[0].body' "$TMP/o.json")" "####### What's wrong" "md: the seven-hash line stays text"
 assert_eq "$(jq -c '.sections[1].empty' "$TMP/o.json")" "false" "md: a numbered list is content"
 printf 'h2. How to reproduce\n# Log in as an admin\n# Open the page\n## nested\n* a bullet\n- a dash\n' > "$TMP/h.txt"
 mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" wiki
