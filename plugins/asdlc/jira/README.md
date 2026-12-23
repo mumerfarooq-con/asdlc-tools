@@ -468,7 +468,8 @@ tracked `.worktrees`). Exit 18, the one-build-per-checkout refusal of 1.13 and 1
   changes, a real file where a link should be, or a test env file it could not clear is kept (exit 12),
   links and all. Another session's claim on the plan stops it before anything changes (exit 10); it reads the claim again just before it clears the test env file (1.16.1), so a session that claimed the plan in the meantime keeps everything, and one that claims it later still keeps its worktree (exit 10). It
   refuses a plan that is not `done` or `waiting`: a failed, skipped or blocked plan keeps its worktree
-  until you remove it, and `gc` lists it.
+  until you remove it, and `gc` lists it. A `waiting` plan must record its slice PR (`pr` in the plan
+  header; 1.16.1): with none, no PR of it can have merged, so it is refused (exit 2) and nothing is done.
 - **Leftovers: `run-state.sh gc`.** Read-only, and pre-approvable as the exact rule `run-state.sh gc`.
   It prints one finding per line, a kind first: `orphan-worktree <path>` (a clean plan worktree whose
   branch no plan records, or whose plan is done and merged), `dirty-worktree <path>` (changes, and no
@@ -921,7 +922,7 @@ What each script's exit code means (1.16.0). Common to nearly every script and n
 | `run-state.sh stage <plan> -- <path>…` | `0` staged; `1` the plan has no worktree now, or git add failed; `2` nothing staged: no path, a bad path, no such plan, bad recorded branch; `10` this session does not hold the plan's build claim, nothing staged |
 | `run-state.sh gc` | `0` listed (with or without findings); `1` git could not list the worktrees; `2` usage, symlinked `plans`/`plans/.runs`, a linked worktree that is not a plan worktree, not in a git checkout |
 | `run-state.sh gc --remove <kind> <target>` | `0` removed; `1` git worktree remove failed; `2` refused, nothing removed: unknown kind, bad target, no longer that finding, or called from inside the worktree; `10` another session holds the worktree's plan, nothing removed; `12` the worktree has changes, nothing removed |
-| `run-state.sh cleanup-plan <plan>` | `0` done; `1` git worktree remove failed; `2` refused, nothing done: usage, no such plan, not done or waiting, bad recorded branch, called from inside the plan's worktree; `10` another session holds the claim (nothing done, or the worktree kept if it was taken meanwhile); `12` something was kept: the worktree (changes, or a real file at a `WORKTREE_LINKS` path) or a test env file not cleared |
+| `run-state.sh cleanup-plan <plan>` | `0` done; `1` git worktree remove failed; `2` refused, nothing done: usage, no such plan, not done or waiting, waiting with no `pr` recorded, bad recorded branch, called from inside the plan's worktree; `10` another session holds the claim (nothing done, or the worktree kept if it was taken meanwhile); `12` something was kept: the worktree (changes, or a real file at a `WORKTREE_LINKS` path) or a test env file not cleared |
 | `run-state.sh next-slice <plan>` | `0` moved to the next slice (approved); `2` refused, plan untouched: not WAITING, no later slice, `BB_WORKSPACE`/`BB_REPO` unset or bad, `--fixtures`/`--conf` without the test opt-in; `10` another session claims the plan live; `11` the approved part changed (re-stamp, re-approve); `16` no header block; `19` the merge is not confirmed (no PR recorded, no token, call failed, not MERGED, another branch's PR) |
 | `run-state.sh` (no or unknown subcommand) | `2` usage |
 | `ticket-to-prd.sh <KEY>` (deprecated) | `0` prints the PRD path; `1` config, missing key, or Jira refused the call |

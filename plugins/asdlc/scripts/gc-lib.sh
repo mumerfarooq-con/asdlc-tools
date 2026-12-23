@@ -551,7 +551,7 @@ cp_worktree() {
 }
 # cleanup-plan <plan> (the plan in $plan): the checks, then steps 1-5; exits as run-state.sh's header says.
 cleanup_plan() {
-  local pdir st te out rc key suffix port
+  local pdir st te out rc key suffix port pr
   case "$plan" in *.plan.md) ;; *) die 2 "refusing: cleanup-plan takes plans/<ID>.plan.md or a bare <ID>, not $plan" ;; esac
   [ ! -L "$PLANS" ] || die 2 "refusing: $PLANS is a symbolic link"
   [ -f "$plan" ] && [ ! -L "$plan" ] || die 2 "refusing: no plan $plan"
@@ -565,6 +565,11 @@ cleanup_plan() {
     done|waiting) ;;
     *) die 2 "refusing: $CP_ID is ${st:-without a status}, not done or waiting; cleanup-plan cleans up after a merged PR. A failed, skipped or blocked plan keeps its worktree for a human (run-state.sh gc lists it); nothing done" ;;
   esac
+  # A waiting plan has opened its slice PR (1.16.1): with no pr recorded, no PR of it can have merged.
+  if [ "$st" = waiting ]; then
+    pr="$("$PS" get "$plan" pr 2>/dev/null)" || pr=""
+    [ -n "$pr" ] || die 2 "refusing: $CP_ID is waiting but records no pr, so no PR of it can have merged; cleanup-plan cleans up after a merged PR. Record its slice PR (plan-state.sh set $plan pr <url>) and run it again; nothing done"
+  fi
   # Another session's claim: 10, before anything changes.
   HAVE_ME=0; if claim_me; then HAVE_ME=1; fi
   cp_claim

@@ -325,4 +325,46 @@ assert_eq "$CODE" "12" "exit"; assert_contains "$OUT" "kept test env file $SB/.a
 assert_contains "$OUT" "no worktree: " "no worktree"; assert_eq "$(cat .asdlc/test.env)" "HANDMADE=1" "the file is kept"
 rm -f .asdlc/test.env
 
+# waiting_built <ID> [pr url]: a two-slice plan this session built on slice 1 in its worktree (with its test env
+# file), now waiting (its slice PR opened, later slices left), the pr recorded when given; the claim released.
+waiting_built() {
+  local id="$1"
+  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n\n### Task 2\nThen this.\n\n## PR slices\n| Slice | Tasks | Why separate |\n|---|---|---|\n| 1 | 1 | first |\n| 2 | 2 | second |\n' "$id" > "plans/$id.plan.md"
+  "$PS" stamp "plans/$id.plan.md" >/dev/null; human_status "plans/$id.plan.md" approved
+  as_a ps_ claim "$id" build >/dev/null || nok "claim $id failed"
+  as_a rs_ start-branch "plans/$id.plan.md" "work" >/dev/null 2>&1 || nok "start-branch $id failed"
+  as_a te_ write "$id" --tree "$W/$id" >/dev/null || nok "test-env write $id failed"
+  echo "$id" > "$W/$id/$id.txt"; git -C "$W/$id" add "$id.txt"; git -C "$W/$id" commit -qm "$id"
+  if [ -n "${2:-}" ]; then as_a ps_ set "plans/$id.plan.md" pr "$2" >/dev/null || nok "set pr $id failed"; fi
+  as_a ps_ set "plans/$id.plan.md" status executing >/dev/null
+  as_a ps_ set "plans/$id.plan.md" status waiting >/dev/null || nok "set waiting $id failed"
+  as_a ps_ release "$id" >/dev/null
+}
+
+t "1.16.1 (council Nit 4): a waiting plan with no pr recorded is refused (2), nothing done"
+cu_sandbox
+waiting_built WN
+assert_eq "$(ps_ get plans/WN.plan.md status)/$(ps_ get plans/WN.plan.md pr)" "waiting/" "waiting, no pr"
+before="$(snap)"
+run as_a rs_ cleanup-plan WN
+assert_eq "$CODE" "2" "exit"; assert_eq "$OUT" "" "no action line"
+assert_contains "$ERR" "refusing: WN is waiting but records no pr, so no PR of it can have merged" "says why"
+assert_contains "$ERR" "nothing done" "says nothing was done"
+assert_eq "$(snap)" "$before" "nothing done"
+assert_eq "$(sed -n 's/^ASDLC_RUN_KEY=//p' "$W/WN/.asdlc/test.env")" "WN" "its test env file is kept"
+[ -d "$W/WN" ] && ok || nok "the worktree is kept"
+
+t "1.16.1: a waiting plan with its pr recorded is cleaned up as before; a done plan still needs no pr"
+waiting_built WP "https://bitbucket.org/acme/widgets/pull-requests/9"
+run as_a rs_ cleanup-plan WP
+assert_eq "$CODE" "0" "exit"
+has_line "$OUT" "cleared $W/WP/.asdlc/test.env (WP)"
+has_line "$OUT" "removed worktree $W/WP (branch $(ps_ get plans/WP.plan.md branch) kept)"
+[ ! -e "$W/WP" ] && ok || nok "the worktree is gone"
+built as_a DN; as_a ps_ release DN >/dev/null
+assert_eq "$(ps_ get plans/DN.plan.md status)/$(ps_ get plans/DN.plan.md pr)" "done/" "done, no pr"
+run as_a rs_ cleanup-plan DN
+assert_eq "$CODE" "0" "a done plan with no pr: exit"
+has_line "$OUT" "removed worktree $W/DN (branch $(ps_ get plans/DN.plan.md branch) kept)"
+
 finish

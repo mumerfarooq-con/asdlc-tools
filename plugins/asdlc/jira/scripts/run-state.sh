@@ -201,12 +201,14 @@
 # main checkout, after the ticket transition and before it deletes the branch. It may be pre-approved
 # (`run-state.sh cleanup-plan:*`). <plan> is plans/<ID>.plan.md in this checkout, or a bare <ID>; its
 # status must be done or waiting (a failed, skipped or blocked plan keeps its worktree for a human: gc lists
-# it). First, before anything changes: another session's claim on the plan (live, other-host, or unknown:
-# being written or unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's
-# worktree (2: the session would lose its directory) and a recorded branch that fails start-branch's
-# rules (2). The plan's tree is tree_of_plan's (tree-path). The claim is read once more just before
-# step 1 (1.16.1): taken by another session since the first check, it is exit 10 and nothing is done,
-# so that session keeps its test env file. Then, in order, one stdout line per action:
+# it), and a waiting plan must record a pr (plan-state.sh get <plan> pr; 1.16.1): with none, no PR of it
+# can have merged, so it is exit 2 and nothing is done (a done plan needs none). First, before anything
+# changes: another session's claim on the plan (live, other-host, or unknown: being written or
+# unreadable) is exit 10 and nothing is done; so is a call made from inside the plan's worktree (2: the
+# session would lose its directory) and a recorded branch that fails start-branch's rules (2). The
+# plan's tree is tree_of_plan's (tree-path). The claim is read once more just before step 1 (1.16.1):
+# taken by another session since the first check, it is exit 10 and nothing is done, so that session
+# keeps its test env file. Then, in order, one stdout line per action:
 #   1. test-env.sh clear <plan> --tree <tree>, where <tree> is the plan's tree, else the tree its claim
 #      records, else the main checkout: "cleared <path> (<key>)". The file is read first, when it is this
 #      plan's run, for step 5. A file test-env.sh will not clear (another live build's, exit 10; not
@@ -240,10 +242,10 @@
 #      line (a warning on stderr).
 # Running it again is safe: what is gone is not reported again (step 5 is printed every time).
 # Exit 0 done; 1 git worktree remove failed; 2 bad input or refused (usage, no such plan, not done or
-# waiting, a bad recorded branch, called from inside the plan's worktree; nothing done); 10 another session
-# holds the plan's claim (nothing done), or took it during step 1 (the worktree kept); 12 something was
-# kept: the worktree has changes or a real file at a WORKTREE_LINKS path, or the test env file was not
-# cleared (12 also with no worktree, or in legacy mode).
+# waiting, waiting with no pr recorded, a bad recorded branch, called from inside the plan's worktree;
+# nothing done); 10 another session holds the plan's claim (nothing done), or took it during step 1 (the
+# worktree kept); 12 something was kept: the worktree has changes or a real file at a WORKTREE_LINKS
+# path, or the test env file was not cleared (12 also with no worktree, or in legacy mode).
 #
 # next-slice (item 7, D-H9: a plan can be split into up to 3 sequential PR slices) moves a plan that
 # is `waiting` (a slice's PR is open and later slices remain) back to `approved` for the next slice. It
