@@ -1,0 +1,19 @@
+## What's wrong
+Saving prints a log line outside the code: {"msg":"say \"hi\""} and src\*.js
+```
+{"msg":"say \"hi\""}
+^\d+\.\d$
+src\*.js
+\\
+```
+
+## What should happen
+It saves. Written by: ai
+
+## How to reproduce
+Open the page.
+
+## Must still work
+The home page.
+\# Must still work
+kept as text

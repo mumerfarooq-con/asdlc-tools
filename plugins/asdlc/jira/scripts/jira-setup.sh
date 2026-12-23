@@ -176,6 +176,7 @@ do_check() {
     [ -n "${!k}" ] || fail "$k is empty in the config"
   done
   case "$TICKET_CHECK_MODE" in strict|warn) ;; *) fail "TICKET_CHECK_MODE must be strict or warn (is '$TICKET_CHECK_MODE')" ;; esac
+  [ "$TICKET_CHECK_MODE" != strict ] || warn "TICKET_CHECK_MODE=strict arrives in 1.20.0; until then the ticket check runs as warn"
   case "$BB_AUTH" in bearer|basic) ;; *) fail "BB_AUTH must be bearer or basic (is '$BB_AUTH')" ;; esac
   # Ticket-context settings: jira-context.sh refuses to run on a bad value, so say so here.
   for k in MAX_IMAGES MAX_IMAGE_MB; do
@@ -273,7 +274,7 @@ do_check() {
     check_status STATUS_TESTING "$STATUS_TESTING" fail
     check_status STATUS_NEEDS_INFO "$STATUS_NEEDS_INFO" warn
     printf '%s\n' "$names" | grep -qxF "$STATUS_NEEDS_INFO" || \
-      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict can move tickets there)"
+      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict (from 1.20.0) can move tickets there)"
   else fail "Jira workflow statuses (HTTP $code)"; fi
   fi
 

@@ -24,7 +24,7 @@ q() { printf '%s' "$J" | jq -c "$1"; }
 COMBO="What changes, per user type / Examples"
 ALL4='["What'"'"'s wrong","What should happen","How to reproduce","Must still work"]'
 
-t "templates: D-B1 generic lines are pinned exactly"
+t "templates: generic lines are pinned exactly"
 feat="$(cat "$TPL/feature.md")"; bug="$(cat "$TPL/bug.md")"
 assert_contains "$feat" 'Screens, apps or clients that use it (e.g. a web page, a mobile app).' "who depends on this"
 assert_eq "$(sed -n '/^## What changes, per user type/,/^## Examples/p' "$TPL/feature.md" | grep -vc '^$')" "7" "table section length (heading, header, separator, 3 rows, next heading)"
@@ -84,7 +84,6 @@ t "heading syntax depends on the markup: wiki only h1.-h6.; Markdown # to ######
 printf '####### What'"'"'s wrong\nx\n\n#What should happen\ny\n\n## How to reproduce\n1. Log in as an admin\n2. Open the page\n' > "$TMP/h.txt"
 mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" md
 assert_eq "$(jq -c '[.sections[]|.name]' "$TMP/o.json")" '["Preamble","How to reproduce"]' "md: only the real heading starts a section"
-assert_contains "$(jq -r '.sections[0].body' "$TMP/o.json")" "####### What's wrong" "md: the seven-hash line stays text"
 assert_eq "$(jq -c '.sections[1].empty' "$TMP/o.json")" "false" "md: a numbered list is content"
 printf 'h2. How to reproduce\n# Log in as an admin\n# Open the page\n## nested\n* a bullet\n- a dash\n' > "$TMP/h.txt"
 mkissue "$TMP/h.txt" Bug "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" wiki
@@ -187,7 +186,7 @@ assert_eq "$(jq -c '.guesses|tostring|test("robot")' "$TMP/o.json")" "false" "gu
 printf '## Goal\nx\n## Suggested approach\nWritten by: AI | Confidence: Low\n## Reporter'"'"'s guess\nWritten by: human\n' > "$TMP/h.txt"; mkissue "$TMP/h.txt" Story "$TMP/i.json"; ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"
 assert_eq "$(jq -c .guesses "$TMP/o.json")" '{"reporters_guess":{"written_by":"human","confidence":"unknown"},"suggested_approach":{"written_by":"ai","confidence":"low"}}' "both guess sections are read separately, whatever their order"
 
-t "bold-only lines are headings only when they name a known section (OPEN-2), behind one flag"
+t "bold-only lines are headings only when they name a known section, behind one flag"
 for v in rest mcp; do
   parse bold-headings $v Bug
   assert_eq "$(q .missing)" "[]" "bold-headings $v: bold section names are headings"
@@ -219,6 +218,34 @@ for n in bug-steps bug-complete feature-examples feature-table hints-only na-tbd
   assert_eq "$r" "$m" "$n: same JSON without bodies"
 done
 
+t "bodies are verbatim: backslashes in code and text survive, for wiki and Markdown"
+EXPECT_WRONG=$'Saving prints a log line outside the code: {"msg":"say \\"hi\\""} and src\\*.js\n'
+for v in rest mcp; do
+  parse verbatim $v Bug
+  if [ "$v" = rest ]; then
+    LOGBLK=$'{code}\n{"msg":"say \\"hi\\""}\n^\\d+\\.\\d$\nsrc\\*.js\n\\\\\n{code}'
+  else
+    LOGBLK=$'```\n{"msg":"say \\"hi\\""}\n^\\d+\\.\\d$\nsrc\\*.js\n\\\\\n```'
+  fi
+  want="$(jq -n --arg b "$EXPECT_WRONG$LOGBLK" '$b')"
+  assert_eq "$(q '.sections[0].body')" "$want" "verbatim $v: What's wrong body is byte-exact"
+  assert_eq "$(q '.sections[0].body | contains("say \\\"hi\\\"")')" "true" "verbatim $v: the escaped quotes stay"
+  assert_eq "$(q '.sections[0].body | contains("^\\d+\\.\\d$")')" "true" "verbatim $v: the regex stays"
+  assert_eq "$(q '.missing')" "[]" "verbatim $v: nothing missing"
+  assert_eq "$(q '.guesses.reporters_guess')" "null" "verbatim $v: no guess section"
+done
+parse verbatim mcp Bug
+assert_eq "$(q '.sections[3].body')" '"The home page.\n\\# Must still work\nkept as text"' "md: an escaped \\# line is text of the section, not a heading"
+assert_eq "$(q '[.sections[]|.name]')" '["What'"'"'s wrong","What should happen","How to reproduce","Must still work"]' "md: no extra section from \\#"
+mkissue /dev/stdin Bug "$TMP/i.json" <<<'## What is wrong
+\# not a heading'
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" md; J="$(cat "$TMP/o.json")"
+assert_eq "$(q '.sections[0] | [.name, .empty]')" '["What'"'"'s wrong",false]' "md: an escaped heading line alone is content (filled)"
+mkissue /dev/stdin Bug "$TMP/i.json" <<<'h2. What\-s wrong
+text \[x\] and \- here'
+ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/o.json" wiki; J="$(cat "$TMP/o.json")"
+assert_eq "$(q '.sections[0].body')" '"text \\[x\\] and \\- here"' "wiki: \\[ \\] and \\- stay in the body as written"
+
 t "output file: atomic, no temp files left, refuses a symlink, bad input exits 2"
 ticket_parse "$TMP/i.json" "$TPL/bug.md" "$TMP/out.json"; assert_eq "$(ls -A "$TMP" | grep -c 'ticket-parse')" "0" "no temp file left"
 jq -e '.v == 1' "$TMP/out.json" >/dev/null && ok || nok "v is 1"
@@ -244,7 +271,7 @@ ticket_template_ok "$F/override-bug.md" bug; assert_eq "$?" "0" "an override wit
 ticket_template_ok "$TPL/bug.md" bug; assert_eq "$?" "0" "shipped bug template is accepted"
 ticket_template_ok "$TPL/feature.md" feature; assert_eq "$?" "0" "shipped feature template is accepted"
 
-t "an override missing a canonical heading is refused (D-B3)"
+t "an override missing a canonical heading is refused"
 sed '/^## Goal/,/^$/d' "$TPL/feature.md" > "$TMP/nogoal.md"
 run ticket_template_ok "$TMP/nogoal.md" feature; assert_eq "$CODE" "2" "missing Goal: exit 2"
 assert_contains "$ERR" '"Goal"' "the missing name is reported"

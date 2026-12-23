@@ -20,8 +20,8 @@ The ticket check: a Jira ticket is read against a bug or feature template before
 ### Changed
 
 - **One verdict spelling.** The executor, reviewer and tester agents reply `EXECUTOR DONE`, `REVIEW APPROVED`, `REVIEW CHANGES_REQUESTED`, `TEST PASS`, `TEST FAIL` (`<ROLE> <VERDICT> — <note>`), for stamped and unstamped plans alike; the `REVIEW:` and `TEST:` colon forms are gone.
-- **`context.md`** has a `## Ticket check` block and `## Ticket sections` in place of the single `### Description` fence.
-- **`jira-context.sh fetch` and `build`** exit 4 when an override ticket template is invalid (a canonical heading is missing, or it is not a regular file); nothing is written.
+- **`context.md`** has a `## Ticket check` block and `## Ticket sections` in place of the single `### Description` fence. Section text is kept exactly as written. An unknown heading shows as `### Other: <name>` (control characters removed, cut at 80 characters); after 20 of them the rest is one line, "N more unknown sections".
+- **`jira-context.sh fetch` and `build`** exit 4 when an override ticket template is invalid (a canonical heading is missing); nothing is written. A directory or symlink at an override path is ignored and the shipped template is used.
 - **`/asdlc:jira-run`** Phase B has a step 1b, the ticket check, and stops Phase B on exit 4 with the message instead of skipping the ticket.
 - **MCP ticket requests no longer carry `purpose`** (it repeated `kind`), and a capture is written to its final names without a temp directory.
 - **The plan-only flow** heading is `## Plan-only flow — produce a plan and STOP`, and its steps name both callers.

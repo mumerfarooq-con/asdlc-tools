@@ -1021,7 +1021,7 @@ run "$JC" meta proj-1; assert_eq "$CODE" "2" "lower-case key"
 run "$JC" meta '../PROJ-1'; assert_eq "$CODE" "2" "path in key"
 run "$JC" meta PROJ-1 extra; assert_eq "$CODE" "2" "extra argument"
 
-# ---- the Ticket check block and the sections (M4b S1-5, D-B4) -------------------------------
+# ---- the Ticket check block and the sections (M4b S1-5) -------------------------------
 TICKETS="$FIXTURES/tickets"
 set_desc() {  # <description file> [issue type]: put the text in the sandbox's PROJ-1 (REST fixture)
   jq --rawfile d "$1" --arg t "${2:-Bug}" '.fields.description = $d | .fields.issuetype.name = $t' "fx/$API/issue/PROJ-1.json" > fx/t && mv fx/t "fx/$API/issue/PROJ-1.json"
@@ -1112,6 +1112,32 @@ rm -rf .asdlc/ticket-templates; mkdir -p .asdlc/real; printf '## Goal\n' > .asdl
 run "$JC" build PROJ-1 --source rest
 assert_eq "$CODE" "0" "a symlinked override directory is ignored (the shipped templates apply), not an error"
 assert_contains "$ERR" "ignoring the symlinked ticket template" "with a warning"
+
+t "Ticket check: section bodies in context.md are byte-exact (escapes, regexes, quotes, paths), REST and MCP"
+LOGREST=$'{code}\n{"msg":"say \\"hi\\""}\n^\\d+\\.\\d$\nsrc\\*.js\n\\\\\n{code}'
+ctx_sandbox; set_desc "$TICKETS/verbatim.rest.txt"; run "$JC" fetch PROJ-1
+assert_eq "$CODE" "0" "exit (REST)"
+assert_contains "$(ctxmd)" $'### What\'s wrong\n```\nSaving prints a log line outside the code: {"msg":"say \\"hi\\""} and src\\*.js\n'"$LOGREST"$'\n```' "REST: the body is byte-exact in its fence"
+ctx_sandbox; mcp_caps ".fields.description = $(jq -Rs . < "$TICKETS/verbatim.mcp.txt")"; run "$JC" fetch PROJ-1 --source mcp
+assert_eq "$CODE" "0" "exit (MCP)"
+assert_contains "$(ctxmd)" $'### What\'s wrong\n````\nSaving prints a log line outside the code: {"msg":"say \\"hi\\""} and src\\*.js\n```\n{"msg":"say \\"hi\\""}\n^\\d+\\.\\d$\nsrc\\*.js\n\\\\\n```\n````' "MCP: the body is byte-exact in a longer fence"
+assert_contains "$(ctxmd)" $'The home page.\n\\# Must still work\nkept as text' "MCP: an escaped # line stays text of its section"
+
+t "Ticket check: an unknown heading name loses control and format characters; only 20 Other headings are shown"
+ctx_sandbox
+{ cat "$TICKETS/bug-complete.rest.txt"; printf '\nh2. Ro\033[31mll\xe2\x80\xaeout\xe2\x80\xa8x\nbody\n'; } > "$SB/d.txt"
+set_desc "$SB/d.txt"; run "$JC" fetch PROJ-1
+C="$(ctxmd)"
+assert_contains "$C" $'### Other: Ro[31mlloutx\n```\nbody' "ESC, the bidi override and U+2028 are removed from the name"
+assert_eq "$(printf '%s' "$C" | LC_ALL=C grep -c "$(printf '\033')")" "0" "no ESC byte in context.md"
+ctx_sandbox
+{ cat "$TICKETS/bug-complete.rest.txt"; for i in $(seq 1 23); do printf '\nh2. Extra %s\nbody %s\n' "$i" "$i"; done; } > "$SB/d.txt"
+set_desc "$SB/d.txt"; run "$JC" fetch PROJ-1
+C="$(ctxmd)"
+assert_eq "$(printf '%s\n' "$C" | grep -c '^### Other: ')" "20" "20 Other headings"
+assert_contains "$C" "### Other: Extra 20" "the 20th is shown"
+assert_not_contains "$C" "Extra 21" "the 21st is not"
+assert_contains "$C" $'\n3 more unknown sections\n' "the rest is one summary line"
 
 
 finish

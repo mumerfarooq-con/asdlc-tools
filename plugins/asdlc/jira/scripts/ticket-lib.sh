@@ -28,12 +28,14 @@
 #   in .sections[].body and in the name of an unknown section: the caller keeps the file under
 #   plans/<KEY>/ or a temp dir and never prints it.
 #
-# The parsing contract (spec Part 2):
-#   - Lines: "\r" dropped, Markdown backslash escapes and wiki \[ \] undone.
+# The parsing contract:
+#   - Lines: "\r" dropped. The text kept in .body is otherwise exactly as written. Heading, hint,
+#     empty and Written-by/Confidence checks read a cleaned copy: Markdown backslash escapes undone,
+#     wiki \[ \] and \- undone. In Markdown, "\# x" is text, not a heading.
 #   - A heading depends on the markup. Wiki: only "h1." to "h6." lines ("#", "##", "*" and "-" are
 #     list items there, so "1. step" typed in Jira comes back as "# step"). Markdown: "#" to "######"
 #     then a space. In both, a line that is only bold text counts as a heading only when it names a
-#     known section; set TICKET_BOLD_HEADINGS=0 to turn that off (OPEN-2).
+#     known section; set TICKET_BOLD_HEADINGS=0 to turn that off (it is on by default).
 #   - Heading match ignores case, punctuation, trailing "(...)" groups and the words required,
 #     optional and "not binding"; "What's" equals "What is".
 #   - Text before the first heading is "Preamble"; an unknown heading starts a section of its own.
@@ -75,16 +77,18 @@ def nn: ascii_downcase | gsub("[^a-z0-9]+"; " ") | trim;
 def cname: fix(trim | sub("\\s*:\\s*$"; "") | sub("\\s*\\([^()]*\\)$"; ""));
 def hn: cname | nn | (" " + . + " " | gsub(" what s "; " what is ") | trim)
         | fix(sub(" (required|optional|not binding)$"; ""));
-def lines: (. // "") | gsub("\r"; "") | gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c) | split("\n");
+def lines: (. // "") | gsub("\r"; "") | split("\n");
+def unesc($s): if $s == "md" then gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c)
+               else gsub("\\\\(?<c>[\\[\\]-])"; .c) end;
 def blanklines: until(length == 0 or ((.[0] | trim) != ""); .[1:])
                 | until(length == 0 or ((.[-1] | trim) != ""); .[:-1]);
 def hline($known; $bold; $src):
   trim as $l
   | if $src == "md" and ($l | test("^#{1,6}\\s+\\S")) then
-      ($l | sub("^#+\\s+"; "") | sub("\\s+#+$"; "") | trim)
-    elif $src == "wiki" and ($l | test("^h[1-6]\\.\\s+\\S"; "i")) then ($l | sub("^h[1-6]\\.\\s+"; ""; "i") | trim)
+      ($l | sub("^#+\\s+"; "") | sub("\\s+#+$"; "") | trim | unesc($src))
+    elif $src == "wiki" and ($l | test("^h[1-6]\\.\\s+\\S"; "i")) then ($l | sub("^h[1-6]\\.\\s+"; ""; "i") | trim | unesc($src))
     elif $bold and ($l | test("^(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*)$")) then
-      ($l | sub("^\\*+"; "") | sub("\\*+$"; "") | trim) as $t
+      ($l | sub("^\\*+"; "") | sub("\\*+$"; "") | trim | unesc($src)) as $t
       | if ($t | hn | isin($known)) then $t else null end
     else null end;
 def sections($known; $bold; $src):
@@ -106,13 +110,14 @@ TICKET_JQ_PARSE='
 def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to reproduce", "Must still work"]
           else ["Goal", "Must still work"] end;
 ($tmpl | sections([]; false; "md") | map(select(.h != null))
-  | map({canon: (.h | cname), n: (.h | hn), lines: .lines})) as $ts
+  | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
 | ($ts | map(.n)) as $known
 | (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])) as $hints
 | (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end)) as $canon
 | ($desc | sections($known; $bold; $src)
    | map(
-       (.lines | blanklines) as $bl
+       (.lines | blanklines) as $rl
+       | ($rl | map(unesc($src))) as $bl
        | (if .h == null then null else (.h | hn) end) as $n
        | ($n != null and ($n | isin($known))) as $k
        | (if $n == null then [] else ($hints[$n] // []) end) as $hs
@@ -121,9 +126,10 @@ def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to
           known: ($k or .h == null),
           n: $n,
           empty: ($bl | all(.[]; ((. | trim) == "") or ishint($hs))),
-          body: ($bl | join("\n")),
+          body: ($rl | join("\n")),
+          cbody: ($bl | join("\n")),
           bl: $bl, hs: $hs})
-   | map(select(.n != null or .body != ""))) as $secs
+   | map(select(.n != null or .cbody != ""))) as $secs
 | def present($n): any($secs[]; .n == $n and (.empty | not));
   ($secs | map(select(.n == "must still work")
           | .hs as $h | [.bl[] | select((. | trim) != "") | select(ishint($h) | not)]
@@ -131,7 +137,7 @@ def reqs: if $kind == "bug" then ["What is wrong", "What should happen", "How to
 | def gv($b; $k; $vals): ([$b | scan($k + "\\s*:\\s*([^|\\n]*)"; "i")][0][0] // "") | nn | if isin($vals) then . else "unknown" end;
   def guess($n): ([$secs[] | select(.n == $n)] | .[0]) as $g
     | if $g == null then null else
-        ($g.body | gsub("[*_]"; "")) as $b
+        ($g.cbody | gsub("[*_]"; "")) as $b
         | {written_by: gv($b; "written by"; ["human", "ai"]), confidence: gv($b; "confidence"; ["low", "medium", "high"])}
       end;
   ("What changes, per user type / Examples") as $combo

@@ -9,7 +9,7 @@
 # open question (context.md's "Ticket check"). TICKET_CHECK_MODE=strict is checked as warn until 1.20.0
 # and says so on stderr ("warn: strict arrives in 1.20.0; checked as warn").
 # stdout carries only template vocabulary: the verdict word, canonical section names and counts. Never a
-# heading the reporter typed and never section text (D-B5). Nothing is written and nothing is fetched:
+# heading the reporter typed and never section text. Nothing is written and nothing is fetched:
 # the check reads what jira-context.sh fetch saved, REST or MCP (fetch.json names which).
 # Run it from the main checkout; from a plan worktree it works in the main checkout.
 # Exit codes: 0 a verdict (or the sections list) was printed; 2 refused, nothing printed on stdout (a bad key,

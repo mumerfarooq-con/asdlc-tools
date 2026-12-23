@@ -23,7 +23,8 @@
 #   fetch        0 built; 1 the read failed, no valid capture, config, JIRA_BASE_URL unset or refused;
 #                2 refused, nothing written; 3 (--source mcp) only part of the comments: fetch over REST;
 #                4 an override ticket template in .asdlc/ticket-templates/ is bad (a canonical heading
-#                is missing, or it is not a regular file), nothing written
+#                is missing; a directory, a symlink or a fifo at that path is ignored, with a warning
+#                for a symlink, and the shipped template is used), nothing written
 #   build        0 built; 1 the marker; 2 refused (bad arguments or raw/, a plan not STALE, bad data);
 #                4 a bad override ticket template, nothing written
 #   fingerprint  0 printed; 1 the marker; 2 usage, or malformed data
@@ -360,7 +361,7 @@ cmd_build() {
   if [ "$src" = mcp ]; then mcp_view "$raw" "$d/view" 2>/dev/null || FAIL_CODE=2 fail "$raw/$main is malformed"; view="$d/view"; fi
   jq -e --arg k "$KEY" '.key == $k' "$view/issue.json" >/dev/null 2>&1 || FAIL_CODE=2 fail "$raw/$main is not $KEY"
   guard_plan "$KEY"; check_templates
-  # The sections and the Ticket check (D-B4): parsed from the same view, by the template of the issue type.
+  # The sections and the Ticket check: parsed from the same view, by the template of the issue type.
   local tkind tfile psrc=wiki
   tkind="$(ticket_template_for "$(jq -r '.fields.issuetype.name // "" | if type == "string" then . else "" end' "$view/issue.json")")"
   tfile="$(ticket_template_file "$tkind")"
@@ -404,7 +405,8 @@ cmd_build() {
          | (($tk[0].guesses | if $rg then .reporters_guess else .suggested_approach end) // {written_by: "unknown", confidence: "unknown"}) as $g
          | "### \(.canonical) (not binding; Written by: \($g.written_by); Confidence: \($g.confidence))"
        elif .known then "### \(.canonical)"
-       else "### Other: \(.name | one | .[0:80])" end;
+       else "### Other: \(.name | one | gsub("[\\p{C}\\p{Zl}\\p{Zp}]"; "") | .[0:80])" end;
+     def maxother: 20;
      $issue[0].fields as $f
      | ($c[0] | map(select(ispipe)) | length) as $npipe
      | ($c[0] | map(select(ispipe | not)) | sort_by([.created, (.id | num | tonumber)]) | reverse) as $human
@@ -430,7 +432,9 @@ cmd_build() {
        "## Ticket sections",
        (if ($tk[0].sections | length) == 0
         then "### Preamble", (if $tk[0].nonstring then "(not plain text — open the ticket)" else "(no description)" end)
-        else ($tk[0].sections[] | heading, (if .empty then "(empty)" else (.body | fenced) end)) end),
+        else (($tk[0].sections | reduce .[] as $x ({n: 0, o: []}; if $x.known then .o += [$x] else (.n += 1 | .o += [$x + {nth: .n}]) end)) as $r
+              | ($r.o[] | select((.nth // 0) <= maxother) | heading, (if .empty then "(empty)" else (.body | fenced) end)),
+                (if $r.n > maxother then "\($r.n - maxother) more unknown sections" else empty end)) end),
        "",
        "## Comments (newest first)",
        "\($human | length) shown; \($npipe) pipeline comments left out.",

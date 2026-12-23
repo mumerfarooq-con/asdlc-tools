@@ -442,7 +442,7 @@ while IFS= read -r ref; do
     --*|fetch|check|build|mcp-request|fingerprint|transport|guard|bb)
       # The subcommand's case arm (<arg>) or <arg>|) at the start of a code line or after a ;, or a mode test
       # ([ "$MODE" = <arg> ]), not the bare word: a renamed subcommand whose old name stays in a comment must
-      # fail (PR #10 N-7).
+      # fail.
       { grep -v '^[[:space:]]*#' "$found" | grep -qE -- "(^|;)[[:space:]]*([A-Za-z-]+\|)*${arg}(\|[A-Za-z-]+)*\)" ||
         grep -qE -- "\"\\\$MODE\" = ${arg}( |\\])" "$found"; } && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
   esac
@@ -1689,7 +1689,7 @@ assert_contains "$(sed -n '/^5\. /,/^6\. /p' "$P/docs/plan-only-flow.md")" 'this
 assert_not_contains "$(sed -n '/Approval stop/,$p' "$P/docs/plan-only-flow.md")" 'also runs approved plans for Jira tickets' "step 9 does not name jira-run as the flow's own caller"
 assert_contains "$(cat "$P/jira/README.md")" 'measured on Claude Code 2.1.294' "the README records the Glob/Grep measurement version"
 
-t "M4b S1-2: no request carries purpose, and every request field the hook reads is written by an opener (PR #10 N-5, N-6)"
+t "M4b S1-2: no request carries purpose, and every request field the hook reads is written by an opener"
 HOOK="$P/hooks/mcp-capture.sh"; JS="$P/jira/scripts"
 assert_eq "$(grep -c 'purpose' "$JS/mcp-lib.sh")" "0" "mcp-lib.sh has no purpose field"
 assert_contains "$(grep -B4 '^mcp_pick_capture()' "$JS/mcp-lib.sh")" "must be an" "mcp_pick_capture says its filter must be an MCP_FILTER_* constant"

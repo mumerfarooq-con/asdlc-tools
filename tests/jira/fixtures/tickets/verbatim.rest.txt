@@ -1,0 +1,17 @@
+h2. What's wrong
+Saving prints a log line outside the code: {"msg":"say \"hi\""} and src\*.js
+{code}
+{"msg":"say \"hi\""}
+^\d+\.\d$
+src\*.js
+\\
+{code}
+
+h2. What should happen
+It saves. Written by: ai
+
+h2. How to reproduce
+Open the page.
+
+h2. Must still work
+The home page.
