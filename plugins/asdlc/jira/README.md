@@ -292,7 +292,7 @@ A ticket that is blocked gets a stub, `plans/<KEY>.plan.md`, instead of a plan. 
   when the ticket may still be in `STATUS_NEEDS_INFO` in Jira). The ticket is then planned as a new one.
 - **Parking.** `/asdlc:plan skip <KEY>` (that is, `plan-state.sh set <KEY> status skip`; `rejected` works too) turns the stub into
   an ordinary skipped plan header, keeping the stub body, and the ticket leaves the work list. It asks you to confirm.
-- **`/asdlc:jira-run`.** Phase B's work list includes every plan with a `stub:` header, so a stub is re-checked each run; a
+- **`/asdlc:jira-run`.** Phase B's work list includes every plan that is a stub (`plan-state.sh stub-kind` prints its kind), so a stub is re-checked each run; a
   `BLOCKED <keys>` verdict is reported and the ticket skipped. A needs-info or blocked plan with no `stub:` line is reported
   as set by hand, not planned.
 - **Hand-set states.** `plan-state.sh set <plan> status needs-info|blocked` is refused (exit 2): only `stub` writes those states.
@@ -1035,6 +1035,7 @@ What each script's exit code means (1.19.0). Common to nearly every script and n
 | `plan-state.sh replan <plan>` | `0` moved to `<ID>.plan.prev.md`; `2` no such plan, not `*.plan.md`, a stub, or executing; `10` another session holds the plan |
 | `plan-state.sh stub <plan> needs-info\|blocked <reason>` | `0` stub written; `2` refused, nothing written: the plan is not a stub or a missing plan, a bad kind or ticket, an empty, multi-line or over-300-byte reason, a symlink; `10` another session holds the plan |
 | `plan-state.sh unstub <plan>` | `0` moved to `plans/<ID>/last-stub.md`; `2` not a stub, or a symlink or directory at `last-stub.md`; `10` another session holds the plan |
+| `plan-state.sh stub-kind <plan>` | `0` printed `needs-info` or `blocked` for a stub, or nothing for any other file (read-only, no claim); `2` usage |
 | `plan-state.sh get <plan> <field>` | `0` printed (empty when the field is absent); `2` the plan file cannot be read |
 | `plan-state.sh validate <plan>` | `0` VALID; `20` INVALID; `2` no such plan |
 | `plan-state.sh diff-approved <plan>` | read-only. `0` no change since approval; `1` changed, prints the unified diff (approved, then current); `2` refused: usage, no such plan, not `*.plan.md`, no single `plan_hash` line, no approval hash (never approved), no copy (approved before 1.17.0), a symlinked copy or `plans/<ID>`, or a copy that is not what the approval hash covers; `16` no header block |

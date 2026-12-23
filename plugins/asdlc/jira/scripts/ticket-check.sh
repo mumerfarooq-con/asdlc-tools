@@ -87,7 +87,7 @@ case "$SUB" in
       want="$(jq -r '.move | if type == "object" and .done == false and (.want == "todo" or .want == "needs-info") then .want else empty end' "$f" 2>/dev/null)" || continue
       [ -n "$want" ] || continue
       # A plan that is still a stub waits for the ticket; only a cleared one has a move to retry.
-      [ -z "$("$PS" get "plans/$k.plan.md" stub 2>/dev/null || true)" ] || continue
+      [ -z "$("$PS" stub-kind "plans/$k.plan.md" 2>/dev/null || true)" ] || continue
       echo "$k :$want"
     done
     DONE=1; exit 0 ;;
@@ -173,9 +173,7 @@ case "$SUB" in
     [ "$TICKET_CHECK_MODE" != strict ] || echo "warn: strict arrives in 1.20.0; checked as warn" >&2
     PLANF="plans/$KEY.plan.md"; STUBKIND=""
     if [ -e "$PLANF" ]; then
-      case "$("$PS" check "$PLANF" 2>/dev/null || true)" in
-        NEEDS_INFO|BLOCKED) STUBKIND="$("$PS" get "$PLANF" stub 2>/dev/null || true)" ;;
-      esac
+      STUBKIND="$("$PS" stub-kind "$PLANF" 2>/dev/null || true)"
       case "$STUBKIND" in needs-info|blocked) ;; *) STUBKIND="" ;; esac
     fi
     blocker_check "$ISSUE"

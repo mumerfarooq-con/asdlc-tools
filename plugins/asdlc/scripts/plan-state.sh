@@ -34,6 +34,7 @@
 #   plan-state.sh replan   <plan>            # move the plan to <ID>.plan.prev.md (not while executing, never a stub)
 #   plan-state.sh stub <plan> needs-info|blocked <reason>  # write a stub (see Stubs below): the only writer of those two states
 #   plan-state.sh unstub <plan>              # move a stub to plans/<ID>/last-stub.md (no file: nothing to remove)
+#   plan-state.sh stub-kind <plan>           # read-only: prints needs-info|blocked for a stub (is_stub), nothing for anything else
 #   plan-state.sh progress <plan>            # latest Progress entry per task, ordered by task
 #   plan-state.sh slice    <plan>            # SLICE <k>/<n> tasks <1,2|all>: the slice that runs next (read-only)
 #   plan-state.sh log <plan> <task> <ROLE> <VERDICT> [note]  # append one Progress line (the only writer; below the progress line, hash unchanged)
@@ -146,6 +147,8 @@
 # Exit codes: check = 0 RUNNABLE, 10 PENDING, 11 EDITED, 12 EXECUTING, 13 DONE, 14 FAILED,
 # 15 SKIP, 16 MISSING, 17 STALE, 18 NEEDS_INFO, 19 BLOCKED, 21 WAITING. Elsewhere: 2 = refused or bad input
 # (stub: the plan is not a stub or a missing plan, a bad kind or reason, a symlink; unstub: not a stub);
+# stub-kind = 0 whatever the file is (it prints the kind for a real stub, nothing for a non-stub, a missing file or an
+# edited one), 2 bad usage; it never writes and takes no claim.
 # 3 = stamp wrote nothing (header not closed, empty body, more than one progress line, a progress line in a plan
 # with no header block, or a progress line not followed by "## Progress"), or find-branch/find-pr found no plan and ran from a linked
 # worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
@@ -167,7 +170,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
 # (1.16.0 fix: `check` with no plan exited 0, RUNNABLE). The same holds for every argument below.
-[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|diff-approved|replan|progress|slice|report-id|log|stub|unstub|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
+[ "$#" -ge 1 ] && [ -n "$1" ] || die 2 "usage: plan-state.sh <stamp|check|set|reset-executing|get|validate|diff-approved|replan|progress|slice|report-id|log|stub|unstub|stub-kind|claim|release|force-release|claimed> <plan|ID>  (or: find-branch <branch> | find-pr <id> | holds-build) ..."
 cmd="$1"
 
 # holds-build takes no plan: every plans/<ID>/.run.lock held for building by a session that is
@@ -524,6 +527,12 @@ case "$cmd" in
         if claim_reap; then echo "released a dead claim from ${CL_LABEL:-unknown} on $CL_ID"
         else echo "warn: the claim on $CL_ID changed while releasing it; left in place" >&2; fi ;;
     esac
+    ;;
+  stub-kind)
+    [ "$#" -eq 2 ] || die 2 "usage: plan-state.sh stub-kind <plan>"
+    # The one reader of "is this a stub?": the shape check is_stub, never a raw stub: header line.
+    if is_stub "$plan"; then printf '%s\n' "$STUB_KIND"; fi
+    exit 0
     ;;
   get) [ "$#" -ge 3 ] && [ -n "$3" ] || die 2 "field required"; hdr_get "$plan" "$3" ;;
   slice)
