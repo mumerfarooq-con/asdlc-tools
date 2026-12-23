@@ -115,7 +115,7 @@ slice_hdr_ok() {
   re_ok "$v" '^[1-9][0-9]{0,2}$'
 }
 
-# A stub (1.19.0, D-B6): the file `plan-state.sh stub` writes for a ticket that waits on the ticket itself
+# A stub (1.19.0): the file `plan-state.sh stub` writes for a ticket that waits on the ticket itself
 # (needs-info) or on another ticket (blocked). It has a `stub:` header line and a fixed shape. is_stub <file>
 # returns 0 and sets STUB_KIND (needs-info|blocked) only for a file of exactly that shape: a closed header with
 # one stub: line of that value, a ticket: line, no plan_hash, fingerprint, slice, branch or pr line, no progress

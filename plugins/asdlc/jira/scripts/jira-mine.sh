@@ -60,7 +60,7 @@ else
   JQL="project = \"$PROJECT\""
   [ "$ANYONE" -eq 0 ]    && JQL="$JQL AND assignee = currentUser()"
   if [ "$ANY_STATUS" -eq 0 ]; then
-    # TICKET_CHECK_MODE=strict also mines Needs-info tickets (D-5): STATUS_NEEDS_INFO joins the list once
+    # TICKET_CHECK_MODE=strict also mines Needs-info tickets: STATUS_NEEDS_INFO joins the list once
     # (case-insensitive), with --status and --sprint too. Warn mode, --any-status and --key are unchanged.
     extra=""; [ "${TICKET_CHECK_MODE:-warn}" != strict ] || extra="${STATUS_NEEDS_INFO:-}"
     statusIn=$(printf '%s' "$STATUS" | awk -F',' -v extra="$extra" '

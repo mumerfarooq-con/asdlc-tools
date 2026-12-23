@@ -477,4 +477,11 @@ printf '## Goal\n## Must still work\n## What changes, per user type\n## Examples
 printf '## Goal\nx\n## Must still work\ny\n## Examples\n- a\n' > "$TMP/ot.txt"; mkissue "$TMP/ot.txt" Story "$TMP/i.json"
 ticket_parse "$TMP/i.json" "$TMP/ot.md" "$TMP/o.json" md; assert_eq "$(jq -c .missing "$TMP/o.json")" "[]" "an Examples heading in a template with both: unchanged"
 
+t "an override template with both \"What changes, per user type\" and \"What changes\" keeps them apart (no alias)"
+printf '## Goal\n## What changes, per user type\n## What changes\n' > "$TMP/ct.md"
+printf '## Goal\nx\n## What changes\nonly this\n' > "$TMP/ct.txt"; mkissue "$TMP/ct.txt" Story "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TMP/ct.md" "$TMP/o.json" md
+assert_eq "$(jq -c '[.sections[] | select(.canonical != null) | .canonical]' "$TMP/o.json")" '["Goal","What changes"]' "the ticket's What changes fills the template's own What changes slot"
+assert_eq "$(jq -c .missing "$TMP/o.json")" '["What changes, per user type / Examples"]' "the per-user-type slot is still missing"
+
 finish

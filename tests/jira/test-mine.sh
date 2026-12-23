@@ -56,7 +56,7 @@ assert_contains "$ERR" "Jira returned HTTP 400"
 assert_contains "$ERR" "Field sprint does not exist"
 assert_contains "$ERR" 'JQL was: project = "PROJ"'
 
-t "M4b S2-3: strict mode also mines Needs-info tickets (D-5); warn, --any-status and --key do not"
+t "M4b S2-3: strict mode also mines Needs-info tickets; warn, --any-status and --key do not"
 WARN_JQL='project = "PROJ" AND assignee = currentUser() AND status in ("To Do") ORDER BY created ASC'
 STRICT_JQL='project = "PROJ" AND assignee = currentUser() AND status in ("To Do","Needs info") ORDER BY created ASC'
 sandbox; use_fixtures basic; run "$S/jira-mine.sh"; assert_eq "$(jql)" "$WARN_JQL" "default mode is warn"

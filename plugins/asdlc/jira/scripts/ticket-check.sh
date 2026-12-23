@@ -22,8 +22,9 @@
 # ready, else it blocks ("status of <KEY> unknown"). It runs for every ticket about to be planned.
 # A stub (plans/<KEY>.plan.md with a stub: line, written by plan-state.sh stub) is re-checked on every run:
 # still blocked -> rewritten only if the blocking keys changed; no longer blocked -> unstub. A needs-info
-# stub is cleared (OPEN-11) and says on stderr that the ticket may still be in STATUS_NEEDS_INFO in Jira.
-# plans/<KEY>/ticket-check.json is written (atomically) only when a stub is written or removed.
+# stub is cleared (nothing in the plan or the ticket is left to wait for) and says on stderr that the ticket may still be in STATUS_NEEDS_INFO in Jira.
+# plans/<KEY>/ticket-check.json is written (atomically) on every blocked or unblocked run: a still-blocked run
+# with the same keys skips the stub rewrite but refreshes the file (checked_at, missing, not_sure).
 # stdout carries only template vocabulary: the verdict word, canonical section names, validated Jira keys
 # and counts. Never a heading the reporter typed and never section text. Nothing is fetched or written to
 # Jira: the check reads what jira-context.sh fetch saved, REST or MCP (fetch.json names which).

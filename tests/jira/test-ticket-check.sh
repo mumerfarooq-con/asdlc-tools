@@ -216,7 +216,7 @@ assert_eq "$CODE" "0" "unblocked: exit"; assert_eq "$OUT" "PLAN unblocked" "unbl
 assert_eq "$(st PROJ-1)" "MISSING" "the stub is gone"; assert_file "$SB/plans/PROJ-1/last-stub.md"
 assert_eq "$(jq -c '[.verdict, .blockers]' "$SB/plans/PROJ-1/ticket-check.json")" '["unblocked",[]]' "state after unblocking"
 
-t "re-check: a needs-info stub is cleared in warn mode (OPEN-11), with a note on stderr"
+t "re-check: a needs-info stub is cleared in warn mode, with a note on stderr"
 sandbox; mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story
 "$PSH" stub "$(planf PROJ-1)" needs-info "Missing: Goal" >/dev/null
 run "$TC" run PROJ-1

@@ -40,7 +40,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
 . "$(dirname "$0")/context-lib.sh"                 # JQ_COMMON, JQ_FACTS, comments_all, asdlc_fingerprint, snapshot
-. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_template_file/ok: the sections and the Ticket check block
+. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file, ticket_template_validate: the sections and the Ticket check block
 case "${1:-}" in fingerprint|check|transport|meta) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
 
 # The stale check must never end without a verdict: any exit that did not come through

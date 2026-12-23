@@ -256,7 +256,7 @@ what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its o
 - **Warn mode.** `TICKET_CHECK_MODE=warn` (the default): the ticket is planned, and each gap becomes an open question in the
   plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). `strict` is accepted but
   checked as warn until 1.20.0, with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet and no needs-info
-  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (harmless until 1.20.0).
+  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (until 1.20.0 strict is checked as warn, so a Needs-info ticket is listed and planned like any warn-mode ticket, behind human approval; nothing moves it).
 - **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line: `PLAN pass`, `PLAN warn <n> missing: <names>`,
   `PLAN unblocked` or `PLAN cleared` (a stub was removed, see below), or `BLOCKED <KEY>, <KEY>` (do not plan). `sections <KEY>`
   prints one `<name> filled|empty` line per section: canonical template names, ticket keys and counts only, never a heading

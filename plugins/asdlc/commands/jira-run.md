@@ -327,7 +327,7 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
      Exit 10 → another session is planning or building it: skip it; report "<KEY>: claimed by <label>". Exit 2 → report
      what it says, next key. Exit 0 → this session holds it until step 4.
   1. Fetch the ticket → `./plans/<KEY>/context.md` (the script prints the path and counts, no ticket
-     text). A STALE plan is moved to `.prev` and its `changes.md` kept; a stub is replaced. Exit 2 → skip it quietly: a
+     text). A STALE plan is moved to `.prev` and its `changes.md` kept; a stub is left in place by the fetch; `ticket-check.sh` removes it only on a PLAN verdict. Exit 2 → skip it quietly: a
      plan that is neither STALE nor a stub already exists. Exit 4 → the ticket templates are invalid, which fails every
      ticket the same way: report "ticket templates invalid: <what it says> — fix .asdlc/ticket-templates/
      (jira-setup check)", release the claim (step 4) and STOP Phase B; never skip it quietly. Any other

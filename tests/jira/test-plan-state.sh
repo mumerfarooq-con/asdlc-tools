@@ -441,7 +441,7 @@ for v in stale; do
     assert_status "$P" "$v" "status $v from $s"
   done
 done
-# Edited on purpose (OPEN-6, 1.19.0): set no longer writes the two stub states.
+# Edited on purpose (1.19.0): set no longer writes the two stub states.
 for v in needs-info blocked; do
   for s in pending approved skip; do
     mk N; human_status "$P" "$s"; cp "$P" "$SB/orig"
@@ -614,7 +614,7 @@ run "$PA" A; assert_eq "$CODE" "0" "re-approve exit"
 run "$PS" check "$P"; assert_eq "$OUT" "RUNNABLE" "runnable again"
 [ "$("$PS" get "$P" plan_hash)" != "$h1" ] && ok || nok "hash unchanged after human edit"
 
-t "approve: refused from needs-info and blocked whatever the header (OPEN-6, 1.19.0), stale (D9), RUNNABLE, executing, done, failed, skip"
+t "approve: refused from needs-info and blocked whatever the header (1.19.0), stale (D9), RUNNABLE, executing, done, failed, skip"
 for s in stale needs-info blocked approved executing done failed skip; do
   vplan A; "$PS" stamp "$P" >/dev/null
   if [ "$s" = approved ]; then "$PA" A >/dev/null; else human_status "$P" "$s"; fi
@@ -1087,7 +1087,7 @@ for bash_bin in "$BASH" /bin/bash; do
   run "$bash_bin" "$RS" next-slice; assert_eq "$CODE" "2" "$bash_bin: run-state.sh next-slice with no plan"
 done
 
-# ---- M4b S2-1 (1.19.0): the stub writer (D-1, D-B6, OPEN-6) ------------------------------------
+# ---- M4b S2-1 (1.19.0): the stub writer ------------------------------------
 
 stub_hdr() { printf '%s\n' '<!-- asdlc' "ticket: $1" "status: $2" "stub: $2" 'updated: 2026-01-01T00:00:00Z' '-->' "# $1: stub ($2)" '' 'why' '' 'This is a stub, not a plan.'; }
 t "stub writes the fixed shape in one write, over a missing plan"
@@ -1163,7 +1163,7 @@ run "$PS" stub PROJ-9 needs-info "again"; run "$PS" unstub PROJ-9
 assert_contains "$(cat plans/PROJ-9/last-stub.md)" "stub (needs-info)" "the older last-stub is replaced"
 mk U1; cp plans/U1.plan.md "$SB/orig"; run "$PS" unstub U1; assert_eq "$CODE" "2" "unstub refuses a plan"; assert_same plans/U1.plan.md "$SB/orig" "plan kept"
 
-t "approve on a stub exits 2 before validation and writes no .approved.md; OPEN-6 holds whatever the header"
+t "approve on a stub exits 2 before validation and writes no .approved.md; that holds whatever the header"
 run "$PS" stub A1 needs-info "x"; run "$PA" A1
 assert_eq "$CODE" "2" "approve a stub"; assert_contains "$ERR" "a stub is not a plan: fix the ticket in Jira; the next /asdlc:jira-run re-checks it" "message"
 [ ! -e plans/A1/.approved.md ] && [ ! -d plans/A1 ] && ok || nok "approve touched plans/A1/"
@@ -1194,6 +1194,15 @@ for v in skip rejected; do
   assert_eq "$(grep -c '^<!-- asdlc$' plans/B2.plan.md)" "1" "one header"
   rm -f plans/B2.plan.md
 done
+
+t "set status skip on a stub whose status: line was deleted still writes the status (the file reads SKIP)"
+run "$PS" stub B3 needs-info "Missing: Goal"; grep -v '^status:' plans/B3.plan.md > "$SB/nost"; cp "$SB/nost" plans/B3.plan.md
+run "$PS" set B3 status skip; assert_eq "$CODE" "0" "set skip"
+assert_eq "$("$PS" get B3 status)" "skip" "status line written"
+run "$PS" check B3; assert_eq "$OUT/$CODE" "SKIP/15" "checks SKIP"
+assert_eq "$(grep -c '^status:' plans/B3.plan.md)" "1" "one status line"
+assert_eq "$(grep -c '^<!-- asdlc$' plans/B3.plan.md)" "1" "one header"
+rm -f plans/B3.plan.md
 
 t "stub and unstub are plan writers: exit 10 under another session's claim, nothing written (claim tests: test-claims.sh)"
 sandbox; mkdir plans; run "$PS" stub C1 needs-info "x"; cp plans/C1.plan.md "$SB/orig"

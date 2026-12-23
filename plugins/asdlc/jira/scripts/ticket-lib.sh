@@ -169,7 +169,7 @@ def tmpl_model($tmpl):
   ($tmpl | sections([]; false; "md") | map(select(.h != null))
     | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
   | (reduce $ts[] as $t ({}; ($t.canon | sub(",.*$"; "") | hn) as $a
-        | if ($t.canon | contains(",")) and $a != "" and ($ts | map(.n) | isin([$a]) | not) and (has($a) | not) then .[$a] = $t.n else . end)) as $alias
+        | if ($t.canon | contains(",")) and $a != "" and ($a | isin($ts | map(.n)) | not) and (has($a) | not) then .[$a] = $t.n else . end)) as $alias
   | {ts: $ts,
      alias: $alias,
      known: (($ts | map(.n)) + ($alias | keys)),
@@ -317,7 +317,7 @@ ticket_parse() {  # <issue.json> <template.md> <out.json>
   fi
 }
 
-# --- the state file (D-2, D-B11): plans/<KEY>/ticket-check.json ------------------------------
+# --- the state file: plans/<KEY>/ticket-check.json ------------------------------
 
 tc_state_read() {  # <KEY>
   local f="plans/$1/ticket-check.json"

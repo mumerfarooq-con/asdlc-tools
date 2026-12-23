@@ -110,7 +110,7 @@
 # bad input, no approval hash (never approved), no copy (approved before 1.17.0, or not a *.plan.md
 # path), a symlinked copy or directory, or a copy that is not what the stored hash covers; 16 no header.
 #
-# Stubs (1.19.0, D-1, D-B6). A ticket that waits on the ticket itself (needs-info) or on another ticket
+# Stubs (1.19.0). A ticket that waits on the ticket itself (needs-info) or on another ticket
 # (blocked) gets a stub instead of a plan: a header with `stub: needs-info|blocked`, no plan_hash and no
 # progress line, and the body "# <ID>: stub (<kind>)", the reason (one printable line, at most 300 bytes) and
 # a line saying it is a stub, not a plan. `stub` is the one atomic writer (temp file and mv in the plan's
@@ -476,7 +476,7 @@ case "$cmd" in
       otmp="$(plan_tmp)"; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       V="$val" NOW="$now" awk '
         NR==1 {inb=1; print; next}
-        inb && /^-->[ \t]*$/ {inb=0; print; next}
+        inb && /^-->[ \t]*$/ {if (!s) print "status: " ENVIRON["V"]; inb=0; print; next}
         inb && $1=="stub:" {next}
         inb && $1=="status:" {print "status: " ENVIRON["V"]; s=1; next}
         inb && $1=="updated:" {print "updated: " ENVIRON["NOW"]; next}

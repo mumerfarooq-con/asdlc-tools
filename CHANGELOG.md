@@ -20,7 +20,7 @@ Blocked tickets get a stub instead of a plan, and the ticket-section parser read
 - **`plan-state.sh set <plan> status needs-info|blocked` is refused** (exit 2); only `stub` writes those states. On a stub, `set` allows only `skip` or `rejected`.
 - **`plan-approve.sh` refuses a stub, and any plan that checks NEEDS_INFO or BLOCKED, before it validates anything** (exit 2). `/asdlc:plan approve` and `validate` stop with "this is a stub, not a plan"; `replan` refuses a stub.
 - **`jira-context.sh fetch` and `build` let a real stub through** (a NEEDS_INFO or BLOCKED plan with a `stub:` line); a plan in those states with no `stub:` line is still refused.
-- **`jira-mine.sh`** in strict mode adds `STATUS_NEEDS_INFO` to the search (harmless until 1.20.0).
+- **`jira-mine.sh`** in strict mode adds `STATUS_NEEDS_INFO` to the search (until 1.20.0 strict is checked as warn, so a Needs-info ticket is listed and planned like any warn-mode ticket, behind human approval; nothing moves it).
 - **The section parser** reads one list of section names, accepts a colon after bold (`**Goal**:`), numbered headings (`1. Goal`), ignores headings inside code fences and `{code}` blocks, and matches a heading that is a leading part of a template heading (`What changes`).
 - **`/asdlc:jira-run`** skips a stub in Phase A and re-checks it in Phase B.
 
