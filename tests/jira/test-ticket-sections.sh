@@ -455,4 +455,26 @@ done
 parse escaped-bold mcp Bug; assert_contains "$(body_of "What's wrong")" '\*\*What should happen\*\*' "escaped-bold mcp: kept verbatim in the body"
 parse escaped-bold rest Bug; assert_contains "$(body_of "What's wrong")" '\*How to reproduce\*:' "escaped-bold rest: kept verbatim (colon form too)"
 
+t "a heading that is a leading part of a canonical name, up to the comma, matches it"
+for v in rest mcp; do
+  parse leading-part $v Story
+  assert_eq "$(q .missing)" "[]" "leading-part $v: What changes satisfies the either-or"
+  assert_eq "$(q '[.sections[] | select(.canonical != null) | .name]')" '["Goal","What changes, per user type","Must still work"]' "leading-part $v: the canonical name is reported"
+  assert_eq "$(q '[.sections[] | select(.known | not) | .name]')" '["What changes for the app"]' "leading-part $v: a longer heading is not a match"
+  assert_eq "$(q '[.sections[] | select(.canonical == "What changes, per user type") | .empty]')" "[false]" "leading-part $v: its table is content"
+done
+parse_text '## What changes (per user type)
+| a | b | c |' mcp Story; assert_eq "$(q '[.sections[].canonical]')" '["What changes, per user type"]' "a (..) group after the leading part is ignored as for any heading"
+parse_text '## What changes, per user type
+| User type | Today | After |
+|---|---|---|' mcp Story; assert_eq "$(q '.missing | length')" "3" "the full name still works, and a hint-only table is empty (Goal, Must still work, either-or missing)"
+parse_text '## Goal
+x
+## Must still work
+y
+## What' mcp Story; assert_eq "$(q '.missing')" '["What changes, per user type / Examples"]' "a single word is not a leading part"
+printf '## Goal\n## Must still work\n## What changes, per user type\n## Examples\n' > "$TMP/ot.md"
+printf '## Goal\nx\n## Must still work\ny\n## Examples\n- a\n' > "$TMP/ot.txt"; mkissue "$TMP/ot.txt" Story "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TMP/ot.md" "$TMP/o.json" md; assert_eq "$(jq -c .missing "$TMP/o.json")" "[]" "an Examples heading in a template with both: unchanged"
+
 finish

@@ -49,6 +49,8 @@
 #     {noformat} lines, no line is a heading.
 #   - Heading match ignores case, punctuation, trailing "(...)" groups, the words required, optional
 #     and "not binding", and a leading number ("1. Goal", "2) Goal"); "What's" equals "What is".
+#   - A heading that is a leading part of a template heading up to its first comma matches it
+#     ("What changes" for "What changes, per user type"); the section is reported under the full name.
 #   - Text before the first heading is "Preamble"; an unknown heading starts a section of its own.
 #   - A section is empty when every non-blank line is a hint of the template's same section, a
 #     placeholder-only line, a table row with empty cells after the first, or n/a, tbd, none, -.
@@ -152,8 +154,11 @@ def ishint($hints): . as $l | ($l | hnormline) as $n
 def tmpl_model($tmpl):
   ($tmpl | sections([]; false; "md") | map(select(.h != null))
     | map({canon: (.h | cname), n: (.h | hn), lines: (.lines | map(unesc("md")))})) as $ts
+  | (reduce $ts[] as $t ({}; ($t.canon | sub(",.*$"; "") | hn) as $a
+        | if ($t.canon | contains(",")) and $a != "" and ($ts | map(.n) | isin([$a]) | not) and (has($a) | not) then .[$a] = $t.n else . end)) as $alias
   | {ts: $ts,
-     known: ($ts | map(.n)),
+     alias: $alias,
+     known: (($ts | map(.n)) + ($alias | keys)),
      hints: (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])),
      canon: (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end))};
 
@@ -164,7 +169,7 @@ def parse_sections($desc; $m; $bold; $src):
   | map(
       (.lines | blanklines) as $rl
       | ($rl | map(unesc($src))) as $bl
-      | (if .h == null then null else (.h | hn) end) as $n
+      | (if .h == null then null else (.h | hn) as $n0 | ($m.alias[$n0] // $n0) end) as $n
       | ($n != null and ($n | isin($m.known))) as $k
       | (if $n == null then [] else ($m.hints[$n] // []) end) as $hs
       | {name: (if .h == null then "Preamble" elif $k then $m.canon[$n] else (.h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim) end),

@@ -130,7 +130,7 @@ mkdir "$SB/fakebin"; printf '#!/bin/sh\nexit 5\n' > "$SB/fakebin/awk"; chmod +x 
 OUT="$(PATH="$SB/fakebin:$PATH" "$TC" run PROJ-1 2>/dev/null)"; CODE=$?
 assert_eq "$CODE" "1" "a failing tool: exit"; assert_eq "$OUT" "" "a failing tool: no verdict"
 
-t "run: bold headings with the colon outside, numbered headings and code blocks, over REST and MCP"
+t "run: bold headings with the colon outside, numbered headings, code blocks and a leading-part heading, over REST and MCP"
 for v in rest mcp; do
   for f in bold-colon numbered fenced; do
     mkraw PROJ-1 $v "$F/$f.$v.txt" Bug; run "$TC" run PROJ-1
@@ -138,6 +138,11 @@ for v in rest mcp; do
   done
   mkraw PROJ-1 $v "$F/fenced-hidden.$v.txt" Bug; run "$TC" run PROJ-1
   assert_eq "$OUT" "PLAN warn 1 missing: Must still work" "fenced-hidden $v: a heading inside a code block is not a section"
+  mkraw PROJ-1 $v "$F/leading-part.$v.txt" Story; run "$TC" run PROJ-1
+  assert_eq "$OUT" "PLAN pass" "leading-part $v: What changes satisfies the either-or"
+  run "$TC" sections PROJ-1
+  assert_contains "$OUT" "What changes, per user type filled" "leading-part $v: sections names it by its canonical name"
+  assert_contains "$OUT" "other filled" "leading-part $v: a longer heading stays another section"
 done
 
 finish
