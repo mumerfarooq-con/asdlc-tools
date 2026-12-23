@@ -1783,6 +1783,7 @@ assert_contains "$pcm" "argument-hint: approve|replan|validate|skip <ID>" "plan.
 fm="$(sed -n '/^---$/,/^---$/p' "$P/commands/plan.md")"
 assert_not_contains "$fm" "plan-state.sh set" "plan.md does not pre-approve set (skip asks the human)"
 assert_contains "$fm" "plan-state.sh check:*" "plan.md pre-approves the read-only check"
+# remove in 1.20.0 (if a command ever runs stub itself; today only ticket-check.sh does)
 assert_eq "$(grep -l 'plan-state.sh \(un\)\?stub\( \|$\)' "$P"/commands/*.md 2>/dev/null | wc -l | tr -d ' ')" "0" "no command's text runs stub or unstub yet (Task 4 wires jira-run through ticket-check.sh, never directly)"
 t "M4b S2-c: no text says strict arrives in 1.20.0 once the plugin is at 1.20.0 or later"
 pv="$(jq -r .version "$P/.claude-plugin/plugin.json")"
@@ -1790,6 +1791,11 @@ pn="$(printf '%s' "$pv" | sed -E 's/[^0-9.].*$//' | awk -F. '{ printf "%d", $1 *
 late="arrives in 1.20"".0"   # spelled in two pieces so this file is not a hit itself
 hits="$(grep -rIl -F "$late" "$ROOT/plugins" "$ROOT/tests" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '/test-hygiene\.sh$' | sed "s|^$ROOT/||" | tr '\n' ' ' || true)"
 if [ "$pn" -ge 1020000 ]; then assert_eq "$hits" "" "at $pv no file still says \"$late\""; else ok; fi
+# Every wording that promises 1.20.0 uses the one phrase the tripwire above looks for: a new "until 1.20.0" or
+# "from 1.20.0" would slip past it. (Not CHANGELOG.md, which is history, and not the version numbers in .json.)
+nine="1.20"".0"
+odd="$(grep -rnI -F "$nine" "$ROOT/plugins" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '\.json:' | grep -v -F "$late" | sed "s|$ROOT/||" | cut -c1-160 || true)"
+if [ "$pn" -lt 1020000 ]; then assert_eq "$odd" "" "every mention of $nine in the shipped text says \"$late\""; else ok; fi
 
 t "M4b S2-2: ticket-check.sh keeps stubs and the state file; guard_plan lets only a real stub through; the state writer cleans up"
 tcs2="$P/jira/scripts/ticket-check.sh"; tcl2="$P/jira/scripts/ticket-lib.sh"; jcx2="$P/jira/scripts/jira-context.sh"
@@ -1799,6 +1805,7 @@ hdrall2="$(sed -n '1,/^set -euo/p' "$tcs2")"
 assert_contains "$hdrall2" "BLOCKED <KEY>, <KEY>" "the header lists the BLOCKED verdict"
 assert_contains "$hdrall2" "PLAN cleared | PLAN unblocked" "the header lists the stub-clearing verdicts"
 assert_contains "$(cat "$tcs2")" 'ps_call stub "$PLANF" blocked' "a blocked ticket gets its stub through plan-state.sh stub"
+# remove in 1.20.0 (strict writes needs-info stubs)
 assert_not_contains "$(grep -v '^#' "$tcs2")" "stub \"\$PLANF\" needs-info" "ticket-check.sh never writes a needs-info stub in 1.19.0"
 assert_contains "$(cat "$tcl2")" "rm -f \"\$dir\"/.ticket-check.json.tmp.*" "the state writer removes its own leftover temp files"
 assert_contains "$(cat "$tcl2")" 'mv "$tmp" "$f"' "the state is written by temp file and mv"
@@ -1806,6 +1813,7 @@ gp="$(sed -n '/^guard_plan() {/,/^}/p' "$jcx2")"
 assert_contains "$gp" '"$PS" stub-kind "plans/$1.plan.md"' "guard_plan asks plan-state.sh stub-kind (the is_stub shape)"
 assert_contains "$gp" "NEEDS_INFO|BLOCKED)" "guard_plan treats only those two states as stub candidates"
 assert_contains "$(sed -n '/^cmd_build() {/,/^}/p' "$jcx2")" 'if [ "$PLAN_WAS" = STALE ]; then mv -f' "build moves only a STALE plan to .prev"
+# remove in 1.20.0 (jira-run calls pending and moved)
 assert_eq "$(grep -c 'ticket-check.sh \(pending\|moved\)' "$P/commands/jira-run.md" | tr -d ' ')" "0" "jira-run does not call pending or moved yet (Task 4 / 1.20.0)"
 
 t "M4b S2-4: jira-run plans stubs again each run, reports them as waiting on the ticket, and never writes one itself"

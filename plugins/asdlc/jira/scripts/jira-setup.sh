@@ -274,7 +274,7 @@ do_check() {
     check_status STATUS_TESTING "$STATUS_TESTING" fail
     check_status STATUS_NEEDS_INFO "$STATUS_NEEDS_INFO" warn
     printf '%s\n' "$names" | grep -qxF "$STATUS_NEEDS_INFO" || \
-      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict (from 1.20.0) can move tickets there)"
+      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict (arrives in 1.20.0) can move tickets there)"
   else fail "Jira workflow statuses (HTTP $code)"; fi
   fi
 

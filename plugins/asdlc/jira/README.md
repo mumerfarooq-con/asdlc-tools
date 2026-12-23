@@ -255,8 +255,8 @@ what `jira-context.sh fetch` saved (over REST or MCP) and makes no call of its o
   section is reported under the full name. The parser, the template check and the tests read one list of section names.
 - **Warn mode.** `TICKET_CHECK_MODE=warn` (the default): the ticket is planned, and each gap becomes an open question in the
   plan (`context.md`'s `## Ticket check`; planner rule 13, critic check 12 flags a gap the plan drops). `strict` is accepted but
-  checked as warn until 1.20.0, with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet and no needs-info
-  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (until 1.20.0 strict is checked as warn, so a Needs-info ticket is listed and planned like any warn-mode ticket, behind human approval; nothing moves it).
+  checked as warn (strict arrives in 1.20.0), with a note on stderr; no ticket is moved to `STATUS_NEEDS_INFO` yet and no needs-info
+  stub is written. In strict mode `jira-mine.sh` already adds `STATUS_NEEDS_INFO` to its search (strict arrives in 1.20.0; until then it is checked as warn, so a Needs-info ticket is listed and planned like any warn-mode ticket, behind human approval; nothing moves it).
 - **What reaches the orchestrator.** `ticket-check.sh run <KEY>` prints one line: `PLAN pass`, `PLAN warn <n> missing: <names>`,
   `PLAN unblocked` or `PLAN cleared` (a stub was removed, see below), or `BLOCKED <KEY>, <KEY>` (do not plan). `sections <KEY>`
   prints one `<name> filled|empty` line per section: canonical template names, ticket keys and counts only, never a heading
@@ -303,10 +303,9 @@ A ticket that is blocked gets a stub, `plans/<KEY>.plan.md`, instead of a plan. 
 
 `plans/<KEY>/ticket-check.json` is written (atomically, never through a symbolic link) only when a stub is written or removed.
 It holds `{v, key, checked_at, mode, template, verdict, missing, not_sure, blockers, seen_comment_ids, comment, move}`:
-canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` and `move` stay `null` until
-1.20.0, which posts the questions comment and moves a ticket in Jira. `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
+canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` and `move` stay `null` (strict arrives in 1.20.0: it posts the questions comment and moves a ticket in Jira). `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
 line per state file whose move is not done and whose plan is not a stub, and `moved <KEY> <:todo|:needs-info>` records a move
-as done; both print nothing useful until 1.20.0 sets a move. A state file is the run's own record, not an approval.
+as done; both print nothing useful (a move is set by strict, which arrives in 1.20.0). A state file is the run's own record, not an approval.
 
 ## Transport
 Jira is reached two ways, chosen by `JIRA_TRANSPORT` in `.asdlc/jira.conf`:
@@ -946,7 +945,7 @@ confirm a merge or empty the review queue.
   If the ticket is already there it does nothing and exits 0, so a re-run doesn't fail.
 - `jira-notify.sh` — add `NOTIFY_ACCOUNT_IDS` as watchers + @mention comment.
 - `jira-sprints.sh` — list sprint IDs/names. `jira-people.sh` — list accountIds.
-- `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers (warn mode), prints a verdict word and canonical section names, never ticket text; `run` writes or removes a blocked stub and `plans/<KEY>/ticket-check.json`; `pending` and `moved` are inert until 1.20.0.
+- `ticket-check.sh` — `run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>`: checks a fetched ticket against the team's template and for unfinished blockers (warn mode), prints a verdict word and canonical section names, never ticket text; `run` writes or removes a blocked stub and `plans/<KEY>/ticket-check.json`; `pending` and `moved` are inert (strict, which sets a move, arrives in 1.20.0).
 - `jira-conf.sh` — print the resolved config. `jira-setup.sh` — `init | check | docs | templates`.
 
 The Jira search endpoint used is `/rest/api/2/search/jql` (`/rest/api/3/search` returns 410), and
@@ -992,7 +991,7 @@ What each script's exit code means (1.19.0). Common to nearly every script and n
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
 | `ticket-check.sh run <KEY>` | `0` printed `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked`, `PLAN cleared` or `BLOCKED <keys>`; `10` another session holds the plan's claim, nothing written; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
-| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none until 1.20.0); `2` usage |
+| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none: strict, which sets a move, arrives in 1.20.0); `2` usage |
 | `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |

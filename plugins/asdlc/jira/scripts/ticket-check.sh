@@ -7,7 +7,7 @@
 #   ticket-check.sh sections <KEY>   one "<canonical name|other|Preamble> filled|empty" line per section,
 #                                    then "missing: <names>|none" (for setup and the eval); read-only
 #   ticket-check.sh pending          one "<KEY> :todo|:needs-info" line per ticket whose move in Jira is not
-#                                    done and whose plan is no longer a stub (nothing until 1.20.0 sets a move)
+#                                    done and whose plan is no longer a stub (nothing yet: strict, which sets a move, arrives in 1.20.0)
 #   ticket-check.sh moved <KEY> <:todo|:needs-info>   record that the orchestrator made that move
 # Verdict lines of run (the first word is the verdict; the rest is template vocabulary):
 #   PLAN pass                        the ticket follows the template; plan it
@@ -15,7 +15,7 @@
 #   PLAN cleared | PLAN unblocked    a stub was removed (plans/<KEY>/last-stub.md); plan it
 #   BLOCKED <KEY>, <KEY>             an unfinished ticket blocks it: a "blocked" stub is kept, do not plan
 # Warn mode (TICKET_CHECK_MODE=warn, the default): every gap goes to the planner, which turns it into an
-# open question (context.md's "Ticket check"). TICKET_CHECK_MODE=strict is checked as warn until 1.20.0
+# open question (context.md's "Ticket check"). TICKET_CHECK_MODE=strict is checked as warn (it arrives in 1.20.0)
 # and says so on stderr ("warn: strict arrives in 1.20.0; checked as warn"): no needs-info stub, no Jira write.
 # The blocker check applies in both modes: a link of a LINK_BLOCKER_TYPES type with an inwardIssue whose
 # status category is not done blocks. A link with no category is read once over REST when a Jira login is

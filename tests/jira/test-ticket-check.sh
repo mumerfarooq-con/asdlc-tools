@@ -193,6 +193,7 @@ for m in warn strict; do
   sandbox TICKET_CHECK_MODE=$m
   mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; run "$TC" run PROJ-1
   assert_contains "$OUT" "PLAN warn 3 missing" "$m: gaps, not blocked: planned with open questions"
+  # remove in 1.20.0 (strict writes a needs-info stub for gaps)
   assert_eq "$(st PROJ-1)" "MISSING" "$m: no stub for gaps (strict arrives in 1.20.0)"
   [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "$m: a warn verdict wrote a state file"
   addlink PROJ-1 Blocks in PROJ-9 new; run "$TC" run PROJ-1
