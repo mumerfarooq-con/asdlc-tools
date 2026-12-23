@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The ticket check's state file, plans/<KEY>/ticket-check.json (M4b). Sourced by ticket-check.sh; not meant to
-# be run on its own. It sets no shell options, reads no config and only returns (no exit). It was part of
+# be run on its own. It sets no shell options, reads no config file (the questions body reads PIPELINE_COMMENT_MARKER from the environment) and only returns (no exit). It was part of
 # ticket-lib.sh (the template parser) until a later groundwork change split the two. Offline; bash 3.2 and jq 1.6 to 1.8.
 #
 # Functions:
@@ -15,8 +15,29 @@
 #                                         names only, never ticket text:
 #     {v:1, key, checked_at, mode, template, verdict, missing:[canonical names], not_sure, blockers:[keys],
 #      seen_comment_ids:[ids], comment:{tag, id, posted_at}|null, move:{want:"needs-info"|"todo", done}|null}
-#   tc_record_move <KEY> <todo|needs-info>   sets move.done to true when the stored move wants that target
-#                                         (no state or another target: nothing changes); returns 2 on a symlink
+#   tc_record_move <KEY> <todo|needs-info> [done]   sets move.done to true when the stored move wants that target
+#                                         (no state or another target: nothing changes); returns 2 on a symlink.
+#                                         The optional third word is the plan's spelling, "done"; it changes nothing
+#   tc_record_comment <KEY> <tag> <id|unknown>   stores comment:{tag, id, posted_at}. tag is 8 lowercase hex; id is
+#                                         digits or "unknown" (a post whose id was not kept: the tag scan still finds
+#                                         it). Returns 2 for a bad tag or id, or a symlink
+#
+# The questions comment (strict mode; M4b S3). It lives here, not in ticket-lib.sh, because it is built from the
+# state file's missing list and records into it; the parser library stays free of state.
+#   tc_questions_tag <name>...            prints the first 8 hex of the sha256 of the names sorted (LC_ALL=C), one
+#                                         per element, joined by ","; returns 2 with no names
+#   tc_questions_adf <KEY>                prints the questions comment as compact ADF JSON, from the state's
+#                                         `missing` and `template` only (no ticket text). Needs
+#                                         PIPELINE_COMMENT_MARKER (one non-blank line). Returns 1: no readable
+#                                         state, or no marker; 2: nothing missing, or a template that is not
+#                                         bug|feature. Body: paragraph "<marker> This ticket is missing parts of
+#                                         the team's <bug|feature> template. Please add them to the description,
+#                                         or answer here:", a bullet list "<Section>: <fixed question>", and a
+#                                         last paragraph "asdlc-check: <tag>". No mention, no watcher.
+#   tc_find_tag <rawdir> <tag>            prints the id of the first fetched comment (rawdir/comments-*.json) with a
+#                                         line "asdlc-check: <tag>" (a string body, or an ADF body's paragraphs),
+#                                         or nothing. Returns 0 whether or not found; 2 for a bad tag or unreadable
+#                                         comment pages. A comment of any author counts: the tag is the proof
 
 # --- the state file: plans/<KEY>/ticket-check.json ------------------------------
 
@@ -47,4 +68,61 @@ tc_record_move() {  # <KEY> <todo|needs-info>
   old="$(tc_state_read "$1")" || return 0
   printf '%s' "$old" | jq -e --arg t "$2" '.move | type == "object" and .want == $t' >/dev/null 2>&1 || return 0
   tc_state_write "$1" "$(printf '%s' "$old" | jq -c --arg t "$2" '{move:{want:$t, done:true}}')"
+}
+
+tc_record_comment() {  # <KEY> <tag> <id|unknown>
+  printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || { echo "ticket state: a comment tag is 8 hex characters" >&2; return 2; }
+  printf '%s' "$3" | grep -Eq '^([0-9]+|unknown)$' || { echo "ticket state: a comment id is digits or unknown" >&2; return 2; }
+  tc_state_write "$1" "$(jq -nc --arg t "$2" --arg i "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{comment:{tag:$t, id:$i, posted_at:$at}}')"
+}
+
+# --- the questions comment --------------------------------------------------------
+
+# One fixed question per required section (and the either-or pair, under its joined name), "name|question".
+# test-ticket-check.sh pins it to TICKET_SECTIONS_* so a new required section cannot lack one.
+TC_QUESTIONS="What's wrong|what is going wrong, and where do you see it?
+What should happen|what should the user see instead?
+How to reproduce|which steps, as which user, in which environment?
+Must still work|what works today and must not break? \"Not sure\" is a fine answer.
+Goal|what problem are we solving, and why?
+What changes, per user type / Examples|either a per-user-type table, or examples of done, including one that must NOT change."
+
+tc_questions_tag() {  # <name>...
+  [ "$#" -gt 0 ] || return 2
+  printf '%s\n' "$@" | LC_ALL=C sort | awk '{ printf "%s%s", (n++ ? "," : ""), $0 }' \
+    | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -c1-8
+}
+
+tc_questions_adf() {  # <KEY>
+  local st marker="${PIPELINE_COMMENT_MARKER-}" kind
+  st="$(tc_state_read "$1")" || return 1
+  case "$marker" in ''|*$'\n'*) echo "ticket state: PIPELINE_COMMENT_MARKER must be one non-blank line" >&2; return 1 ;; esac
+  [ -n "$(printf '%s' "$marker" | tr -d '[:space:]')" ] || { echo "ticket state: PIPELINE_COMMENT_MARKER must be one non-blank line" >&2; return 1; }
+  kind="$(printf '%s' "$st" | jq -r '.template // ""')"
+  case "$kind" in bug|feature) ;; *) return 2 ;; esac
+  printf '%s' "$st" | jq -e '(.missing | type == "array") and (.missing | length > 0) and all(.missing[]; type == "string")' >/dev/null 2>&1 || return 2
+  local names tag
+  names=()
+  while IFS= read -r n; do names+=("$n"); done < <(printf '%s' "$st" | jq -r '.missing[]')
+  tag="$(tc_questions_tag "${names[@]}")" || return 2
+  printf '%s' "$st" | jq -c --arg marker "$marker" --arg kind "$kind" --arg tag "$tag" --arg q "$TC_QUESTIONS" '
+    ($q | split("\n") | map(index("|") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries) as $qs
+    | def p($t): {type: "paragraph", content: [{type: "text", text: $t}]};
+    {version: 1, type: "doc", content: [
+      p($marker + " This ticket is missing parts of the team\u0027s " + $kind + " template. Please add them to the description, or answer here:"),
+      {type: "bulletList", content: [.missing[] | {type: "listItem", content: [p(. + ": " + ($qs[.] // "please add this section."))]}]},
+      p("asdlc-check: " + $tag)]}'
+}
+
+tc_find_tag() {  # <rawdir> <tag>
+  local files=("$1"/comments-*.json)
+  printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
+  [ -e "${files[0]}" ] || return 2
+  jq -rs --arg want "asdlc-check: $2" '
+    def lines: if type == "string" then split("\n")
+      elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
+      else [] end;
+    [.[] | (.comments | if type == "array" then .[] else empty end)
+     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(.body | lines | .[]; gsub("\\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "") == $want))
+     | .id | tostring] | first // empty' "${files[@]}" 2>/dev/null || return 2
 }

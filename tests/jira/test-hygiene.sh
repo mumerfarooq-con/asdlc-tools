@@ -1671,7 +1671,7 @@ assert_not_contains "$(head -n1 "$tsl")" "#!" "ticket-state-lib.sh is sourced, n
 assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$tsl")" "0" "ticket-state-lib.sh sets no shell options"
 bash -n "$tsl" && ok || nok "ticket-state-lib.sh syntax"
 assert_eq "$(grep -c '^tc_' "$P/jira/scripts/ticket-lib.sh" | tr -d ' ')" "0" "ticket-lib.sh (the parser) holds no tc_* state function"
-assert_eq "$(grep -c '^tc_[a-z_]*() ' "$tsl" | tr -d ' ')" "3" "ticket-state-lib.sh holds the three tc_* functions"
+assert_eq "$(grep -c '^tc_[a-z_]*() ' "$tsl" | tr -d ' ')" "7" "ticket-state-lib.sh holds the seven tc_* functions (state, move, comment, questions tag, body, tag scan)"
 assert_contains "$(cat "$P/jira/scripts/ticket-check.sh")" '. "$(dirname "$0")/ticket-state-lib.sh"' "ticket-check.sh sources ticket-state-lib.sh"
 for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
 assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
