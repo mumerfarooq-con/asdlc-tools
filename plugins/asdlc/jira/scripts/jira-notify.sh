@@ -76,6 +76,9 @@ fi
 
 # The questions comment: no account ids, no watcher.
 if [ "$MODE" = questions ] || [ "$MODE" = qadf ]; then
+  # Only while the ticket-check verdict is needs-info: after an answer the stored list is stale, and posting it would ask again.
+  [ "$(tc_state_read "$KEY" 2>/dev/null | jq -r '.verdict // ""' 2>/dev/null)" = needs-info ] ||
+    { echo "no questions to post for $KEY: the ticket-check verdict is not needs-info" >&2; exit 2; }
   qdoc="$(tc_questions_adf "$KEY")" || { echo "no questions to post for $KEY (no ticket-check state, nothing missing, or a template that is not bug or feature)" >&2; exit 2; }
   qtag="$(tc_state_read "$KEY" | jq -r '.missing | join("\n")' | { names=(); while IFS= read -r n; do names+=("$n"); done; tc_questions_tag "${names[@]}"; })" || exit 2
   qold="$(tc_state_read "$KEY" | jq -r --arg t "$qtag" 'select(.comment.tag == $t) | .comment.id // empty')"

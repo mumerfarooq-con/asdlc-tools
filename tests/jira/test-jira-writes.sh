@@ -525,6 +525,18 @@ sandbox; use_fixtures basic; qstate
 run env -u ASDLC_FIXTURES -u JIRA_EMAIL -u JIRA_TOKEN "$S/jira-notify.sh" --questions PROJ-1
 assert_eq "$CODE" "1" "no Jira login: a setup problem (exit 1)"; assert_not_contains "$OUT" "COMMENT" "not posted"
 
+t "notify --questions / --questions-adf refuse (exit 2, nothing posted) unless the state's verdict is needs-info"
+sandbox; use_fixtures basic
+for v in '"verdict":"plan"' '"verdict":null' '"verdict":"blocked"'; do
+  qstate "{\"mode\":\"strict\",\"template\":\"bug\",$v,\"missing\":[\"What should happen\"]}"
+  for m in --questions --questions-adf; do
+    run "$S/jira-notify.sh" $m PROJ-1; assert_eq "$CODE" "2" "$m with $v"; assert_eq "$(posts)" "[]" "no POST ($m, $v)"
+    assert_contains "$ERR" "verdict is not needs-info" "says why ($m, $v)"
+  done
+done
+assert_eq "$(ls -A plans/PROJ-1/.mcp 2>/dev/null)" "" "no MCP request was opened"
+qstate; run "$S/jira-notify.sh" --questions PROJ-1; assert_eq "$CODE" "0" "a needs-info verdict posts"
+
 t "notify --questions-adf (MCP): the request carries questions_tag, the body is on stdout, no REST, no watcher"
 sandbox; use_fixtures basic; qstate
 run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_eq "$CODE" "0" "exit (NOTIFY_ACCOUNT_IDS is not set)"; QADF="$OUT"
