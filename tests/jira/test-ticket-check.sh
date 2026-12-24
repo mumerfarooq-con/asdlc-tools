@@ -656,11 +656,11 @@ assert_eq "$(st PROJ-1)" "NEEDS_INFO" "the stub is written"
 assert_eq "$(jq -c '[.verdict, .resume, .comment.id, .move]' "$SB/plans/PROJ-1/ticket-check.json")" '["needs-info",null,"4242",{"want":"needs-info","done":true}]' "state"
 run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same" "and quiet"
 
-t "strict: strict -> warn -> strict keeps an answered ticket pending; a cleared one stays cleared; an unblocked answer is not asked again"
+t "strict: strict -> warn -> strict: warn expires the saved answer, so the ticket is checked again; a cleared one stays cleared; an unblocked answer is not asked again"
 strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; run "$TC" run PROJ-1; jset PROJ-1 '.fields.status = {name: "To Do"}'; run "$TC" run PROJ-1
 conf_set TICKET_CHECK_MODE warn; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN warn 3 missing: $NAMES3" "warn: gaps go to the planner"
-assert_eq "$(jq -r .verdict "$SB/plans/PROJ-1/ticket-check.json")" "answered" "warn writes nothing"
-conf_set TICKET_CHECK_MODE strict; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "back in strict: pending, not new"
+assert_eq "$(jq -c '[.verdict, .resume]' "$SB/plans/PROJ-1/ticket-check.json")" "[null,null]" "warn: the ticket left strict, so the saved answer expires (the only write of a warn run)"
+conf_set TICKET_CHECK_MODE strict; run "$TC" run PROJ-1; assert_contains "$OUT" "NEEDS_INFO new $NAMES3" "back in strict: checked again, not resumed"
 strictbare rest; run "$TC" run PROJ-1; conf_set TICKET_CHECK_MODE warn; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN cleared" "warn clears the stub"
 conf_set TICKET_CHECK_MODE strict; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN cleared" "strict again, no plan: cleared, not NEEDS_INFO new"
 strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; jset PROJ-1 '.fields.status = {name: "To Do"}'
@@ -668,6 +668,27 @@ addlink PROJ-1 Blocks in PROJ-9 new; run "$TC" run PROJ-1; assert_contains "$OUT
 mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; jset PROJ-1 '.fields.status = {name: "To Do"}'; comments PROJ-1 '[{"id":"9","body":"answer"}]'
 run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN unblocked" "the blocker is gone: planned, not asked again"
 run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "and then the answer row"
+
+t "strict: a cleared ticket whose gaps changed before its plan was written is checked again, not resumed"
+strictbare rest; run "$TC" run PROJ-1; run "$TC" moved PROJ-1 :needs-info
+mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; jset PROJ-1 '.fields.status = {name: "Needs info"}'; run "$TC" run PROJ-1
+assert_eq "$OUT" "PLAN cleared
+NEXT transition :todo" "set up: cleared, no plan written"
+run "$TC" moved PROJ-1 :todo; jset PROJ-1 '.fields.status = {name: "To Do"}'
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN pass" "still complete: a pass"
+mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; jset PROJ-1 '.fields.status = {name: "To Do"}'
+run "$TC" run PROJ-1; assert_contains "$OUT" "NEEDS_INFO new $NAMES3" "it lost sections since: asked, not planned with no question"
+assert_eq "$(st PROJ-1)" "NEEDS_INFO" "a needs-info stub"
+
+t "strict: the saved answer expires once a plan exists; a re-planned ticket is asked again"
+strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; jset PROJ-1 '.fields.status = {name: "Needs info"}'
+run "$TC" run PROJ-1; run "$TC" moved PROJ-1 :todo; jset PROJ-1 '.fields.status = {name: "To Do"}'
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "set up: resumed while no plan exists"
+printf '# PROJ-1: plan\n\n## Changes\n### Task 1\n1. do it\n' > "$(planf PROJ-1)"; "$PSH" stamp "$(planf PROJ-1)" >/dev/null
+run "$TC" run PROJ-1
+assert_eq "$(jq -c '[.verdict, .resume]' "$SB/plans/PROJ-1/ticket-check.json")" "[null,null]" "a plan exists: the saved answer is gone"
+rm -f "$(planf PROJ-1)"
+run "$TC" run PROJ-1; assert_contains "$OUT" "NEEDS_INFO new $NAMES3" "the plan was removed (re-plan): the questions are asked, not skipped"
 
 t "the README's strict re-run table: every row it lists is produced by some test above"
 README="$S/../README.md"

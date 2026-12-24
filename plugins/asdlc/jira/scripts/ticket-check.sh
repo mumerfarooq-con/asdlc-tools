@@ -31,9 +31,10 @@
 #   next run: with no plan and no stub, and the state's last verdict (or "resume") answered or cleared, it prints
 #   the same PLAN row again (PLAN answered <n> missing, <m> new comments; m counts only comments newer than the
 #   recorded ones) with no stub, no questions and no move to Needs info; NEXT transition :todo only while that move
-#   is pending. A new human comment or a changed description changes nothing else. A human who moved the ticket
-#   back to STATUS_NEEDS_INFO by hand (no :todo move pending) makes it a new ticket again: NEEDS_INFO new, no
-#   second comment (its tag is recorded). Warn mode writes nothing here, so strict -> warn -> strict keeps it.
+#   is pending. A new human comment or a changed description changes nothing else (a cleared ticket whose gaps
+#   changed is checked again). A human who moved the ticket back to STATUS_NEEDS_INFO by hand (no :todo move
+#   pending) makes it a new ticket again: NEEDS_INFO new, no second comment (its tag is recorded). The saved answer
+#   expires (resume and verdict cleared) once a plan exists or a run is not in strict mode.
 #   NEXT comment                     the questions comment is not posted yet (not found by its tag either)
 #   NEXT transition :needs-info      the ticket is not in STATUS_NEEDS_INFO in Jira yet. It is printed ONLY when the
 #                                    questions comment is posted (recorded in the state) or found by its tag, never
@@ -266,7 +267,17 @@ case "$SUB" in
       tc_record_move "$KEY" "$MOVE_WANT" done || die2 "could not write plans/$KEY/ticket-check.json (not a plain file)"
       MOVE_WANT=""
     fi
+    # "answered"/"cleared" is remembered (resume, else the last verdict) for a ticket whose plan was never written.
+    # It expires once a plan exists or the ticket is not in strict mode any more (one best-effort write, never under
+    # another session's claim), so a re-planned or re-opened ticket is checked again.
     RESUME_KIND="$(printf '%s' "$STATE" | jq -r '(.resume // .verdict) | if . == "answered" or . == "cleared" then . else "" end')"
+    if [ -n "$RESUME_KIND" ] && { [ "$STRICT" = 0 ] || { [ -e "$PLANF" ] && [ -z "$STUBKIND" ]; }; }; then
+      case "$("$PS" claimed "$PLANF" 2>/dev/null || true)" in
+        live*|other-host*) ;;
+        *) tc_state_write "$KEY" '{"resume":null,"verdict":null}' >/dev/null 2>&1 || true
+           RESUME_KIND=""; STATE="$(tc_state_read "$KEY" || true)"; [ -n "$STATE" ] || STATE='{}' ;;
+      esac
+    fi
     ST_NI=0; [ "$(printf '%s' "$STATE" | jq -r '.move | if type == "object" and .want == "needs-info" then "y" else "n" end')" != y ] || ST_NI=1
 
     # The human comments of the fetch (ids), read once and only when a row needs them; before any write, so an
@@ -288,7 +299,8 @@ case "$SUB" in
         # :todo move left to make) is asking again: that is new (HANDMOVE).
         PEND="$RESUME_KIND"
         if [ -n "$PEND" ] && { [ ! -e "$PLANF" ] || [ "$STUBKIND" = blocked ]; }; then
-          if [ -z "$STUBKIND" ] && [ "$MOVE_WANT" != todo ] && status_is needs-info; then PEND=""; HANDMOVE=1; fi
+          if [ "$PEND" = cleared ] && [ "$LISTSAME" = 0 ]; then PEND=""   # a cleared ticket whose gaps changed is checked again
+          elif [ -z "$STUBKIND" ] && [ "$MOVE_WANT" != todo ] && status_is needs-info; then PEND=""; HANDMOVE=1; fi
         else PEND=""; fi
       fi
     fi
