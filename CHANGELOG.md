@@ -4,6 +4,28 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.20.1] - 2026-12-24
+
+Follow-ups from the 1.20.0 review: the strict ticket check is driven by one decision table, the questions tag can no longer be forged by a plain comment, and stale moves back to To Do stay dropped.
+
+### Changed
+
+- **`ticket-check.sh run` is decided by one table** (`tc_decide`) and one state-patch builder, replacing a dozen flags and five separate state writes. The README re-run table names its rows, and a test checks that each one is produced.
+- **`seen_ids` and `tc_find_tag` share one comment-reading rule** in `ticket-state-lib.sh`; the questions' either-or key comes from the one section list.
+- **The foreground-agent rule** ("start every agent with `run_in_background: false`") is stated once in the new `docs/foreground-agents.md`; the four commands and docs that repeated it point to it.
+- `jira-notify.sh` takes the questions tag from the comment `tc_questions_adf` builds instead of working it out a second time.
+
+### Fixed
+
+- **A forged tag line no longer suppresses the questions.** `tc_find_tag` accepts an `asdlc-check:` line only in a comment that starts with `PIPELINE_COMMENT_MARKER`, or in the comment whose id was recorded.
+- **`jira-notify.sh --questions` / `--questions-adf` refuse (exit 2, nothing posted) unless the ticket-check verdict is needs-info**, so a stray call after an answer cannot post stale questions.
+- **`ticket-check.sh pending` skips plans that were already built or reset** (an edited plan only while still approved or pending), keeps a stale plan's move, and drops the move when the saved fetch shows a status other than Needs info.
+- A cleared ticket whose gaps changed is checked as new, not resumed; the saved answer (`resume`) expires once a plan exists or a run is not strict.
+- `PLAN unblocked` prints a still-pending `NEXT transition :todo`.
+- The comments are read before a blocked stub is written, so an unreadable thread writes nothing.
+- The section parser: an empty `Examples` heading before a filled `Acceptance criteria` no longer leaves the either-or section missing.
+- Removed the fulfilled 1.20.0 version tripwires from the hygiene tests; reworded internal plan ids in shipped script comments.
+
 ## [1.20.0] - 2026-12-24
 
 Strict mode: an incomplete ticket is asked about instead of planned. Set `TICKET_CHECK_MODE=strict` to turn it on; warn projects change nothing.

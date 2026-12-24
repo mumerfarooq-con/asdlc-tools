@@ -326,15 +326,17 @@ planned. The check itself only prints a verdict and `NEXT` lines; the orchestrat
   saving cannot post twice. Before it asks for a comment, the check also scans the fetched comments for the current tag line
   and records a match as posted (the state file is lost, or the crash came before the record). A repeat prints
   `ALREADY_POSTED <id>`, exit 0, and posts nothing. If the REST post gets no answer (HTTP 000), the comment may have been
-  posted: the next run finds it by its tag, and nobody should post it again by hand. Any Jira user can suppress one questions comment by
-  posting the tag line themselves; that is the same trust as the marker. A changed missing list makes a new tag and so one new comment.
+  posted: the next run finds it by its tag, and nobody should post it again by hand. A tag line counts only in a comment that starts
+  with the pipeline marker, or in the comment whose id was recorded, so a plain user comment cannot suppress the questions;
+  a user who copies the marker too still can (the same trust as the marker). A changed missing list makes a new tag and so one new comment.
 - **A move is pending until Jira shows it.** The state file holds `move: {want, done}`. Each run compares the fetched status
   with the pending target and records `done` when they match; until then it prints `NEXT transition` again (the move
   to Needs info only once the tag is posted). `ticket-check.sh moved <KEY> <:todo|:needs-info>` records a move the orchestrator
   made (a false claim is corrected at the next re-check, which reads the real status). `ticket-check.sh pending` lists
   `<KEY> :todo` for every undone move back to To Do (a cleared or answered ticket whose move failed) whose plan is still before the
-  build (no plan yet, or pending, edited, runnable); Phase B starts by retrying them. A plan that is a stub prints nothing, and a plan
-  that is executing, waiting, done, failed, skipped or stale prints nothing and its stale move is dropped from the state, so a built
+  build (no plan yet, or pending, runnable, stale, or edited while its status is still approved or pending) and whose saved fetch
+  does not show a status other than Needs info; Phase B starts by retrying them. A plan that is a stub prints nothing, and a plan
+  that is executing, waiting, done, failed or skipped, or a ticket Jira already shows outside Needs info, prints nothing and its stale move is dropped from the state, so a built
   ticket is never sent back to To Do. `:needs-info` is never printed by `pending`: that move waits for the comment and only `run` asks for it.
 - **Answers.** A human comment, one that does not start with the marker and holds no `asdlc-check:` line, that the state
   has not seen counts as an answer. Automation comments (a merge bot, a workflow rule) must start with the marker, or they count as answers.
@@ -358,7 +360,8 @@ lines come from it); `test-ticket-check.sh` fails when a row listed here is prod
 An answered or cleared ticket whose plan is never written (the planner failed or the run was interrupted) is not a new ticket at the
 next run: it is planned again, never stubbed, asked again or moved back to Needs info, and its answering comments stay counted as
 answers. A later human comment adds to the count, a changed description changes nothing (the planner reads the new text), and
-`strict -> warn -> strict` keeps it: warn mode writes nothing here. A needs-info stub is also written again, as a new ticket, after a
+the saved answer expires once a plan exists or a run is not strict (so `strict -> warn -> strict` asks again), and a cleared
+ticket whose gaps changed is checked as new. A needs-info stub is also written again, as a new ticket, after a
 hand move back to Needs info. The state file keeps this in `resume: answered|cleared` (an older state without it falls back to `verdict`).
 
 `NEXT transition :needs-info` is printed only once the tag is posted or found; with the comment unposted only `NEXT comment` is

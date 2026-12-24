@@ -320,8 +320,8 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
   - `mcp`: do the "Search" of "Jira over MCP", with this selection.
 - Pending moves first (strict mode leaves some: a cleared or answered ticket whose move back to To Do did not happen): run
   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending`. It prints one line `<KEY> :todo` per undone move back to To Do whose
-  plan is still before the build (no plan yet, or pending, edited, runnable); a plan that is a stub, or is already being built or
-  done, prints nothing (a move to Needs info is never pending: it waits for the questions comment and step 1b asks for it); no output =
+  plan is still before the build (no plan yet, or pending, runnable, stale, or edited while approved or pending) and whose ticket
+  Jira does not already show outside Needs info; a plan that is a stub, or is already being built or done, prints nothing (a move to Needs info is never pending: it waits for the questions comment and step 1b asks for it); no output =
   nothing to do. With `--key K`, handle only K's line. For each line: claim the key
   (`plan-state.sh claim ./plans/<KEY>.plan.md plan`; exit 10 or 2 → skip it, say "<KEY>: claimed by <label>" for 10), do the
   transition of step 1b.2 below with that target, run `ticket-check.sh moved <KEY> <target>` on success, release the claim
