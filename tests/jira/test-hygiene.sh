@@ -2000,4 +2000,13 @@ for f in plugins/asdlc/jira/scripts/lib.sh plugins/asdlc/scripts/impact-scan.sh 
   assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$ROOT/$f" || true)" "" "$f names no plan id"
 done
 
+t "M5 S1-3: the Topics line is in the template, the planner rule and the critic check agree, and the hint rule is defined once"
+tp="$(sed -n '/^## Risk/,/^## Open questions/p' "$P/templates/plan.md")"
+assert_contains "$(printf '%s\n' "$tp" | sed -n '2p')" 'Topics: <the sensitive topics this change touches' "template: Topics is the first Risk line"
+assert_contains "$(cat "$P/agents/prd-planner.md")" 'the first line is `Topics: <words>`' "planner rule 14"
+assert_contains "$(cat "$P/agents/prd-planner.md")" "Sensitive topics:" "rule 14 names the header line"
+assert_contains "$(cat "$P/agents/plan-critic.md")" 'Risk'"'"'s `Topics:` line names every topic impact.md marks' "critic check 13"
+assert_eq "$(grep -rlE 'function (ishint|isph)\(' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||")" "scripts/plan-lib.sh" "ishint is the only hint definition"
+assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$P/scripts/plan-lib.sh" "$P/templates/plan.md" "$P/agents/prd-planner.md" "$P/agents/plan-critic.md" || true)" "" "no private plan ids"
+
 finish

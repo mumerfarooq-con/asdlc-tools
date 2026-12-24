@@ -491,6 +491,7 @@ Files: api/export.py
 - test_export covers the flag
 
 ## Risk
+Topics: none
 - low
 
 ## Open questions
@@ -1227,5 +1228,33 @@ sandbox; mkdir plans; run "$PS" stub C1 needs-info "x"; cp plans/C1.plan.md "$SB
 run "$PS" unstub C1; assert_eq "$CODE" "0" "unclaimed unstub works"; run "$PS" stub C1 needs-info "x"
 assert_contains "$(sed -n '1,/^set -euo/p' "$PS")" "replan, stub and unstub = 10 when" "the header names them as claim-guarded writers"
 
+t "one hint rule: a line that is wholly <...>, or Key: <...>, is a hint; other lines with <...> are content"
+. "$SHARED/plan-lib.sh"
+for h in '<x>' '- <x>' '  * <x>' 'Topics: <x>' '- Example: <x>' 'Topics: <the topics, or "none">'; do
+  if ishint "$h"; then ok; else nok "should be a hint: $h"; fi
+done
+for h in 'Topics: none' 'Note: see <x> below' '<x> and text' 'plain' 'Topics:' 'a_b: <x>' '- Topics: voucher <x>'; do
+  if ishint "$h"; then nok "should not be a hint: $h"; else ok; fi
+done
+assert_eq "$(grep -rlE 'function (ishint|isph)\(' "$ROOT/plugins/asdlc/scripts" "$ROOT/plugins/asdlc/jira/scripts" | sed "s|^$ROOT/plugins/asdlc/||" | tr '\n' ' ')" "scripts/plan-lib.sh " "one hint definition"
+
+t "validate: no filled Topics line in Risk warns and stays VALID; a filled line does not warn; an unfilled hint line counts as none"
+sandbox; mkdir plans
+vbody None | sed '/^Topics: none$/d' > plans/V.plan.md
+run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "no Topics line: valid"
+assert_contains "$ERR" 'warn: Risk has no "Topics:" line' "warns"
+vbody None | sed 's/^Topics: none$/Topics: <fill me>/' > plans/V.plan.md
+run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "hint Topics line: valid"; assert_contains "$ERR" 'Risk has no "Topics:" line' "hint line warns"
+vbody None | sed 's/^Topics: none$/- Topics: payment, access/' > plans/V.plan.md
+run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "filled: valid"; assert_eq "$ERR" "" "filled: no warning"
+vbody None | sed '/^Topics: none$/d' | sed 's/^- low$/Topics: <x>/' > plans/V.plan.md
+run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "Risk with only a hint: valid"; assert_contains "$ERR" 'Risk has no "Topics:" line' "only a hint warns"
+
+t "a plan approved before the Topics line stays RUNNABLE and VALID (the warning changes no hash)"
+sandbox; mkdir plans
+vbody None | sed '/^Topics: none$/d' > plans/V.plan.md
+"$PS" stamp plans/V.plan.md >/dev/null; approve plans/V.plan.md
+run "$PS" check plans/V.plan.md; assert_eq "$OUT/$CODE" "RUNNABLE/0" "runnable"
+run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "valid"
 
 finish

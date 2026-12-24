@@ -51,6 +51,7 @@
 <Tests to add or run for the whole plan; they must cover every "Must still work" item.>
 
 ## Risk
+Topics: <the sensitive topics this change touches, from impact.md's [topic: …] marks, or "none">
 <What could go wrong. If a value grants or denies access, say so here and keep display separate from access.>
 
 ## Open questions

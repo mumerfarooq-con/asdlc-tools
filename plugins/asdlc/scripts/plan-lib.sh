@@ -293,18 +293,31 @@ restore_approved() {
 REQUIRED_SECTIONS='Goal|Context used|What else uses this|Must still work|Changes|Tests|Risk|Open questions|Critic notes'
 NONEMPTY_SECTIONS='Goal|Must still work|Changes|Tests'
 
+# The one hint rule. A hint line is empty content: after an optional bullet it is wholly <...>, or
+# "Key: <...>" with a key of 1 to 30 letters and spaces. Anything else is content ("Note: see <x>
+# below" and "<x> and text" are not hints). ISHINT_AWK is the awk function, for programs that read
+# plan text (prepend it to the program: awk "$ISHINT_AWK"'...'); ishint <line> is the same rule from
+# bash (status 0 for a hint). No other file defines a hint.
+ISHINT_AWK='
+function ishint(s,   p, k, r) {
+  sub(/^[ \t]*([-*][ \t]+)?/, "", s); sub(/[ \t\r]+$/, "", s)
+  if (s ~ /^<.*>$/) return 1
+  p = index(s, ":"); if (p < 2) return 0
+  k = substr(s, 1, p - 1); r = substr(s, p + 1); sub(/^[ \t]+/, "", r)
+  return (k ~ /^[A-Za-z ]+$/ && length(k) <= 30 && r ~ /^<.*>$/) ? 1 : 0
+}'
+ishint() { printf '%s\n' "$1" | LC_ALL=C awk "$ISHINT_AWK"'{ exit !ishint($0) }'; }
+
 # Table rows: "\|" is cell text. In Critic notes a row whose cell count differs from the header is a
 # problem (fail closed), and severity "blocker" matches case- and markup-insensitively.
 # Checks the approved part on stdin. $1 = 1 if ./plans/<ID>/impact.md exists. One stderr line per
 # problem, each starting with the section name; "warn:" lines are not problems. Exit 1 if any.
 validate_part() {
-  awk -v req="$REQUIRED_SECTIONS" -v ne="$NONEMPTY_SECTIONS" -v has_impact="$1" '
+  awk -v req="$REQUIRED_SECTIONS" -v ne="$NONEMPTY_SECTIONS" -v has_impact="$1" "$ISHINT_AWK"'
     function trim(s) { gsub(/^[ \t\r]+/, "", s); gsub(/[ \t\r]+$/, "", s); return s }
     function problem(sec, msg) { print sec ": " msg > "/dev/stderr"; bad++ }
     # severity / response text without markup: no * _ `, trimmed, lower-case
     function norm(s) { gsub(/[*_`]/, "", s); return tolower(trim(s)) }
-    # a hint line: the whole line is <...> text, optionally bulleted
-    function isph(s) { return s ~ /^[ \t]*([-*][ \t]+)?<.*>[ \t\r]*$/ }
     BEGIN {
       PH = "\001"
       nreq = split(req, R, "|")
@@ -373,8 +386,9 @@ validate_part() {
         next
       }
       tbl = 0
-      if (isph(line)) next
+      if (ishint(line)) next
       content[cur]++
+      if (cur == "risk") { t = line; sub(/^[ \t]*([-*][ \t]+)?/, "", t); if (tolower(t) ~ /^topics:[ \t]*[^ \t\r]/) topics = 1 }
       if (cur == "what else uses this" && index(tolower(line), "no other uses found")) noother = 1
       if (cur == "changes" && tolower(line) ~ /^###[ \t]+task[ \t]+[0-9]+/) task = 1
       if (cur == "open questions") {
@@ -399,6 +413,7 @@ validate_part() {
         else if (has_impact != 1) problem("What else uses this", "says \"No other uses found\" but ./plans/<ID>/impact.md does not exist")
       }
       if (("changes" in seen) && !task) problem("Changes", "no \"### Task <n>\" heading (the executor works task by task)")
+      if (("risk" in seen) && !topics) print "warn: Risk has no \"Topics:\" line (review depth reads it)" > "/dev/stderr"
       if (unsure > 0) print "warn: " unsure " row(s) in \"What else uses this\" marked unsure" > "/dev/stderr"
       exit (bad > 0)
     }'

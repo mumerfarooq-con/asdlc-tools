@@ -28,6 +28,7 @@ The caller gives you paths only: the plan, the PRD (ticket, usually its `context
 10. If `changes.md` was given: every change it lists (comments, description, parent, links, attachments) is either handled by the plan or explicitly ruled out in it. An unhandled change is a finding.
 11. PR slices: if the plan has a `## PR slices` section, a slice that holds both a schema or data migration and a behaviour change is a `should-fix` (the migration belongs alone in an earlier slice). A plan with no section needs no slices unless it is large, in which case say so as a `note`.
 12. Every missing section and every "Not sure" in context.md's Ticket check is an open question or is answered by a cited comment.
+13. Risk's `Topics:` line names every topic impact.md marks on a usage listed in What else uses this; a missing topic is a should-fix.
 
 ## Severity
 - `blocker`: following the plan would break something that must still work, or leave an access path unhandled.
