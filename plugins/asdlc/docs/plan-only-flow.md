@@ -5,7 +5,7 @@
 The caller passes the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`). Where a step says STOP,
 the flow ends there and the caller carries on.
 Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
-Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent. This covers every agent this flow starts: the planner (steps `terms`, `plan` and `revise`, and the second `plan` after a `RESCAN`) and `plan-critic`.
+Start every agent with `run_in_background: false` and wait for it in the same turn; never end a turn on an agent (why: `${CLAUDE_PLUGIN_ROOT}/docs/foreground-agents.md`). This covers every agent this flow starts: the planner (steps `terms`, `plan` and `revise`, and the second `plan` after a `RESCAN`) and `plan-critic`.
 
 ## Plan-only flow — produce a plan and STOP
 Inputs: the PRD path (for a Jira ticket, `./plans/<KEY>/context.md`); optionally the `.prev` plan and

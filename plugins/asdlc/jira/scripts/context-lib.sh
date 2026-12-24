@@ -8,13 +8,16 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1
 
 # jq definitions shared by the fingerprint and the context, so both treat a comment the
 # same way. $m is the pipeline marker. A pipeline comment starts with the marker once
-# leading whitespace is gone and Jira's wiki escapes (\[ and \]) are undone.
+# leading whitespace (blank lines too) is gone and Jira's wiki escapes (\[ and \]) are undone: the first non-blank
+# line starts with the marker (leads, the one rule; ticket-state-lib.sh's tc_marked uses it too). A blank marker
+# matches nothing.
 JQ_COMMON='
 def one: (if . == null then "" else tostring end) | gsub("[\r\n]+"; " ");
 def cell: one | split("|") | join("\\|");
 def text: if . == null then "" elif type == "string" then . else tojson end;
 def unesc: split("\\[") | join("[") | split("\\]") | join("]");
-def ispipe: (.body | text | sub("^\\s+"; "") | unesc | startswith($m));
+def leads($m): sub("^\\s+"; "") | unesc | (($m | test("\\S")) and startswith($m));
+def ispipe: (.body | text | leads($m));
 def num: tostring | if test("\\A[0-9]+\\z") then . else error("bad id") end;
 def key: if type == "string" and test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z") then . else error("bad key") end;
 def norm: text | split("\r\n") | join("\n") | split("\r") | join("\n") | split("\n")

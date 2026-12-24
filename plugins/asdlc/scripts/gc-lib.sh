@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # gc and cleanup-plan: what crashed or finished builds left behind (run-state.sh gc, gc --remove), and
-# the cleanup after a plan's PR merged (run-state.sh cleanup-plan, D-P10). Sourced by
+# the cleanup after a plan's PR merged (run-state.sh cleanup-plan). Sourced by
 # jira/scripts/run-state.sh, never run. It moved out of run-state.sh in 1.17.0 (with gc's worktree half
 # and cleanup-plan's links, which were in tree-lib.sh), to keep that script readable: the verbs, their
 # output and their exit codes are unchanged, and run-state.sh's header stays their specification ("gc",
@@ -432,7 +432,7 @@ EOT
   return 0
 }
 
-# ---- cleanup-plan <plan> (1.16.0, D-P10; see "cleanup-plan" in run-state.sh) -----------------------
+# ---- cleanup-plan <plan> (1.16.0; see "cleanup-plan" in run-state.sh) -----------------------
 # The test database suffix of run key $1, exactly as test-env.sh derives it (te_suffix_of there): _ then the
 # key lowercased, every character outside [a-z0-9_] made '_'; a key over 40 characters keeps its first 31,
 # then '_' and the 8 hex digits of its cksum. tests/jira/test-cleanup.sh checks that the two agree.

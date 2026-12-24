@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Claims (parallel builds, D-P4): the owner-record helpers shared by scripts/plan-state.sh (per-plan
+# Claims (parallel builds): the owner-record helpers shared by scripts/plan-state.sh (per-plan
 # claims, plans/<ID>/.run.lock) and jira/scripts/run-state.sh (run registrations,
 # plans/.runs/<session>, and the claim checks of reset-executing, start-branch, next-slice, unlock
 # and status). Sourced, never run. The sourcing script owns the shell options and sources plan-lib.sh

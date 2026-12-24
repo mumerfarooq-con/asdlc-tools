@@ -3,7 +3,7 @@
 # Sourced by plan-lib.sh (read_fingerprint) and by jira/scripts/jira-context.sh; never run.
 # This is the list of sources `stamp` accepts. A new source also needs a source_read branch, a
 # BUILD_SOURCES entry and the source-aware parts of build, the fingerprint, the snapshot and
-# describe_changes (jira-context.sh, context-lib.sh), until M4 Task 1 consolidates them.
+# describe_changes (jira-context.sh, context-lib.sh), until those parts are consolidated.
 FP_SOURCES="rest mcp"
 
 fp_source_ok() {  # <source>: 0 if it is a known source

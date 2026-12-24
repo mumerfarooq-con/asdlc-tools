@@ -326,37 +326,42 @@ planned. The check itself only prints a verdict and `NEXT` lines; the orchestrat
   saving cannot post twice. Before it asks for a comment, the check also scans the fetched comments for the current tag line
   and records a match as posted (the state file is lost, or the crash came before the record). A repeat prints
   `ALREADY_POSTED <id>`, exit 0, and posts nothing. If the REST post gets no answer (HTTP 000), the comment may have been
-  posted: the next run finds it by its tag, and nobody should post it again by hand. Any Jira user can suppress one questions comment by
-  posting the tag line themselves; that is the same trust as the marker. A changed missing list makes a new tag and so one new comment.
+  posted: the next run finds it by its tag, and nobody should post it again by hand. A tag line counts only in a comment that starts
+  with the pipeline marker, or in the comment whose id was recorded, so a plain user comment cannot suppress the questions;
+  a user who copies the marker too still can (the same trust as the marker). A changed missing list makes a new tag and so one new comment.
 - **A move is pending until Jira shows it.** The state file holds `move: {want, done}`. Each run compares the fetched status
   with the pending target and records `done` when they match; until then it prints `NEXT transition` again (the move
   to Needs info only once the tag is posted). `ticket-check.sh moved <KEY> <:todo|:needs-info>` records a move the orchestrator
   made (a false claim is corrected at the next re-check, which reads the real status). `ticket-check.sh pending` lists
   `<KEY> :todo` for every undone move back to To Do (a cleared or answered ticket whose move failed) whose plan is still before the
-  build (no plan yet, or pending, edited, runnable); Phase B starts by retrying them. A plan that is a stub prints nothing, and a plan
-  that is executing, waiting, done, failed, skipped or stale prints nothing and its stale move is dropped from the state, so a built
+  build (no plan yet, or pending, runnable, stale, or edited while its status is still approved or pending) and whose saved fetch
+  does not show a status other than Needs info; Phase B starts by retrying them. A plan that is a stub prints nothing, and a plan
+  that is executing, waiting, done, failed or skipped, or a ticket Jira already shows outside Needs info, prints nothing and its stale move is dropped from the state, so a built
   ticket is never sent back to To Do. `:needs-info` is never printed by `pending`: that move waits for the comment and only `run` asks for it.
 - **Answers.** A human comment, one that does not start with the marker and holds no `asdlc-check:` line, that the state
   has not seen counts as an answer. Automation comments (a merge bot, a workflow rule) must start with the marker, or they count as answers.
   A comment holding an `asdlc-check:` line never counts as an answer, so changing `PIPELINE_COMMENT_MARKER` no longer
   turns old questions comments into answers (it still makes every approved plan STALE once).
 
-The re-run table (strict, a stub exists or not; the blocker check runs on every `PLAN` row and a block turns it into `BLOCKED`):
+The re-run table (strict, a stub exists or not; the blocker check runs on every `PLAN` row and a block turns it into `BLOCKED`).
+`Row` is the row's name in `tc_decide`, the one table in `ticket-check.sh` that decides a run (stub, state, verdict and `NEXT`
+lines come from it); `test-ticket-check.sh` fails when a row listed here is produced by no test:
 
-| Now | Verdict | Writes | NEXT lines |
-|---|---|---|---|
-| new ticket fails | `NEEDS_INFO new <names>` | needs-info stub; state; move to Needs info pending | `NEXT comment` (unless posted); the first run prints no transition |
-| stub, still failing, new human comments | `PLAN answered <n> missing, <m> new comments` | stub removed; move to To Do pending unless the status is already To Do | `NEXT transition :todo` |
-| stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment` |
-| stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the tag is posted or found and the move is not done (this is the re-run after the comment) |
-| stub, now passes | `PLAN cleared` | stub removed; move to To Do pending | `NEXT transition :todo` |
-| no stub and no plan, last verdict `answered` (or `cleared`), still failing | the same `PLAN answered <n> missing, <m> new comments` (or `PLAN cleared`) again; `<m>` counts only comments newer than the recorded ones | state (the answering comment ids are kept as seen) | `NEXT transition :todo` only while that move is pending |
-| the same, but a human moved the ticket back to Needs info by hand (no `:todo` move pending) | `NEEDS_INFO new <names>` | needs-info stub; the recorded questions comment is reused | none when the tag is already posted and Jira already shows Needs info |
+| Row | Now | Verdict | Writes | NEXT lines |
+|---|---|---|---|---|
+| `new` | new ticket fails | `NEEDS_INFO new <names>` | needs-info stub; state; move to Needs info pending | `NEXT comment` (unless posted); the first run prints no transition |
+| `answered` | stub, still failing, new human comments | `PLAN answered <n> missing, <m> new comments` | stub removed; move to To Do pending unless the status is already To Do | `NEXT transition :todo` |
+| `changed` | stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment` |
+| `same` | stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the tag is posted or found and the move is not done (this is the re-run after the comment) |
+| `cleared` | stub, now passes | `PLAN cleared` | stub removed; move to To Do pending | `NEXT transition :todo` |
+| `resumed` | no stub and no plan, last verdict `answered` (or `cleared`: a stub that a warn-mode run cleared, only while the ticket's gaps are the ones recorded then; a stub cleared in strict mode records no gaps, so a ticket that fails again after it is `new`), still failing; the saved answer expires once a plan exists or a run is not strict | the same `PLAN answered <n> missing, <m> new comments` (or `PLAN cleared`) again; `<m>` counts only comments newer than the recorded ones | state (the answering comment ids are kept as seen) | `NEXT transition :todo` only while that move is pending and the fetched status is Needs info (or unknown); with another fetched status the stale move is dropped and nothing is printed |
+| `rehand` | the same, but a human moved the ticket back to Needs info by hand (no `:todo` move pending) | `NEEDS_INFO new <names>` | needs-info stub; the recorded questions comment is reused | none when the tag is already posted and Jira already shows Needs info |
 
 An answered or cleared ticket whose plan is never written (the planner failed or the run was interrupted) is not a new ticket at the
 next run: it is planned again, never stubbed, asked again or moved back to Needs info, and its answering comments stay counted as
 answers. A later human comment adds to the count, a changed description changes nothing (the planner reads the new text), and
-`strict -> warn -> strict` keeps it: warn mode writes nothing here. A needs-info stub is also written again, as a new ticket, after a
+the saved answer expires once a plan exists or a run is not strict (so `strict -> warn -> strict` asks again), and a cleared
+ticket whose gaps changed is checked as new. A needs-info stub is also written again, as a new ticket, after a
 hand move back to Needs info. The state file keeps this in `resume: answered|cleared` (an older state without it falls back to `verdict`).
 
 `NEXT transition :needs-info` is printed only once the tag is posted or found; with the comment unposted only `NEXT comment` is
@@ -1031,7 +1036,7 @@ KEY, not its display name — JQL accepts either.
 
 ## Exit codes
 
-What each script's exit code means (1.20.0). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
+What each script's exit code means (1.20.1). Common to nearly every script and not repeated in the rows: `2` when it is called from a plan worktree whose main checkout it cannot enter; for the Jira scripts that read `.asdlc/jira.conf`, `1` when the config is missing (where one is required) or `--fixtures` names a directory that does not exist; a required argument left out is `1` only in the scripts that read it with bash's `${1:?}`: `bb-open-pr.sh`, `jira-notify.sh`, `jira-setup.sh`, `jira-transition.sh` and `ticket-to-prd.sh` (and `--fixtures` or `--conf` with no value, in every Jira script, and `jira-mine.sh --key`, `--sprint` or `--status` with no value). Every other script refuses it with a usage line and `2`: among them `plan-state.sh` and `run-state.sh` (before 1.16.0 those two exited `0` under macOS's bash 3.2), `plan-approve.sh`, `pr-description.sh`, `review-brief.sh`, `review-report.sh`, `impact-scan.sh`, `impact-core.sh`, `review-queue.sh`, `review-record.sh`, `bb-pr-comment.sh`, `test-env.sh` and `tour-git.sh`.
 
 ### `jira/scripts/`
 

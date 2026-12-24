@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-run test settings (parallel builds, S3): the data file <tree>/.asdlc/test.env that a build's
+# Per-run test settings (parallel builds): the data file <tree>/.asdlc/test.env that a build's
 # test settings read, so two builds never share a test database or a port. Used by
 # /asdlc:implement-prd and /asdlc:jira-run; in scripts/ because implement-prd uses it without Jira.
 # Run from the main checkout, like plan-state.sh: plans/ is read from the current directory. Called
@@ -24,7 +24,7 @@
 # record a tree: with <plan>, that plan's claim only; without, the tree they all record, or, when
 # they record different trees, the one tree whose file has its claim's key (more than one: exit 2,
 # name the plan; none: the current checkout). No such claim (none, or 1.14 records): the current
-# checkout. A recorded tree that no longer exists (S2 removes a plan worktree after its merge) is
+# checkout. A recorded tree that no longer exists (cleanup after a merge removes a plan worktree) is
 # not an error: clear prints "nothing to clear: <tree> is gone" and exits 0; show prints "no test
 # env file: <tree> is gone" and exits 1. clear --tree <dir> on a directory that does not exist
 # says the same, exit 0. With <plan>, the plan file must exist (exit 2).
@@ -371,7 +371,7 @@ if [ "$cmd" != write ] && [ -n "$plan" ] && { [ -L "$plan" ] || [ ! -f "$plan" ]
 fi
 
 # clear and show: the tree (--tree, else the recorded one, else this checkout). A tree that does
-# not exist has no file: clear says so and exits 0 (S2 removes a plan worktree after its merge),
+# not exist has no file: clear says so and exits 0 (cleanup after a merge removes a plan worktree),
 # show exits 1. A path with a control character is still refused by te_tree.
 te_gone() {  # <what to print before the tree> <exit code>
   if [ -n "$TE_TREE_ARG" ] && ! has_eol "$TE_TREE_ARG" && re_ok "$TE_TREE_ARG" '^[^[:cntrl:]]+$' \

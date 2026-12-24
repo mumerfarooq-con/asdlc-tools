@@ -73,7 +73,7 @@ The head is always a **commit SHA**, never a branch name the PR's author chose. 
 - `APPROVE`: list remaining MAJOR/MINOR notes. Offer (don't do) posting an approval summary.
 
 ## Rules
-- Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent.
+- Start every agent with `run_in_background: false` and wait for it in the same turn; never end a turn on an agent (why: `${CLAUDE_PLUGIN_ROOT}/docs/foreground-agents.md`).
 - Never modify code in this session; route fixes through `prd-executor` only with explicit user approval.
 - Never perform any provider write action (comment, review, approve, decline, merge — GitHub or Bitbucket) without the user approving that specific action here.
 - Cost, in tokens: solo 1x; security ~2x solo (two agents in sequence) with a stricter verdict (any MAJOR means `REQUEST_CHANGES`); council ~4x solo (3 fresh-context panelists + chair). With no flag, the command picks solo or security from the diff, so a plain review may cost ~2x; `--solo` restores the single reviewer. Use `--council` for high-stakes PRs.

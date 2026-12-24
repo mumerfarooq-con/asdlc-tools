@@ -55,7 +55,7 @@ if [ -n "$FILE" ]; then
   asdlc_read_plans_file "$FILE" 32768 file_refuse
 elif [ "${2:-}" != "" ]; then TEXT="$2"; else TEXT="$(cat)"; fi
 
-# The marker rule (D-H5): judged on the first line only, and never echoed back.
+# The marker rule: judged on the first line only, and never echoed back.
 FIRST="${TEXT%%$'\n'*}"
 case "$FIRST" in
   "$ASDLC_PR_MARKER"*) ;;

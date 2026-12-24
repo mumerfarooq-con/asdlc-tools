@@ -165,7 +165,7 @@ fetch_comments() {  # <KEY> <rawdir>
 }
 
 # The sources the stale check can read (a plan whose fingerprint_source is another one is
-# UNCHECKED). A plan made over mcp is checked over mcp only (D-M2), never over REST.
+# UNCHECKED). A plan made over mcp is checked over mcp only, never over REST.
 source_readable() { case "${1:-}" in rest) return 0 ;; mcp) return 0 ;; esac; return 1; }
 
 # The one entry point for reading a ticket from a source: <rawdir> gets issue.json and
@@ -226,7 +226,7 @@ mcp_consume() {  # <KEY> <purpose> <outdir>
 
 # The mcp source of source_read: the captured issue (and parent) into <rawdir>. A comment list
 # that is not the whole thread (more comments than were returned, or a later page) is not
-# planned from (D-M4): a fetch under JIRA_TRANSPORT=auto with a Jira login ready returns 3 so
+# planned from: a fetch under JIRA_TRANSPORT=auto with a Jira login ready returns 3 so
 # the caller fetches the ticket over REST; otherwise 1. Never exits; READ_WHY says why.
 mcp_read() {  # <KEY> <rawdir> <fetch|check>
   local key="$1" raw="$2" mode="$3" purpose=fetch line n total start
@@ -313,7 +313,7 @@ cmd_fetch() {
   source_read "$src" "$KEY" "$TMPD/raw" fetch || rc=$?
   if [ "$rc" != 0 ]; then
     [ "$READ_QUIET" = 1 ] && exit 1
-    # An MCP read that is not the whole thread: the caller fetches over REST (D-M4).
+    # An MCP read that is not the whole thread: the caller fetches over REST.
     if [ "$src" = mcp ] && [ "$rc" = 3 ]; then FAIL_CODE=3 fail "$READ_WHY"; fi
     fail "$READ_WHY; nothing was written."
   fi
@@ -599,7 +599,7 @@ cmd_check() {
   source_readable "$src" || unchecked "source ${src:-none} not available"
 
   if [ "$src" = mcp ]; then
-    # D-M2: an mcp plan is checked through MCP only; a REST token is not asked for and not used.
+    # An mcp plan is checked through MCP only; a REST token is not asked for and not used.
     why="$( (need_jira_base; asdlc_need_marker) 2>&1 )" || unchecked "configuration problem: $(printf '%s' "$why" | head -n1 | oneline)"
     [ "${JIRA_TRANSPORT:-auto}" != rest ] ||
       unchecked "this plan was made over the Atlassian MCP and JIRA_TRANSPORT=rest forbids MCP; unset it, or /asdlc:plan replan $KEY to plan over REST"

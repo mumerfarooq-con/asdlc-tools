@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# The ticket check's state file, plans/<KEY>/ticket-check.json (M4b). Sourced by ticket-check.sh; not meant to
-# be run on its own. It sets no shell options, reads no config file (the questions body reads PIPELINE_COMMENT_MARKER from the environment) and only returns (no exit). It was part of
-# ticket-lib.sh (the template parser) until a later groundwork change split the two. Offline; bash 3.2 and jq 1.6 to 1.8.
+# The ticket check's state file, plans/<KEY>/ticket-check.json (M4b), and the questions comment built from it.
+# Sourced by ticket-check.sh and jira-notify.sh; not meant to be run on its own. It sets no shell options, reads no
+# config file (the questions body reads PIPELINE_COMMENT_MARKER from the environment) and only returns (no exit).
+# It sources ticket-lib.sh (the section list) when that is not loaded yet. Offline; bash 3.2 and jq 1.6 to 1.8.
 #
 # Functions:
 #   tc_state_read <KEY>                   prints plans/<KEY>/ticket-check.json (compact) and returns 0; returns 1
@@ -36,10 +37,18 @@
 #                                         the team's <bug|feature> template. Please add them to the description,
 #                                         or answer here:", a bullet list "<Section>: <fixed question>", and a
 #                                         last paragraph "asdlc-check: <tag>". No mention, no watcher.
-#   tc_find_tag <rawdir> <tag>            prints the id of the first fetched comment (rawdir/comments-*.json) with a
+#   tc_find_tag <rawdir> <tag> [<id>]     prints the id of the first fetched comment (rawdir/comments-*.json) with a
 #                                         line "asdlc-check: <tag>" (a string body, or an ADF body's paragraphs),
 #                                         or nothing. Returns 0 whether or not found; 2 for a bad tag or unreadable
-#                                         comment pages. A comment of any author counts: the tag is the proof
+#                                         comment pages. The comment must either start with
+#                                         PIPELINE_COMMENT_MARKER (its first non-blank line, as the questions comment does)
+#                                         or have the recorded comment id <id> (digits). A blank marker matches no
+#                                         comment by marker. ticket-check.sh passes the id of the state's comment only when that
+#                                         comment's tag is not the wanted one, so there the id never matches (a lost
+#                                         state plus a changed marker can still post the questions twice; the confirm
+#                                         gate is what stops it). Remaining trust: a user
+#                                         who copies the marker (it is not secret) and the tag line can still make
+#                                         the scan find a forged comment, and so suppress the questions
 
 # --- the state file: plans/<KEY>/ticket-check.json ------------------------------
 
@@ -80,14 +89,44 @@ tc_record_comment() {  # <KEY> <tag> <id|unknown>
 
 # --- the questions comment --------------------------------------------------------
 
-# One fixed question per required section (and the either-or pair, under its joined name), "name|question".
-# test-ticket-check.sh pins it to TICKET_SECTIONS_* so a new required section cannot lack one.
+# The one reading of a comment, as jq definitions (no single quotes). Prepend it to a jq program that runs on one
+# comment object ({id, body}); seen_ids (ticket-check.sh) and tc_find_tag both use it, so the pipeline's own
+# comments and the human ones are told apart by one rule.
+#   tc_lines    the lines of the comment body: a string body split on newlines, an ADF body as one line per
+#               paragraph (its text nodes joined), anything else none
+#   tc_norm     a line without carriage returns and surrounding whitespace
+#   tc_tagline  true for a line that is an "asdlc-check:" line (the pipeline's own questions comment)
+#   tc_marked($m)  true when the first non-blank line of the comment starts with the marker $m (PIPELINE_COMMENT_MARKER;
+#               escaped brackets read as plain ones). A blank marker matches nothing. It is leads() of context-lib.sh,
+#               the rule ispipe (jira-context.sh) uses too, so the two cannot disagree
+TC_JQ_COMMENT='
+def tc_lines: .body | if type == "string" then split("\n")
+    elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
+    else [] end;
+def tc_norm: gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "");
+def tc_tagline: tc_norm | startswith("asdlc-check:");
+def tc_marked($m): (tc_lines | map(select(tc_norm != "")) | .[0] // "") | leads($m);
+'
+
+# The either-or sections' joined name, read from the one section list (TICKET_SECTIONS_FEATURE in ticket-lib.sh).
+[ -n "${TICKET_SECTIONS_FEATURE-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/ticket-lib.sh"
+[ -n "${JQ_COMMON-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/context-lib.sh"   # leads(), the marker rule
+TC_EITHER=""
+while IFS='|' read -r _tcn _tcf _tca; do
+  if [ "$_tcf" = E ]; then TC_EITHER="${TC_EITHER:+$TC_EITHER / }$_tcn"; fi
+done <<EOF2
+$TICKET_SECTIONS_FEATURE
+EOF2
+
+# One fixed question per required section (and the either-or pair, under its joined name), "name|question". The
+# either-or key comes from the section list; test-ticket-check.sh pins every key to TICKET_SECTIONS_* so a new
+# required section cannot lack a question.
 TC_QUESTIONS="What's wrong|what is going wrong, and where do you see it?
 What should happen|what should the user see instead?
 How to reproduce|which steps, as which user, in which environment?
 Must still work|what works today and must not break? \"Not sure\" is a fine answer.
 Goal|what problem are we solving, and why?
-What changes, per user type / Examples|either a per-user-type table, or examples of done, including one that must NOT change."
+${TC_EITHER}|either a per-user-type table, or examples of done, including one that must NOT change."
 
 tc_questions_tag() {  # <name>...
   [ "$#" -gt 0 ] || return 2
@@ -116,15 +155,14 @@ tc_questions_adf() {  # <KEY>
       p("asdlc-check: " + $tag)]}'
 }
 
-tc_find_tag() {  # <rawdir> <tag>
-  local files=("$1"/comments-*.json)
+tc_find_tag() {  # <rawdir> <tag> [<recorded comment id>]
+  local files=("$1"/comments-*.json) rid=""
+  case "${3-}" in ''|*[!0-9]*) ;; *) rid="$3" ;; esac
   printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
   [ -e "${files[0]}" ] || return 2
-  jq -rs --arg want "asdlc-check: $2" '
-    def lines: if type == "string" then split("\n")
-      elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
-      else [] end;
+  jq -rs --arg want "asdlc-check: $2" --arg m "${PIPELINE_COMMENT_MARKER-}" --arg rid "$rid" "$JQ_COMMON$TC_JQ_COMMENT"'
     [.[] | (.comments | if type == "array" then .[] else empty end)
-     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(.body | lines | .[]; gsub("\\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "") == $want))
+     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(tc_lines | .[]; tc_norm == $want)
+              and (tc_marked($m) or (.id | tostring) == $rid))
      | .id | tostring] | first // empty' "${files[@]}" 2>/dev/null || return 2
 }

@@ -55,7 +55,7 @@
 # first moves to the main checkout <MAIN> (asdlc_home_from_plan_tree, worktree-lib.sh; 1.15.0), so a
 # relative plan path and ./plans are the main checkout's, wherever the session's directory was left.
 #
-# Claims (parallel builds, D-P4). A claim says one Claude Code session is building (build) or
+# Claims (parallel builds). A claim says one Claude Code session is building (build) or
 # planning (plan) a plan, so two sessions in one checkout never write the same plan. It is the
 # directory plans/<ID>/.run.lock (next to plans/<ID>.plan.md; <ID> is the plan's basename without
 # .plan.md), made with one plain mkdir so exactly one racer wins, holding an owner record

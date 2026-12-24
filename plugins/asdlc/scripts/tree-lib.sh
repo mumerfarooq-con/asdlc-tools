@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Plan worktrees (parallel builds, D-P1, D-P2, D-P12): the tree of a plan, the worktree steps of
+# Plan worktrees (parallel builds): the tree of a plan, the worktree steps of
 # run-state.sh start-branch, tree-path and tree-status, stage's path rules and git add, and the drift
 # check's fingerprint (main-status). Sourced by jira/scripts/run-state.sh, never run. It moved out of
 # run-state.sh in 1.16.0, to keep that script readable: the verbs, their output and their exit codes are
@@ -383,7 +383,7 @@ tree_start_branch() {  # <summary>
   if [ "$WT_REG_GONE" = 1 ]; then wt_prune; wt_registered; fi
   [ "$WT_REG" = 0 ] && [ ! -e "$WT" ] \
     || die 20 "$WT already exists but $plan records no branch (left by an earlier run?); remove it (git worktree remove, after checking it holds nothing you need) and run again. start-branch never removes a worktree"
-  # The new branch starts from the target branch as origin has it now (D-P12); the main checkout's
+  # The new branch starts from the target branch as origin has it now; the main checkout's
   # own branches and working tree are never touched. Another session fetching at the same moment
   # holds the ref lock briefly, so up to three attempts (no wait between them).
   sb_try=0
