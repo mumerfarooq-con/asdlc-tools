@@ -4,7 +4,7 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.20.0] - 2026-12-23
+## [1.20.0] - 2026-12-24
 
 Strict mode: an incomplete ticket is asked about instead of planned. Set `TICKET_CHECK_MODE=strict` to turn it on; warn projects change nothing.
 
