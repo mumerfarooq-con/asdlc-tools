@@ -176,7 +176,7 @@ do_check() {
     [ -n "${!k}" ] || fail "$k is empty in the config"
   done
   case "$TICKET_CHECK_MODE" in strict|warn) ;; *) fail "TICKET_CHECK_MODE must be strict or warn (is '$TICKET_CHECK_MODE')" ;; esac
-  [ "$TICKET_CHECK_MODE" != strict ] || warn "TICKET_CHECK_MODE=strict arrives in 1.20.0; until then the ticket check runs as warn"
+  [ "$TICKET_CHECK_MODE" != strict ] || ok "TICKET_CHECK_MODE=strict: an incomplete ticket gets questions and moves to STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\"); that status must exist in the workflow"
   case "$BB_AUTH" in bearer|basic) ;; *) fail "BB_AUTH must be bearer or basic (is '$BB_AUTH')" ;; esac
   # Ticket-context settings: jira-context.sh refuses to run on a bad value, so say so here.
   for k in MAX_IMAGES MAX_IMAGE_MB; do
@@ -225,6 +225,14 @@ do_check() {
     if [ "$have_login" -eq 1 ]; then warn "JIRA_TRANSPORT=mcp: the Jira token checks and REST test calls are skipped; the Atlassian MCP connector does the Jira work"
     else warn "no Jira login (JIRA_EMAIL/JIRA_TOKEN) with JIRA_TRANSPORT=$JIRA_TRANSPORT: the Jira token checks and REST test calls are skipped"; fi
     warn "without a Jira token over MCP you lose: ticket images (the connector cannot download attachments), watchers, sprints and the board lookups, the status-name check (MCP does not report unknown statuses), and the REST fallback for truncated comment threads (such a ticket is refused)"
+    # Strict moves tickets to STATUS_NEEDS_INFO, and over MCP alone the status list cannot be read: fail closed.
+    if [ "$TICKET_CHECK_MODE" = strict ]; then
+      if [ "$have_login" -eq 1 ]; then
+        fail "TICKET_CHECK_MODE=strict: strict needs one REST read to confirm STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\") exists in the $JIRA_PROJECT_KEY workflow, and JIRA_TRANSPORT=mcp skips every REST call even with a login; set JIRA_TRANSPORT=auto (or rest) and run check again, or use TICKET_CHECK_MODE=warn"
+      else
+        fail "TICKET_CHECK_MODE=strict: strict needs a Jira login once, to confirm STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\") exists in the $JIRA_PROJECT_KEY workflow; set JIRA_EMAIL and JIRA_TOKEN (JIRA_TRANSPORT must not be mcp) and run check again, or use TICKET_CHECK_MODE=warn"
+      fi
+    fi
     warn "check the connector in /asdlc:jira-setup (MCP step): the tool is present, you are signed in, and project $JIRA_PROJECT_KEY has tickets"
   fi
   if [ "$bb_rest" -eq 1 ]; then
@@ -262,7 +270,7 @@ do_check() {
 
   code=$(asdlc_http jira GET "/rest/api/2/project/$JIRA_PROJECT_KEY/statuses" "$tmp")
   if asdlc_http_ok "$code"; then
-    local names s; names="$(jq -r '[.[].statuses[].name] | unique[]' "$tmp")"
+    local names s ni_level; names="$(jq -r '[.[].statuses[].name] | unique[]' "$tmp")"
     check_status() {  # <label> <status> <fail|warn>
       if printf '%s\n' "$names" | grep -qxF "$2"; then ok "status $1: \"$2\""
       elif printf '%s\n' "$names" | grep -qixF "$2"; then "$3" "status $1: \"$2\" differs in case from Jira's \"$(printf '%s\n' "$names" | grep -ixF "$2" | head -n1)\""
@@ -272,9 +280,10 @@ do_check() {
     check_status STATUS_TODO "$STATUS_TODO" fail
     check_status STATUS_IN_PROGRESS "$STATUS_IN_PROGRESS" fail
     check_status STATUS_TESTING "$STATUS_TESTING" fail
-    check_status STATUS_NEEDS_INFO "$STATUS_NEEDS_INFO" warn
+    ni_level=warn; [ "$TICKET_CHECK_MODE" != strict ] || ni_level=fail
+    check_status STATUS_NEEDS_INFO "$STATUS_NEEDS_INFO" "$ni_level"
     printf '%s\n' "$names" | grep -qxF "$STATUS_NEEDS_INFO" || \
-      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict (from 1.20.0) can move tickets there)"
+      echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict can move tickets there)"
   else fail "Jira workflow statuses (HTTP $code)"; fi
   fi
 

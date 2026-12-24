@@ -35,13 +35,13 @@ The head is always a **commit SHA**, never a branch name the PR's author chose. 
 4. Before starting, tell the user the depth and why, in one line: `Depth: <solo|security> — <review-mode.sh's reason, or why the head did not resolve>. --solo, --security or --council chooses.`
 
 ## Solo mode (--solo, or picked automatically — cheap, for routine PRs)
-1. Invoke `pr-reviewer` with the PR id/URL and provider mode, or branch + base, the head SHA and base, plus each `--contract` path.
+1. Invoke `pr-reviewer` (`run_in_background: false`) with the PR id/URL and provider mode, or branch + base, the head SHA and base, plus each `--contract` path.
 2. Relay verdict, severity counts, report path and the risk tier from its `## Human must read` section.
 3. Continue to "Handle verdict".
 
 ## Security mode (--security, or picked automatically — two agents, no chair)
-1. Invoke `pr-reviewer-security` alone, first, with the PR id/URL and provider mode, or branch + base, the head SHA and base, and every `--contract` path. It writes its lens report to `./plans/pr-review-<id-or-slug>.security.md`. Do not review code yourself.
-2. After it returns, invoke `pr-reviewer` with the same inputs and the lens report path `plans/pr-review-<id-or-slug>.security.md`. Pass the path only: do not summarize, quote or relay the lens's findings in your prompt, and do not suggest what to check or run, so that its own review stays independent of the lens. It writes the canonical `./plans/pr-review-<id-or-slug>.md`, in the solo format, and:
+1. Invoke `pr-reviewer-security` alone, first, in the foreground (`run_in_background: false`), with the PR id/URL and provider mode, or branch + base, the head SHA and base, and every `--contract` path. It writes its lens report to `./plans/pr-review-<id-or-slug>.security.md`. Do not review code yourself.
+2. After it returns, invoke `pr-reviewer` with the same inputs and the lens report path `plans/pr-review-<id-or-slug>.security.md`, in the foreground (`run_in_background: false`). Pass the path only: do not summarize, quote or relay the lens's findings in your prompt, and do not suggest what to check or run, so that its own review stays independent of the lens. It writes the canonical `./plans/pr-review-<id-or-slug>.md`, in the solo format, and:
    - does its own full review first, and opens the lens report only after that, so a lens CLEAR never replaces its own check;
    - carries every BLOCKER and MAJOR from the lens report into the canonical report, tagged `(security lens)`. It may downgrade one only by citing the `file:line` that mitigates it, logged in a `## Security lens adjudications` section;
    - re-applies the severity floor to every lens finding, MINORs included: a lens checklist hit rated below MAJOR only because of a deployment or access assumption ("local", "authenticated" and the like) is raised to MAJOR, logged in the same section;
@@ -52,12 +52,12 @@ The head is always a **commit SHA**, never a branch name the PR's author chose. 
    This verdict is stricter than the council's: any standing MAJOR means `REQUEST_CHANGES`, where the chair approves with ordinary MAJORs.
 
 ## Council mode (--council — for critical / high-risk PRs)
-1. Invoke these THREE panelists IN PARALLEL, each with the same PR id/URL and provider mode, or branch + base, the head SHA and base, plus each `--contract` path:
+1. Invoke these THREE panelists IN PARALLEL: start all three in ONE message, each with `run_in_background: false`, and wait for all three in that same turn (never end the turn while a panelist works). Each gets the same PR id/URL and provider mode, or branch + base, the head SHA and base, plus each `--contract` path:
    - `pr-reviewer-security`
    - `pr-reviewer-architecture`
    - `pr-reviewer-correctness`
    Each writes its own lens report to `./plans/pr-review-<id-or-slug>.<lens>.md`. Do not review code yourself.
-2. After all three return, invoke `pr-review-chair` with the same id/slug. The chair reads the three reports, reconciles them, and writes the canonical `./plans/pr-review-<id-or-slug>.md`.
+2. After all three return, invoke `pr-review-chair` (`run_in_background: false`) with the same id/slug. The chair reads the three reports, reconciles them, and writes the canonical `./plans/pr-review-<id-or-slug>.md`.
 3. Relay the chair's authoritative verdict, must-fix count, canonical report path, top 3 must-fixes and the risk tier from its `## Human must read` section.
 4. Continue to "Handle verdict" using the CHAIR's verdict (panelist verdicts are inputs, not the decision).
    The chair returns `REQUEST_CHANGES` for a standing BLOCKER, and also for a confirmed floored MAJOR (`[T1]`, `[T3]`, `[T4]`, `[T8]`, `[contract: …]`, `[contract-edit: …]`, or a `[P…]` item marked `(floor: MAJOR)`). Other MAJORs still allow `APPROVE`.
@@ -73,6 +73,7 @@ The head is always a **commit SHA**, never a branch name the PR's author chose. 
 - `APPROVE`: list remaining MAJOR/MINOR notes. Offer (don't do) posting an approval summary.
 
 ## Rules
+- Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent.
 - Never modify code in this session; route fixes through `prd-executor` only with explicit user approval.
 - Never perform any provider write action (comment, review, approve, decline, merge — GitHub or Bitbucket) without the user approving that specific action here.
 - Cost, in tokens: solo 1x; security ~2x solo (two agents in sequence) with a stricter verdict (any MAJOR means `REQUEST_CHANGES`); council ~4x solo (3 fresh-context panelists + chair). With no flag, the command picks solo or security from the diff, so a plain review may cost ~2x; `--solo` restores the single reviewer. Use `--council` for high-stakes PRs.

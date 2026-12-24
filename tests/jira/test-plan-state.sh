@@ -1204,10 +1204,28 @@ assert_eq "$(grep -c '^status:' plans/B3.plan.md)" "1" "one status line"
 assert_eq "$(grep -c '^<!-- asdlc$' plans/B3.plan.md)" "1" "one header"
 rm -f plans/B3.plan.md
 
+t "stub-kind: prints the kind for a real stub and nothing for any other shape (read-only, exit 0)"
+sandbox; mkdir plans
+run "$PS" stub K1 needs-info "x"; run "$PS" stub-kind K1; assert_eq "$OUT/$CODE" "needs-info/0" "needs-info stub"
+run "$PS" stub K2 blocked "x"; run "$PS" stub-kind plans/K2.plan.md; assert_eq "$OUT/$CODE" "blocked/0" "blocked stub, by path"
+cp plans/K2.plan.md "$SB/orig"; run "$PS" stub-kind K2; assert_same plans/K2.plan.md "$SB/orig" "read-only"
+mk K3; run "$PS" stub-kind K3; assert_eq "$OUT/$CODE" "/0" "a pending plan"
+human_status plans/K3.plan.md blocked; run "$PS" stub-kind K3; assert_eq "$OUT/$CODE" "/0" "a plan hand-set to blocked (no stub: line)"
+run "$PS" check K3; assert_eq "$OUT/$CODE" "BLOCKED/19" "it still checks BLOCKED"; assert_contains "$ERR" "set by hand, not a stub" "and says it was set by hand"
+run "$PS" check K2; assert_contains "$ERR" "a stub, not a plan" "a real stub says so"
+run "$PS" stub-kind NOPE; assert_eq "$OUT/$CODE" "/0" "a missing plan"
+awk '{print} /^status:/ {print "stub: blocked"}' plans/K3.plan.md > plans/K4.plan.md; assert_eq "$(grep -c '^stub:' plans/K4.plan.md)" "1" "K4 has a stub: line"; run "$PS" stub-kind K4; assert_eq "$OUT/$CODE" "/0" "a plan with a stub: line (EDITED, not a stub)"
+stub_hdr K5 blocked | sed 's/^stub: blocked$/stub: blocked\nstub: blocked/' > plans/K5.plan.md; run "$PS" stub-kind K5; assert_eq "$OUT/$CODE" "/0" "two stub: lines"
+stub_hdr K6 maybe > plans/K6.plan.md; run "$PS" stub-kind K6; assert_eq "$OUT/$CODE" "/0" "an unknown kind"
+stub_hdr K7 blocked | sed 's/^stub: blocked$/stub: blocked\nplan_hash: sha256:00/' > plans/K7.plan.md; run "$PS" stub-kind K7; assert_eq "$OUT/$CODE" "/0" "a stub with a hash line"
+stub_hdr K8 needs-info | grep -v '^status:' > plans/K8.plan.md; run "$PS" stub-kind K8; assert_eq "$OUT/$CODE" "needs-info/0" "a stub with no status: line is still a stub"
+run "$PS" stub-kind; assert_eq "$CODE" "2" "no plan"
+run "$PS" stub-kind K1 extra; assert_eq "$CODE" "2" "too many arguments"
+
 t "stub and unstub are plan writers: exit 10 under another session's claim, nothing written (claim tests: test-claims.sh)"
 sandbox; mkdir plans; run "$PS" stub C1 needs-info "x"; cp plans/C1.plan.md "$SB/orig"
 run "$PS" unstub C1; assert_eq "$CODE" "0" "unclaimed unstub works"; run "$PS" stub C1 needs-info "x"
-assert_contains "$(head -n 160 "$PS")" "replan, stub and unstub = 10 when" "the header names them as claim-guarded writers"
+assert_contains "$(sed -n '1,/^set -euo/p' "$PS")" "replan, stub and unstub = 10 when" "the header names them as claim-guarded writers"
 
 
 finish

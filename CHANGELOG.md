@@ -4,6 +4,46 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.20.0] - 2026-12-24
+
+Strict mode: an incomplete ticket is asked about instead of planned. Set `TICKET_CHECK_MODE=strict` to turn it on; warn projects change nothing.
+
+### Added
+
+- **Strict mode in `ticket-check.sh run`.** An incomplete ticket gets a needs-info stub and `NEEDS_INFO new|changed|same`, with `NEXT comment` and `NEXT transition` lines for the orchestrator. In strict an incomplete ticket gets questions before the blocker check runs.
+- **`PLAN answered`.** When a human comments on a needs-info ticket, the stub is removed, the ticket is planned and moved back to To Do.
+- **The questions comment.** `jira-notify.sh --questions <KEY>` (REST) and `--questions-adf <KEY>` (MCP) post it. It needs no `NOTIFY_ACCOUNT_IDS`, adds no watcher and mentions nobody. The body is built from the ticket-check state (one fixed question per missing required section, no ticket text) and ends with an `asdlc-check: <tag>` line.
+- **De-dup.** `jira-notify.sh` records the posted comment id itself, so a crash between posting and saving never posts twice. A repeat prints `ALREADY_POSTED <id>` (exit 0); only `COMMENT <id>` or `ALREADY_POSTED <id>` means posted. The check also finds a posted comment by its tag line.
+- **`jira-context.sh mcp-request <KEY> --for comment --tag <8 hex>`** stores `questions_tag` in the request, and `jira-notify.sh --from-mcp` records the id when the request has it.
+- **Pending moves.** A move is pending until Jira shows it: every run reprints `NEXT transition` until then, and `ticket-check.sh pending` and `moved` are live.
+- **`/asdlc:jira-run` strict flow.** It retries pending moves at the start of Phase B, posts the questions comment (confirmed each time), and moves the ticket to Needs info automatically, and only after `COMMENT <id>` or `ALREADY_POSTED <id>` (it then runs `ticket-check.sh run <KEY>` again to get the transition line); moves are reported. Answered and cleared tickets move back to To Do.
+- `plan-state.sh stub-kind <plan>` (read-only) prints `needs-info` or `blocked` for a stub and nothing for any other file. `check` says on stderr whether a NEEDS_INFO or BLOCKED plan is "a stub, not a plan" or "set by hand, not a stub". `/asdlc:jira-run` uses it instead of an extra `get` step and no longer names SKIP (parked) plans in its report.
+
+### Changed
+
+- **`jira-setup.sh check` FAILs strict** when `STATUS_NEEDS_INFO` is missing, and also when it cannot be read (MCP only). Warn mode is unchanged.
+- **`jira-notify.sh`** checks `NOTIFY_ACCOUNT_IDS` only in the mention modes (REST, `--adf`, `--watchers`).
+- **A comment holding an `asdlc-check:` line never counts as a human answer**, even if `PIPELINE_COMMENT_MARKER` changes. Changing the marker still makes approved plans STALE once.
+- A ticket headed "Acceptance criteria" counts as the feature template's "Examples" section (same matching, reported as "Examples", satisfies the either-or; Goal is still required). With both headings the first is the section and the later one is an unknown section.
+- `ticket-check.sh run` looks at the plan's claim before refreshing `ticket-check.json` for an unchanged blocked stub (exit 10 under another session's claim, nothing written), and rewrites the stub when its reason changes with the same keys (unfinished and status unknown).
+- Internal: the `ticket-check.json` state functions moved from `ticket-lib.sh` into `ticket-state-lib.sh`.
+
+### Fixed
+
+- Two test asserts that were silently skipped (`assert_same`).
+- **An answered ticket whose plan is never written is no longer sent back to Needs info (strict mode; found by the 1.20.0 smoke).** If planning failed or was interrupted after `PLAN answered` (or `PLAN cleared`), the next run saw no plan and no stub and treated the ticket as new: it rewrote the stub, printed `NEXT transition :needs-info` and counted the human's answer as seen, so it never counted again. Now the check reads the state's last verdict (and `resume`, plus the answering comment ids it records): with no plan and no stub it prints the same `PLAN answered`/`PLAN cleared` row again, with no stub, no questions and no move to Needs info (`NEXT transition :todo` only while that move is pending). A later human comment counts as one more answer; a human who moves the ticket back to Needs info by hand makes it new again; strict, warn, strict keeps it.
+- **Agents run in the foreground.** Claude Code 2.1.294 can run an agent in the background by default; the turn then ends, the command's pre-approved tools stop applying, and a headless `/asdlc:jira-run` stopped with its claim left behind. `plan-only-flow.md`, `jira-run`, `implement-prd` and `review-pr` now say to start every agent with `run_in_background: false`; parallel agents (the council panelists) start in one message and are awaited in the same turn.
+- **`ticket-check.sh pending` no longer moves a built ticket back to To Do.** It listed every undone `:todo` move whatever the plan's state, so a ticket whose first move failed, then was planned, approved and built, could be sent from Testing back to To Do. Now it lists a key only while its plan is still before the build (no plan, or pending, edited, runnable); for a plan that is executing, waiting, done, failed, skipped or stale it prints nothing and drops the stale move from the state. `:todo` is the only output: a `:needs-info` move is never pending.
+- **`NEXT transition :needs-info` is printed only once the questions comment is posted or found by its tag.** Before, the first run printed it together with `NEXT comment`, so a ticket could be parked in Needs info with no questions and never asked again. Now `/asdlc:jira-run` posts the comment, runs `ticket-check.sh run <KEY>` again (it prints `NEEDS_INFO same` and the transition alone) and then moves. A declined, denied or failed post moves nothing; after an HTTP 000 the next run finds the comment by its tag and then moves.
+- **An unreadable comment thread no longer turns old comments into answers.** In strict mode `ticket-check.sh run` now exits 1 (no verdict) when it cannot read the saved comments, instead of recording no seen ids.
+- **`jira-setup.sh check` explains strict with `JIRA_TRANSPORT=mcp` and a login set**: MCP skips every REST call, so it asks for `JIRA_TRANSPORT=auto` (or `rest`), not for a login you already have.
+
+### Upgrading
+
+- Nothing for warn projects.
+- Before switching to strict, have a Jira admin add the Needs info status, run `jira-setup.sh check` once with a Jira login (it FAILs strict whenever it cannot confirm the status, MCP-only included), then set `TICKET_CHECK_MODE=strict`.
+- Jira automation comments must start with `PIPELINE_COMMENT_MARKER`, or they count as human answers.
+
 ## [1.19.0] - 2026-12-23
 
 Blocked tickets get a stub instead of a plan, and the ticket-section parser reads more of what people actually write.

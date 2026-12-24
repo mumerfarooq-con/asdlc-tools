@@ -287,6 +287,22 @@ assert_eq "$(jq -c .response "$(caps)")" '{"id":null}' "an odd id is not stored"
 rm -f "$(caps)"
 hook "$(write_in addCommentToJiraIssue '{"error":true,"message":"nope"}')"
 expect_rejected "a comment error" "tool reported an error"
+t "questions comment (M4b S3-1): the body --questions-adf prints passes the guard, commentId is still blocked, the hook stores the id only, --from-mcp records it"
+sandbox
+run bash -c '. "$1/ticket-state-lib.sh"; tc_state_write PROJ-1 "$2"' _ "$S" '{"template":"bug","missing":["Goal","Must still work"]}'
+run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_eq "$CODE" "0" "--questions-adf exit"; QADF="$OUT"
+hook "$(guard_in addCommentToJiraIssue "$(jq -nc --arg b "$QADF" '{issueIdOrKey: "PROJ-1", contentFormat: "adf", commentBody: $b}')")" guard
+assert_eq "$CODE/$ERR" "0/" "the questions body passes the guard"
+hook "$(guard_in addCommentToJiraIssue "$(comment_in md "x" '{"commentId":"5"}')")" guard; assert_eq "$CODE" "2" "commentId still blocked"
+hook "$(guard_in addCommentToJiraIssue "$(comment_in md "asdlc-check: 12345678")")" guard; assert_eq "$CODE" "2" "a body with the tag line but no marker is blocked"
+hook "$(write_in addCommentToJiraIssue '{"id":"10077","body":"x"}')"
+assert_eq "$(jq -c .response "$(caps)")" '{"id":"10077"}' "the hook keeps the id only"
+run "$S/jira-notify.sh" --from-mcp PROJ-1; assert_eq "$CODE/$OUT" "0/COMMENT 10077" "consumed"
+assert_eq "$(jq -r '.comment.id' plans/PROJ-1/ticket-check.json)" "10077" "the id is recorded in the state"
+assert_not_contains "$(cat plans/PROJ-1/ticket-check.json)" "$SENTINEL" "no ticket text in the state"
+assert_not_contains "$(grep -n '^allowed-tools' "$ROOT/plugins/asdlc/commands/jira-run.md")" "jira-notify.sh" "jira-notify.sh is not pre-approved"
+assert_not_contains "$(grep -n '^allowed-tools' "$ROOT/plugins/asdlc/commands/jira-run.md")" "addCommentToJiraIssue" "addCommentToJiraIssue is not pre-approved"
+
 t "a comment write while a fetch request is open is not ours; a transition write with an empty answer is recorded"
 sandbox; open_req PROJ-1 fetch
 hook "$(write_in addCommentToJiraIssue '{"id":"1"}')"; assert_eq "$CODE/$OUT" "0/" "left alone"; assert_eq "$(ncaps)" "0" "no capture"

@@ -69,7 +69,7 @@ plan_state() {  # <KEY>
 }
 
 # A plan that is not STALE must never be touched by a new context: refuse with status 2. The one
-# exception is a stub (a NEEDS_INFO or BLOCKED plan whose header has a stub: line, written by
+# exception is a stub (a NEEDS_INFO or BLOCKED plan that is stub-shaped (plan-state.sh stub-kind), written by
 # plan-state.sh stub): the ticket check re-checks it on every run, so a new context is built over it
 # and the stub (and any .prev next to it) stays where it is. A plan in those states with no stub:
 # line (set by hand before 1.19.0) is still refused.
@@ -78,7 +78,7 @@ guard_plan() {  # <KEY>
   case "$st" in
     NONE|STALE) ;;
     NEEDS_INFO|BLOCKED)
-      [ -n "$("$PS" get "plans/$1.plan.md" stub 2>/dev/null || true)" ] ||
+      [ -n "$("$PS" stub-kind "plans/$1.plan.md" 2>/dev/null || true)" ] ||
         FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, a STALE one, or a stub." ;;
     *) FAIL_CODE=2 fail "refusing: plans/$1.plan.md exists ($st). A context is only built for a ticket with no plan, or a STALE one." ;;
   esac
@@ -684,13 +684,14 @@ cmd_transport() {
 # another session's. No network, and no token needed. The server name is per install:
 # ASDLC_JIRA_MCP_SERVER (default claude_ai_Atlassian), set in the user's environment, not the repo.
 cmd_mcp_request() {
-  local key="${1:-}" purpose="${3:-}"
+  local key="${1:-}" purpose="${3:-}" tag=""
+  if [ $# -eq 5 ] && [ "${4:-}" = "--tag" ] && [ "$purpose" = comment ] && [[ ${5:-} =~ ^[0-9a-f]{8}$ ]]; then tag="$5"; set -- "$1" "$2" "$3"; fi
   asdlc_is_key "$key" && [ "${2:-}" = "--for" ] && [ $# -eq 3 ] && case "$purpose" in fetch|check|transition|comment) true ;; *) false ;; esac ||
-    FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment"
+    FAIL_CODE=2 fail "usage: jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment [--tag <8 hex>, comment only]"
   KEY="$key"
   asdlc_need_marker
   need_jira_base     # unset or refused (not https://<host>, a host not allowed): 1, as every other Jira script
-  asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" || FAIL_CODE=$? fail "$MCP_WHY"
+  asdlc_mcp_ticket_request "$key" "$purpose" "$ISSUE_FIELDS" "$tag" || FAIL_CODE=$? fail "$MCP_WHY"
 }
 
 # --- dispatch --------------------------------------------------------------------

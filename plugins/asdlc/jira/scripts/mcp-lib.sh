@@ -91,20 +91,20 @@ mcp_request_open() {  # <dir> <kind> <server> <extra-json>
 # session, no usable JIRA_BASE_URL host or a bad server name, else as mcp_request_open (2 a symbolic
 # link, 1 a failed write). It copies PIPELINE_COMMENT_MARKER into the request but does not check it:
 # the caller checks it first (asdlc_need_marker, which exits 1; jira-context.sh mcp-request).
-asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv>
-  local key="$1" kind="$2" ifields="$3" server host extra
+asdlc_mcp_ticket_request() {  # <KEY> <kind> <issue-fields csv> [questions tag, comment only]
+  local key="$1" kind="$2" ifields="$3" qtag="${4:-}" server host extra
   mcp_ticket_slot "$key" || return 2
   host="$(asdlc_mcp_cloud)" || { MCP_WHY="JIRA_BASE_URL is refused, so no MCP cloudId (see above)"; return 2; }
   server="$(asdlc_mcp_server)" || { MCP_WHY="ASDLC_JIRA_MCP_SERVER must be letters, digits, _ and - only"; return 2; }
   extra="$(jq -nc --arg key "$key" --arg kind "$kind" --arg cloud "$host" --arg marker "$PIPELINE_COMMENT_MARKER" \
-        --arg ifields "$ifields" --arg pfields "$MCP_PARENT_FIELDS" '
+        --arg ifields "$ifields" --arg qtag "$qtag" --arg pfields "$MCP_PARENT_FIELDS" '
       def md($f): {fields: $f, format: "markdown"};
       {key: $key, cloud_id: $cloud, marker: $marker,
        calls: (if $kind == "fetch" then {getJiraIssue: md(($ifields | split(",")) + ["comment"]), parent: md($pfields | split(","))}
                elif $kind == "check" then {getJiraIssue: md(($ifields | split(",")) + ["comment"])}
                elif $kind == "transition" then {getJiraIssue: md(["status"]), getTransitionsForJiraIssue: {}, transitionJiraIssue: {}}
                else {addCommentToJiraIssue: {}} end),
-       allow_keys: [$key]}')" || { MCP_WHY="could not write the request"; return 1; }
+       allow_keys: [$key]} + (if $kind == "comment" and $qtag != "" then {questions_tag: $qtag} else {} end)')" || { MCP_WHY="could not write the request"; return 1; }
   mcp_request_open "$MCP_DIR" "$kind" "$server" "$extra" || return $?
   jq -nc --arg t "mcp__${server}__$(if [ "$kind" = comment ]; then echo addCommentToJiraIssue; else echo getJiraIssue; fi)" \
         --arg cloud "$host" --arg key "$key" --slurpfile r "$MCP_DIR/request.json" '

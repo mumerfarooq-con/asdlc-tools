@@ -1,0 +1,8 @@
+## Applies to
+The reports page.
+
+## Acceptance criteria
+- An admin clicks Export -> gets a CSV file
+
+## Design
+A button in the toolbar.

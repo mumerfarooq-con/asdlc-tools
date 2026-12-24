@@ -99,11 +99,11 @@ t "the parser's named jq defs work on their own (jq -n)"
 D="$TICKET_JQ_DEFS"
 assert_eq "$(jq -nc "$D"'"What'"'"'s wrong (required)" | hn')" '"what is wrong"' "hn"
 assert_eq "$(jq -nc --argjson spec "$(ticket_spec feature)" "$D"'
-  tmpl_model("## Goal\n## Examples (x)\n## Must still work\n") as $m
+  tmpl_model("## Goal\n## Examples (x)\n## Must still work\n"; $spec) as $m
   | parse_sections("## Goal\nwhy\n## Must still work\nn/a\n"; $m; true; "md") as $s
   | [($s | map(select(.empty | not) | .n)), compute_missing($s; $m; $spec), not_sure($s)]')" '[["goal"],["What changes, per user type / Examples","Must still work"],false]' "tmpl_model, parse_sections, compute_missing, not_sure"
-assert_eq "$(jq -nc "$D"'
-  tmpl_model("## Suggested approach\n") as $m
+assert_eq "$(jq -nc --argjson spec "$(ticket_spec feature)" "$D"'
+  tmpl_model("## Suggested approach\n"; $spec) as $m
   | parse_sections("## Suggested approach\nWritten by: AI\nConfidence: high\n"; $m; true; "md") as $s
   | parse_guess($s; "suggested approach")')" '{"written_by":"ai","confidence":"high"}' "parse_guess"
 
@@ -250,7 +250,7 @@ ticket_parse "$TMP/i.json" "$TPL/feature.md" "$TMP/o.json"; J="$(cat "$TMP/o.jso
 assert_eq "$(q '.template')" '"feature"' "no issue type: the feature template"
 
 t "REST (wiki) and MCP (Markdown) versions of one ticket give the same parse except body"
-for n in bug-steps bug-complete feature-examples feature-table hints-only na-tbd not-sure legacy heading-variants smart-apostrophe bold-headings unknown-heading guess-filled guess-unfilled feature-bare; do
+for n in bug-steps bug-complete feature-examples feature-table hints-only na-tbd not-sure legacy heading-variants smart-apostrophe bold-headings unknown-heading guess-filled guess-unfilled feature-bare feature-ac feature-ac-bold feature-ac-nogoal feature-ac-both feature-ac-both-rev; do
   ty=Bug; case "$n" in feature-*) ty=Story ;; esac
   parse "$n" rest "$ty"; r="$(q 'del(.sections[].body)')"
   parse "$n" mcp "$ty"; m="$(q 'del(.sections[].body)')"
@@ -483,5 +483,39 @@ printf '## Goal\nx\n## What changes\nonly this\n' > "$TMP/ct.txt"; mkissue "$TMP
 ticket_parse "$TMP/i.json" "$TMP/ct.md" "$TMP/o.json" md
 assert_eq "$(jq -c '[.sections[] | select(.canonical != null) | .canonical]' "$TMP/o.json")" '["Goal","What changes"]' "the ticket's What changes fills the template's own What changes slot"
 assert_eq "$(jq -c .missing "$TMP/o.json")" '["What changes, per user type / Examples"]' "the per-user-type slot is still missing"
+
+t "alias: an \"Acceptance criteria\" heading is the feature template's Examples (REST wiki and MCP Markdown)"
+for v in rest mcp; do
+  for n in feature-ac feature-ac-bold; do
+    parse $n $v Story
+    assert_eq "$(q .missing)" "[]" "$n $v: the alias satisfies the either-or"
+    assert_eq "$(q '[.sections[] | select(.canonical == "Examples") | .empty]')" "[false]" "$n $v: reported under the canonical name Examples"
+    assert_eq "$(q '[.sections[] | select(.known and .canonical == null and .name != "Preamble")] | length')" "0" "$n $v: no unknown section"
+  done
+  parse feature-ac-nogoal $v Story
+  assert_eq "$(q .missing)" '["Goal","Must still work"]' "feature-ac-nogoal $v: Goal stays required (no What changes / Examples gap: the alias satisfies the either-or)"
+  assert_eq "$(q '[.sections[] | select(.canonical != null) | .canonical]')" '["Examples"]' "feature-ac-nogoal $v: only Examples is known (Applies to and Design are other sections)"
+done
+parse feature-ac rest Bug; assert_contains "$(q .missing)" "What's wrong" "a bug template has no such alias: its sections are still missing"
+assert_eq "$(q '[.sections[] | select(.name | test("Acceptance"; "i")) | .canonical]')" "[null]" "the bug template reads Acceptance criteria as an unknown section"
+
+t "alias: with both Examples and Acceptance criteria the first stays the section and the second is an unknown section"
+for v in rest mcp; do
+  parse feature-ac-both $v Story
+  assert_eq "$(q '[.sections[] | select(.canonical == "Examples") | .body | gsub("\\n"; " ") | test("clicks Export")]')" "[true]" "both $v: Examples (first) is the section"
+  assert_eq "$(q '[.sections[] | select(.canonical == null and .known == false) | .name]')" '["Acceptance criteria"]' "both $v: the later alias heading is an unknown section, named as typed"
+  assert_eq "$(q .missing)" "[]" "both $v: still satisfied"
+  parse feature-ac-both-rev $v Story
+  assert_eq "$(q '[.sections[] | select(.canonical == "Examples") | .body | test("viewer sees")]')" "[true]" "reversed $v: the alias heading came first and is the section"
+  assert_eq "$(q '[.sections[] | select(.canonical == null and .known == false) | .name]')" '["Examples"]' "reversed $v: the later Examples heading is the unknown section"
+  assert_eq "$(q '[.sections[] | select(.canonical == "Examples")] | length')" "1" "reversed $v: one Examples section"
+done
+# an override template without an Examples section: the alias has no target and does nothing
+printf '## Goal\n## Must still work\n## What changes, per user type\n' > "$TMP/nt.md"
+printf '## Goal\nx\n## Must still work\ny\n## Acceptance criteria\n- a\n' > "$TMP/nt.txt"; mkissue "$TMP/nt.txt" Story "$TMP/i.json"
+ticket_parse "$TMP/i.json" "$TMP/nt.md" "$TMP/o.json" md
+assert_eq "$(jq -c '[.sections[] | select(.canonical != null) | .canonical]' "$TMP/o.json")" '["Goal","Must still work"]' "no Examples in the template: the alias heading stays unknown"
+assert_eq "$(ticket_spec feature | jq -c .aliases)" '[{"n":"Examples","alias":"Acceptance criteria"}]' "the alias is one field of the one section list"
+assert_eq "$(ticket_spec bug | jq -c .aliases)" "[]" "bug has none"
 
 finish

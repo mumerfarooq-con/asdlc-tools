@@ -191,6 +191,7 @@ compute_state() {
   read_plan_hash
   CUR_HASH="$(body_of "$plan" | hash_body "$(progress_count "$plan")")"
   local never="  the header says $st, but this plan was never approved with /asdlc:plan approve (its plan_hash is the stamp's)"
+  local byhand="  set by hand, not a stub: re-plan it, or set skip"
   case "$st" in
     approved) if [ -n "$STORED_HASH" ] && [ "$CUR_HASH" = "$STORED_HASH" ]; then STATE=RUNNABLE; STATE_CODE=0
               elif [ "$HASH_KIND" = stamped ]; then STATE=PENDING; STATE_CODE=10
@@ -205,8 +206,8 @@ compute_state() {
     failed)        STATE=FAILED;    STATE_CODE=14 ;;
     skip|rejected) STATE=SKIP;      STATE_CODE=15 ;;
     stale)         STATE=STALE;     STATE_CODE=17 ;;
-    needs-info)    STATE=NEEDS_INFO; STATE_CODE=18 ;;
-    blocked)       STATE=BLOCKED;   STATE_CODE=19 ;;
+    needs-info)    STATE=NEEDS_INFO; STATE_CODE=18; STATE_MSG="$byhand" ;;
+    blocked)       STATE=BLOCKED;   STATE_CODE=19; STATE_MSG="$byhand" ;;
     *)             STATE=PENDING;   STATE_CODE=10 ;;
   esac
   return 0
