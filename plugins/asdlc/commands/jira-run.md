@@ -318,9 +318,11 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
   my `STATUS_DEFAULT` tickets in `JIRA_PROJECT_KEY`.)
   - `rest`: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh <selection>`.
   - `mcp`: do the "Search" of "Jira over MCP", with this selection.
-- Pending moves first (strict mode leaves some: a ticket whose move to To Do or Needs info did not happen): run
-  `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending`. It prints one line `<KEY> :todo|:needs-info` per undone move whose
-  plan is not a stub; no output = nothing to do. With `--key K`, handle only K's line. For each line: claim the key
+- Pending moves first (strict mode leaves some: a cleared or answered ticket whose move back to To Do did not happen): run
+  `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending`. It prints one line `<KEY> :todo` per undone move back to To Do whose
+  plan is still before the build (no plan yet, or pending, edited, runnable); a plan that is a stub, or is already being built or
+  done, prints nothing (a move to Needs info is never pending: it waits for the questions comment and step 1b asks for it); no output =
+  nothing to do. With `--key K`, handle only K's line. For each line: claim the key
   (`plan-state.sh claim ./plans/<KEY>.plan.md plan`; exit 10 or 2 → skip it, say "<KEY>: claimed by <label>" for 10), do the
   transition of step 1b.2 below with that target, run `ticket-check.sh moved <KEY> <target>` on success, release the claim
   (step 4). Report each: "<KEY>: moved to <status>" or "<KEY>: not moved to <status> — <what it says>; retried next run".
@@ -360,11 +362,14 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
      run on its own initiative, and no step runs `stub` or `unstub`):
      1. `NEXT comment` → the questions comment. Show me the command and wait for my go (the comment is confirm-each).
         REST: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-notify.sh --questions <KEY>`. MCP: the "Questions comment" of "Jira over MCP".
-        Only `COMMENT <id>` or `ALREADY_POSTED <id>` means the questions are posted. Anything else (I declined, it was denied, an exit
-        code, no output) → report "<KEY>: needs info — questions not posted (<why>)" and SKIP the `NEXT transition :needs-info`
-        line. Exit 1 (HTTP 000: the comment may have been posted): never post it again by hand; the next run finds it by its tag.
-        Exit 2: nothing to ask; report it.
-     2. `NEXT transition :needs-info` or `NEXT transition :todo` → the move, automatic (strict mode's standing authorization, below):
+        Only `COMMENT <id>` or `ALREADY_POSTED <id>` means the questions are posted. Then run
+        `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run <KEY>` again (offline; it prints `NEEDS_INFO same` and now the
+        `NEXT transition :needs-info` line, which `run` never prints before the comment is posted) and do that transition (step 2).
+        Anything else (I declined, it was denied, an exit code, no output) → report "<KEY>: needs info — questions not posted (<why>)",
+        do not re-run, and SKIP the `NEXT transition :needs-info` line, if one is printed (second guard: the move is never done without the posted
+        questions). Exit 1 (HTTP 000: the comment may have been posted): never post it again by hand; the next run finds it by its tag
+        and then prints the transition. Exit 2: nothing to ask; report it.
+     2. `NEXT transition :needs-info` or `NEXT transition :todo` (the first run of a new ticket prints no `:needs-info` line; it comes with the re-run of step 1) → the move, automatic (strict mode's standing authorization, below):
         under `mcp` the "Transition" of "Jira over MCP" with that target, under `rest`
         `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :needs-info|:todo`. On `MOVED`, `ALREADY` or REST success:
         `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved <KEY> <target>`, then report "<KEY>: moved to <status>". On a failure

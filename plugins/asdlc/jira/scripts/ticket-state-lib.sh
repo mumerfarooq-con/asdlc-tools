@@ -24,7 +24,7 @@
 #                                         digits or "unknown" (a post whose id was not kept: the tag scan still finds
 #                                         it). Returns 2 for a bad tag or id, or a symlink
 #
-# The questions comment (strict mode; M4b S3). It lives here, not in ticket-lib.sh, because it is built from the
+# The questions comment (strict mode). It lives here, not in ticket-lib.sh, because it is built from the
 # state file's missing list and records into it; the parser library stays free of state.
 #   tc_questions_tag <name>...            prints the first 8 hex of the sha256 of the names sorted (LC_ALL=C), one
 #                                         per element, joined by ","; returns 2 with no names

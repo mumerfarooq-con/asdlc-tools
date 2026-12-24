@@ -6,19 +6,25 @@
 #   ticket-check.sh run <KEY>        one verdict line (below)
 #   ticket-check.sh sections <KEY>   one "<canonical name|other|Preamble> filled|empty" line per section,
 #                                    then "missing: <names>|none" (for setup and the eval); read-only
-#   ticket-check.sh pending          one "<KEY> :todo|:needs-info" line per ticket whose move in Jira is not
-#                                    done and whose plan is no longer a stub (a cleared or answered ticket whose :todo
-#                                    move failed; the orchestrator retries it)
+#   ticket-check.sh pending          one "<KEY> :todo" line per ticket whose move back to STATUS_TODO is not done
+#                                    (a cleared or answered ticket whose move failed) and whose plan is still
+#                                    before the build: no plan yet, or PENDING, EDITED or RUNNABLE per plan-state.sh
+#                                    check. A plan that is EXECUTING, WAITING, DONE, FAILED, SKIP or STALE prints
+#                                    nothing and its stale move is dropped from the state (so it never fires again,
+#                                    even when the ticket was later re-planned); a stub prints nothing. :todo is the
+#                                    only output: a :needs-info move is never pending, it waits for the questions
+#                                    comment and is asked for by "run" alone
 #   ticket-check.sh moved <KEY> <:todo|:needs-info>   record that the orchestrator made that move
 # Verdict lines of run (the first word is the verdict; the rest is template vocabulary):
 #   PLAN pass                        the ticket follows the template; plan it
 #   PLAN warn <n> missing: <names>   gaps; plan it, each gap becomes an open question (warn mode)
 #   PLAN cleared | PLAN unblocked    a stub was removed (plans/<KEY>/last-stub.md); plan it
 #   BLOCKED <KEY>, <KEY>             an unfinished ticket blocks it: a "blocked" stub is kept, do not plan
-# Strict mode only (TICKET_CHECK_MODE=strict), each followed by NEXT lines for the orchestrator (D-B11, OPEN-5):
+# Strict mode only (TICKET_CHECK_MODE=strict), each followed by NEXT lines for the orchestrator:
 #   NEEDS_INFO new <names>           an incomplete ticket: a needs-info stub is written; do not plan
 #   NEEDS_INFO changed <names>       the stub's missing list changed (a new questions tag); do not plan
-#   NEEDS_INFO same                  nothing changed since the stub was written; do not plan
+#   NEEDS_INFO same                  nothing changed since the stub was written; do not plan (also what the re-run
+#                                    after the questions comment is posted prints, with the transition line alone)
 #   PLAN answered <n> missing, <m> new comments   still incomplete but a human commented: stub removed; plan it
 #   (PLAN cleared / PLAN unblocked also apply, and BLOCKED when an unfinished blocker is found on a PLAN row.)
 #   An answered or cleared ticket whose plan is never written (planning failed or was interrupted) is not new at the
@@ -29,8 +35,10 @@
 #   back to STATUS_NEEDS_INFO by hand (no :todo move pending) makes it a new ticket again: NEEDS_INFO new, no
 #   second comment (its tag is recorded). Warn mode writes nothing here, so strict -> warn -> strict keeps it.
 #   NEXT comment                     the questions comment is not posted yet (not found by its tag either)
-#   NEXT transition :needs-info      the ticket is not in STATUS_NEEDS_INFO in Jira yet. It is printed with NEXT
-#                                    comment on the first run: the orchestrator moves only once the comment is posted
+#   NEXT transition :needs-info      the ticket is not in STATUS_NEEDS_INFO in Jira yet. It is printed ONLY when the
+#                                    questions comment is posted (recorded in the state) or found by its tag, never
+#                                    on the same run as NEXT comment: the orchestrator posts the comment, runs
+#                                    "run <KEY>" again (NEEDS_INFO same, the transition line alone), then moves
 #   NEXT transition :todo            the ticket must go back to STATUS_TODO (cleared or answered)
 # A move is pending (ticket-check.json move.done false) until the fetched status equals its target or
 # "moved" records it; every run prints NEXT transition again until then. <names> are canonical names, "; "
@@ -119,11 +127,20 @@ case "$SUB" in
     for f in plans/*/ticket-check.json; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
       k="$(basename "$(dirname "$f")")"; asdlc_is_key "$k" || continue
-      want="$(jq -r '.move | if type == "object" and .done == false and (.want == "todo" or .want == "needs-info") then .want else empty end' "$f" 2>/dev/null)" || continue
+      # Only a :todo move is ever pending. A needs-info move waits for the questions comment and run asks for it.
+      want="$(jq -r '.move | if type == "object" and .done == false and .want == "todo" then .want else empty end' "$f" 2>/dev/null)" || continue
       [ -n "$want" ] || continue
-      # A plan that is still a stub waits for the ticket; only a cleared one has a move to retry.
+      # Where the plan is decides. A stub waits for the ticket (nothing to retry yet). Before the build (no plan, or
+      # PENDING, EDITED, RUNNABLE) the move is retried. Past it (EXECUTING, WAITING, DONE, FAILED, SKIP, STALE) the
+      # ticket has moved on: the move is dropped, so a built ticket is never sent back to To Do.
       [ -z "$("$PS" stub-kind "plans/$k.plan.md" 2>/dev/null || true)" ] || continue
-      echo "$k :$want"
+      st="$("$PS" check "plans/$k.plan.md" 2>/dev/null | head -n 1 | awk '{print $1}' || true)"
+      case "$st" in
+        MISSING|PENDING|EDITED|RUNNABLE) echo "$k :$want" ;;
+        "") ;;   # unreadable: neither list nor drop
+        *) case "$("$PS" claimed "plans/$k.plan.md" 2>/dev/null || true)" in live*|other-host*) ;; *)
+             tc_state_write "$k" '{"move":null}' >/dev/null 2>&1 || true ;; esac ;;
+      esac
     done
     DONE=1; exit 0 ;;
   moved)
@@ -170,16 +187,26 @@ blocker_check() {  # <issue.json>
   BLOCK_REASON="$(printf '%s' "$BLOCK_REASON" | tr -d '\000-\037' | cut -c1-300)"
 }
 
-# The ids of the human comments of the fetch, as a JSON array (no bodies): [] when none can be read. A comment
+# The ids of the human comments of the fetch, as a JSON array (no bodies). Fails (status 1, nothing printed) when
+# the comment pages cannot be read: an unknown thread must never be taken for "no comments yet" (the next run
+# would count every old comment as an answer). A comment
 # holding an "asdlc-check:" line is the pipeline's own (a changed marker must not turn old questions into
 # answers), so it is never a human comment.
 seen_ids() {  # <dir holding comments-*.json>
-  comments_all "$1" "$D/c.json" 2>/dev/null || { echo '[]'; return 0; }
+  comments_all "$1" "$D/c.json" 2>/dev/null || return 1
   jq -c --arg m "${PIPELINE_COMMENT_MARKER-}" "$JQ_COMMON"'
     def tagged: (.body | if type == "string" then split("\n")
         elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
         else [] end) | any(.[]; gsub("\\r"; "") | sub("^\\s+"; "") | startswith("asdlc-check:"));
-    [.[] | select(ispipe | not) | select(tagged | not) | .id | num] | sort' "$D/c.json" 2>/dev/null || echo '[]'
+    [.[] | select(ispipe | not) | select(tagged | not) | .id | num] | sort' "$D/c.json" 2>/dev/null
+}
+# seen_ids for a caller in the run: strict mode stops (exit 1, no verdict) when the thread is unreadable; warn
+# mode keeps no ids and does not need them.
+seen_now() {  # <dir>
+  local r
+  if r="$(seen_ids "$1")"; then printf '%s' "$r"
+  elif [ "$STRICT" = 1 ]; then echo "ticket-check: cannot read the comments of $KEY (plans/$KEY/raw); fetch it again" >&2; exit 1
+  else echo '[]'; fi
 }
 
 case "${TICKET_CHECK_MODE:-}" in strict|warn) ;; *) die2 "TICKET_CHECK_MODE must be strict or warn (is '${TICKET_CHECK_MODE:-}')" ;; esac
@@ -229,7 +256,7 @@ case "$SUB" in
       [ -n "$CURL" ] && [ "$CURL" = "$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')" ]
     }
     STATE="$(tc_state_read "$KEY" || true)"; [ -n "$STATE" ] || STATE='{}'
-    # A pending move is done when Jira already shows its target (D-B11): record it, then forget it here.
+    # A pending move is done when Jira already shows its target: record it, then forget it here.
     MOVE_WANT="$(printf '%s' "$STATE" | jq -r '.move | if type == "object" and .done == false and (.want == "todo" or .want == "needs-info") then .want else "" end')"
     if [ -n "$MOVE_WANT" ] && status_is "$MOVE_WANT"; then
       claim_check
@@ -247,7 +274,7 @@ case "$SUB" in
     # --- strict mode, a ticket that fails the template: ask, never plan ---
     ROW=""; NEWC=0; HUM='[]'; SEEN='[]'; PEND=""
     if [ "$STRICT" = 1 ] && [ "$N" -gt 0 ]; then
-      HUM="$(seen_ids "$COMDIR")"
+      HUM="$(seen_now "$COMDIR")"
       if [ "$STUBKIND" = needs-info ]; then
         SEEN="$(printf '%s' "$STATE" | jq -c '.seen_comment_ids | if type == "array" then map(tostring) else [] end')"
         NEWC="$(jq -nr --argjson h "$HUM" --argjson s "$SEEN" '[$h[] | select(. as $i | $s | index($i) | not)] | length')"
@@ -291,7 +318,11 @@ EOF2
       state_write "$PATCH"
       case "$ROW" in same) echo "NEEDS_INFO same" ;; *) echo "NEEDS_INFO $ROW $NAMES" ;; esac
       [ "$POSTED" = 1 ] || echo "NEXT comment"
-      [ "$(tc_state_read "$KEY" | jq -r '.move | if type == "object" and .want == "needs-info" and .done == false then "y" else "n" end')" != y ] || echo "NEXT transition :needs-info"
+      # The move only once the comment is posted or found (a ticket parked in Needs info with no questions is never
+      # asked again); the orchestrator runs this check again after posting and then sees the line alone.
+      if [ "$POSTED" = 1 ] && [ "$(tc_state_read "$KEY" | jq -r '.move | if type == "object" and .want == "needs-info" and .done == false then "y" else "n" end')" = y ]; then
+        echo "NEXT transition :needs-info"
+      fi
       DONE=1; exit 0
     fi
 
@@ -301,7 +332,7 @@ EOF2
     # What a cleared needs-info stub leaves behind: the answer (or the fix) is recorded with the comment ids it
     # was made on, so a plan that never gets written is not mistaken for a new ticket at the next run.
     RESNEW=""; SEENNOW='[]'
-    if [ "$CLEARING" = 1 ]; then SEENNOW="$(seen_ids "$COMDIR")"; if [ "$N" -gt 0 ]; then RESNEW=answered; else RESNEW=cleared; fi; fi
+    if [ "$CLEARING" = 1 ]; then SEENNOW="$(seen_now "$COMDIR")"; if [ "$N" -gt 0 ]; then RESNEW=answered; else RESNEW=cleared; fi; fi
     if [ "$BLOCK_N" -gt 0 ]; then
       KEYS_JSON="$(printf '%s\n' "$BLOCK_KEYS" | jq -Rc 'select(length > 0)' | jq -sc .)"
       JOINED="$(printf '%s\n' "$BLOCK_KEYS" | awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }')"
@@ -320,7 +351,8 @@ EOF2
           '{mode:$mode, template:$t, verdict:"blocked", missing:$miss, not_sure:$ns, blockers:$b}')"
       else
         ps_call stub "$PLANF" blocked "$BLOCK_REASON"
-        PATCH="$(jq -nc --arg mode "$TICKET_CHECK_MODE" --arg t "$KIND" --argjson miss "$MISSING_JSON" --argjson ns "$NOT_SURE" --argjson b "$KEYS_JSON" --argjson seen "$(seen_ids "$COMDIR")" --argjson mp "$MP" --arg res "$RESNEW" \
+        SEENB="$(seen_now "$COMDIR")"
+        PATCH="$(jq -nc --arg mode "$TICKET_CHECK_MODE" --arg t "$KIND" --argjson miss "$MISSING_JSON" --argjson ns "$NOT_SURE" --argjson b "$KEYS_JSON" --argjson seen "$SEENB" --argjson mp "$MP" --arg res "$RESNEW" \
           '{mode:$mode, template:$t, verdict:"blocked", missing:$miss, not_sure:$ns, blockers:$b, seen_comment_ids:$seen} + $mp + (if $res == "" then {} else {resume:$res} end)')"
       fi
       state_write "$PATCH"
@@ -333,7 +365,7 @@ EOF2
         set_todo_move
         if [ "$N" -gt 0 ]; then WORD="answered $N missing, $NEWC new comments"; fi
       elif [ "$STUBKIND" = needs-info ] && [ "$(printf '%s' "$STATE" | jq -r '.move | if type == "object" and .want == "needs-info" then "y" else "n" end')" = y ]; then
-        MP='{"move":null}'   # warn mode: no Jira write (OPEN-11), so no move to retry
+        MP='{"move":null}'   # warn mode: no Jira write, so no move to retry
       fi
       PATCH="$(jq -nc --arg mode "$TICKET_CHECK_MODE" --arg t "$KIND" --arg v "${WORD%% *}" --argjson miss "$MISSING_JSON" --argjson ns "$NOT_SURE" --argjson mp "$MP" --arg res "$RESNEW" --argjson seen "$SEENNOW" \
         '{mode:$mode, template:$t, verdict:$v, missing:$miss, not_sure:$ns, blockers:[]} + $mp

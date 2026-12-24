@@ -222,7 +222,11 @@ run "$SETUP" check; assert_contains "$OUT" 'FAIL  status STATUS_NEEDS_INFO: "nee
 sandbox 'TICKET_CHECK_MODE=strict' 'JIRA_TRANSPORT=mcp' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures basic; "$SETUP" docs >/dev/null
 run "$SETUP" check
 assert_eq "$CODE" "1" "strict over MCP only: exit"
-assert_contains "$OUT" "FAIL  TICKET_CHECK_MODE=strict: strict needs a Jira login once, to confirm STATUS_NEEDS_INFO" "fail closed"
+assert_contains "$OUT" "FAIL  TICKET_CHECK_MODE=strict: strict needs one REST read to confirm STATUS_NEEDS_INFO" "fail closed; with a login set the message says the transport is the problem"
+assert_contains "$OUT" "set JIRA_TRANSPORT=auto (or rest)" "and what to change"
+assert_not_contains "$OUT" "set JIRA_EMAIL and JIRA_TOKEN" "not the misleading advice"
+run env -u ASDLC_FIXTURES -u JIRA_EMAIL -u JIRA_TOKEN "$SETUP" check
+assert_contains "$OUT" "FAIL  TICKET_CHECK_MODE=strict: strict needs a Jira login once" "explicit mcp and no login: the login message"
 assert_eq "$(requests | jq '[.[] | select(.path | test("/rest/api/"))] | length')" "0" "and no Jira request was made"
 sandbox 'TICKET_CHECK_MODE=strict'; use_fixtures basic; "$SETUP" docs >/dev/null
 run env -u ASDLC_FIXTURES -u JIRA_EMAIL -u JIRA_TOKEN "$SETUP" check

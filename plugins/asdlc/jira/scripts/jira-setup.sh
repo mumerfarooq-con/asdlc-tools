@@ -225,8 +225,14 @@ do_check() {
     if [ "$have_login" -eq 1 ]; then warn "JIRA_TRANSPORT=mcp: the Jira token checks and REST test calls are skipped; the Atlassian MCP connector does the Jira work"
     else warn "no Jira login (JIRA_EMAIL/JIRA_TOKEN) with JIRA_TRANSPORT=$JIRA_TRANSPORT: the Jira token checks and REST test calls are skipped"; fi
     warn "without a Jira token over MCP you lose: ticket images (the connector cannot download attachments), watchers, sprints and the board lookups, the status-name check (MCP does not report unknown statuses), and the REST fallback for truncated comment threads (such a ticket is refused)"
-    # Strict moves tickets to STATUS_NEEDS_INFO, and over MCP alone the status list cannot be read: fail closed (OPEN-4).
-    [ "$TICKET_CHECK_MODE" != strict ] || fail "TICKET_CHECK_MODE=strict: strict needs a Jira login once, to confirm STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\") exists in the $JIRA_PROJECT_KEY workflow; set JIRA_EMAIL and JIRA_TOKEN and run check again, or use TICKET_CHECK_MODE=warn"
+    # Strict moves tickets to STATUS_NEEDS_INFO, and over MCP alone the status list cannot be read: fail closed.
+    if [ "$TICKET_CHECK_MODE" = strict ]; then
+      if [ "$have_login" -eq 1 ]; then
+        fail "TICKET_CHECK_MODE=strict: strict needs one REST read to confirm STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\") exists in the $JIRA_PROJECT_KEY workflow, and JIRA_TRANSPORT=mcp skips every REST call even with a login; set JIRA_TRANSPORT=auto (or rest) and run check again, or use TICKET_CHECK_MODE=warn"
+      else
+        fail "TICKET_CHECK_MODE=strict: strict needs a Jira login once, to confirm STATUS_NEEDS_INFO (\"$STATUS_NEEDS_INFO\") exists in the $JIRA_PROJECT_KEY workflow; set JIRA_EMAIL and JIRA_TOKEN (JIRA_TRANSPORT must not be mcp) and run check again, or use TICKET_CHECK_MODE=warn"
+      fi
+    fi
     warn "check the connector in /asdlc:jira-setup (MCP step): the tool is present, you are signed in, and project $JIRA_PROJECT_KEY has tickets"
   fi
   if [ "$bb_rest" -eq 1 ]; then

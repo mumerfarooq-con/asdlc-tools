@@ -14,6 +14,7 @@ mkraw() {
   if [ "$src" = rest ]; then
     jq -n --arg k "$k" --rawfile d "$3" --arg t "$4" '{key: $k, fields: {issuetype: {name: $t}, description: $d}}' > "$d/issue.json"
     echo '{"source":"rest"}' > "$d/fetch.json"
+    echo '{"comments":[],"total":0,"startAt":0,"maxResults":100}' > "$d/comments-0.json"
   else
     jq -n --arg k "$k" --rawfile d "$3" --arg t "$4" '{key: $k, fields: {issuetype: {name: $t}, description: $d,
       comment: {comments: [], total: 0, startAt: 0, maxResults: 100}}}' > "$d/mcp-issue.json"
@@ -60,8 +61,7 @@ sandbox TICKET_CHECK_MODE=strict
 mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; run "$TC" run PROJ-1
 assert_eq "$CODE" "0" "strict: exit"
 assert_eq "$OUT" "NEEDS_INFO new Goal; What changes, per user type / Examples; Must still work
-NEXT comment
-NEXT transition :needs-info" "strict: verdict and NEXT lines"
+NEXT comment" "strict: verdict and NEXT comment only (the move waits for the posted comment)"
 assert_eq "$ERR" "" "strict: no 'checked as warn' note any more"
 mkraw PROJ-2 rest "$F/bug-complete.rest.txt" Bug; run "$TC" run PROJ-2
 assert_eq "$OUT" "PLAN pass" "strict: a pass is a pass"; assert_eq "$ERR" "" "strict: a pass is silent"
@@ -417,8 +417,7 @@ for v in rest mcp; do
   run "$TC" run PROJ-1
   assert_eq "$CODE" "0" "$v: exit"
   assert_eq "$OUT" "NEEDS_INFO new $NAMES3
-NEXT comment
-NEXT transition :needs-info" "$v: verdict and NEXT lines, in this order"
+NEXT comment" "$v: verdict and NEXT comment only, no transition line before the comment is posted"
   assert_eq "$ERR" "" "$v: stderr"
   assert_eq "$(st PROJ-1)" "NEEDS_INFO" "$v: the plan is a needs-info stub"
   assert_eq "$("$PSH" get "$(planf PROJ-1)" stub)" "needs-info" "$v: stub header"
@@ -432,12 +431,11 @@ t "strict: the same list again prints the pending NEXT lines again; recorded com
 strictbare rest; run "$TC" run PROJ-1; i1="$(inode "$(planf PROJ-1)")"
 run "$TC" run PROJ-1
 assert_eq "$OUT" "NEEDS_INFO same
-NEXT comment
-NEXT transition :needs-info" "same list, nothing done: both again"; assert_eq "$(inode "$(planf PROJ-1)")" "$i1" "the stub is not rewritten"
+NEXT comment" "same list, nothing posted: the comment again, still no transition line"; assert_eq "$(inode "$(planf PROJ-1)")" "$i1" "the stub is not rewritten"
 ql tc_record_comment PROJ-1 "$TAG3" 4242
 run "$TC" run PROJ-1
 assert_eq "$OUT" "NEEDS_INFO same
-NEXT transition :needs-info" "comment posted, move not done: only the transition (critic #2)"
+NEXT transition :needs-info" "comment posted, move not done: only the transition"
 run "$TC" moved PROJ-1 :needs-info; assert_eq "$CODE" "0" "moved: exit"
 run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same" "comment posted and move done: no NEXT line"
 assert_eq "$(jq -c '[.comment.id, .move.done]' "$SB/plans/PROJ-1/ticket-check.json")" '["4242",true]' "state keeps both"
@@ -545,10 +543,56 @@ CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID=aaaa-me run "$TC" run PROJ-1
 assert_eq "$CODE" "10" "exit"; assert_eq "$OUT" "" "no verdict"; assert_eq "$(shasum "$SB/plans/PROJ-1/ticket-check.json" | cut -c1-40)" "$tcb" "state untouched"
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
 
-t "pending: a needs-info move on a plan that is no longer a stub is listed too; unreadable state files are skipped"
+t "pending: a :todo move is listed only while the plan is before the build; a later plan state prints nothing and drops the stale move"
+sandbox
+for st in approved pending executing waiting done failed skip; do
+  mkdir -p plans/PROJ-7; echo '{"v":1,"key":"PROJ-7","move":{"want":"todo","done":false}}' > plans/PROJ-7/ticket-check.json
+  printf '# PROJ-7: plan\n\n## Changes\n### Task 1\nDo it.\n' > "$(planf PROJ-7)"; "$PSH" stamp "$(planf PROJ-7)" >/dev/null
+  [ "$st" = pending ] || approve_plan "$(planf PROJ-7)" "$st"
+  run "$TC" pending; assert_eq "$CODE" "0" "$st: exit"
+  case "$st" in
+    approved|pending) assert_eq "$OUT" "PROJ-7 :todo" "$st: a plan before the build: the move is retried"
+                      assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" '{"want":"todo","done":false}' "$st: the move is kept" ;;
+    *) assert_eq "$OUT" "" "$st: nothing printed (a built ticket is never sent back to To Do)"
+       assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" "null" "$st: the stale move is dropped, so it never fires again" ;;
+  esac
+done
+run "$TC" pending; assert_eq "$OUT" "" "and after the drop: still nothing"
+rm -f "$(planf PROJ-7)"; echo '{"v":1,"key":"PROJ-7","move":{"want":"todo","done":false}}' > plans/PROJ-7/ticket-check.json
+run "$TC" pending; assert_eq "$OUT" "PROJ-7 :todo" "no plan at all (the planner has not run yet): listed"
+printf '# PROJ-7: plan\n\n## Changes\n### Task 1\nDo it.\n' > "$(planf PROJ-7)"; "$PSH" stamp "$(planf PROJ-7)" >/dev/null; approve_plan "$(planf PROJ-7)" executing
+echo 'edit' >> "$(planf PROJ-7)"; run "$TC" pending; assert_eq "$OUT" "" "an executing plan that was edited: still nothing"
+
+t "strict: an unreadable comment thread is an error (exit 1, no verdict, nothing written), never 'no comments yet'"
+strictbare rest; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
+run "$TC" run PROJ-1; assert_eq "$CODE" "1" "new ticket, no comment pages: exit 1"; assert_eq "$OUT" "" "no verdict"
+[ ! -e "$(planf PROJ-1)" ] && [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "something was written for an unknown thread"
+strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
+run "$TC" run PROJ-1; assert_eq "$CODE" "1" "stub in place, pages gone: exit 1, no PLAN answered"; assert_eq "$OUT" "" "no verdict"
+assert_eq "$(st PROJ-1)" "NEEDS_INFO" "the stub stays"
+strictbare rest; echo '{ broken' > "$SB/plans/PROJ-1/raw/comments-0.json"; run "$TC" run PROJ-1; assert_eq "$CODE" "1" "malformed pages: exit 1"
+sandbox TICKET_CHECK_MODE=warn; mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
+run "$TC" run PROJ-1; assert_eq "$CODE" "0" "warn mode does not read comments: unchanged"
+
+t "strict: the first run prints no move; once the questions comment is recorded the re-run prints the transition alone; every other end prints none"
+strictbare rest; run "$TC" run PROJ-1
+assert_not_contains "$OUT" "transition" "first run: no transition line"
+ql tc_record_comment PROJ-1 "$TAG3" 4242
+run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same
+NEXT transition :needs-info" "after the post: the re-run prints the transition alone (no NEXT comment)"
+strictbare rest; run "$TC" run PROJ-1; run "$TC" run PROJ-1
+assert_not_contains "$OUT" "transition" "declined (nothing recorded): the re-run still prints no transition"
+strictbare rest; run "$TC" run PROJ-1
+comments PROJ-1 "$(jq -nc --arg t "$TAG3" '[{id:"555", body:("[asdlc] x\nasdlc-check: " + $t)}]')"
+run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same
+NEXT transition :needs-info" "HTTP 000 then the next run: found by its tag, then the move"
+run "$TC" pending; assert_eq "$OUT" "" "a needs-info move is never pending"
+
+t "pending: a needs-info move is never listed (it waits for the comment and only run asks for it); unreadable state files are skipped"
 sandbox; mkdir -p plans/PROJ-5 plans/PROJ-6
 echo '{"v":1,"key":"PROJ-5","move":{"want":"needs-info","done":false}}' > plans/PROJ-5/ticket-check.json; echo '{' > plans/PROJ-6/ticket-check.json
-run "$TC" pending; assert_eq "$OUT" "PROJ-5 :needs-info" "listed"; assert_eq "$CODE" "0" "exit 0"
+run "$TC" pending; assert_eq "$OUT" "" "not listed"; assert_eq "$CODE" "0" "exit 0"
+assert_eq "$(jq -c .move plans/PROJ-5/ticket-check.json)" '{"want":"needs-info","done":false}' "and left as it is"
 
 t "strict: an answered ticket whose plan is never written stays planned-pending (the 1.20.0 smoke's dryX); no stub, no re-asking, the answer stays seen"
 strictbare rest; comments PROJ-1 '[{"id":"101","body":"first"}]'; run "$TC" run PROJ-1; run "$TC" moved PROJ-1 :needs-info

@@ -308,16 +308,19 @@ Set `TICKET_CHECK_MODE=strict` and an incomplete ticket (a required section miss
 planned. The check itself only prints a verdict and `NEXT` lines; the orchestrator (`/asdlc:jira-run`) does the Jira writes.
 
 - **First run.** `ticket-check.sh run` writes a needs-info stub (`plan-state.sh stub`), saves `plans/<KEY>/ticket-check.json`
-  with a pending move to Needs info, and prints `NEEDS_INFO new <names>` then `NEXT comment` and `NEXT transition :needs-info`.
+  with a pending move to Needs info, and prints `NEEDS_INFO new <names>` then `NEXT comment` only: the move to Needs info is not printed yet.
   The blocker check does not run for a ticket that fails the template: questions come first.
 - **The questions comment.** `/asdlc:jira-run` shows you the command and waits for your go, every time. Over REST it runs
   `jira-notify.sh --questions <KEY>`; over MCP, `jira-notify.sh --questions-adf <KEY>`, the `addCommentToJiraIssue` call you
   confirm, then `jira-notify.sh --from-mcp <KEY>`. The body starts with `PIPELINE_COMMENT_MARKER`, asks one fixed question per
   missing section, and ends with the line `asdlc-check: <tag>`. It mentions nobody, adds no watcher, needs no
   `NOTIFY_ACCOUNT_IDS`, and holds no text from the ticket. If the call is declined or fails, it is not retried or replaced by another comment; the run reports "questions not posted" and asks again next run.
-- **The move is automatic, after the comment.** The transition to Needs info runs only after the questions step printed
-  `COMMENT <id>` or `ALREADY_POSTED <id>`. Any other outcome means "not posted", whatever the exit code, and the ticket is
-  not moved. Moves are automatic and reported; the comment is confirmed each time.
+- **The move is automatic, after the comment.** `ticket-check.sh run` prints `NEXT transition :needs-info` only when the
+  questions comment is posted (recorded in the state) or found by its tag. After the questions step printed
+  `COMMENT <id>` or `ALREADY_POSTED <id>`, `/asdlc:jira-run` runs `ticket-check.sh run <KEY>` again; that run prints
+  `NEEDS_INFO same` and the transition line alone, and the orchestrator does it. Any other outcome means "not posted",
+  whatever the exit code: no re-run, no transition line, the ticket is not moved. Moves are automatic and reported; the comment
+  is confirmed each time.
 - **De-dup and the tag.** The tag is the first 8 hex characters of the sha256 of the sorted missing names. `jira-notify.sh` records the
   posted comment's id in `ticket-check.json` itself (`unknown` when the MCP hook kept none), so a crash between posting and
   saving cannot post twice. Before it asks for a comment, the check also scans the fetched comments for the current tag line
@@ -326,11 +329,13 @@ planned. The check itself only prints a verdict and `NEXT` lines; the orchestrat
   posted: the next run finds it by its tag, and nobody should post it again by hand. Any Jira user can suppress one questions comment by
   posting the tag line themselves; that is the same trust as the marker. A changed missing list makes a new tag and so one new comment.
 - **A move is pending until Jira shows it.** The state file holds `move: {want, done}`. Each run compares the fetched status
-  with the pending target and records `done` when they match; until then it prints `NEXT transition` again, and the move
-  to Needs info waits until the tag is posted. `ticket-check.sh moved <KEY> <:todo|:needs-info>` records a move the orchestrator
+  with the pending target and records `done` when they match; until then it prints `NEXT transition` again (the move
+  to Needs info only once the tag is posted). `ticket-check.sh moved <KEY> <:todo|:needs-info>` records a move the orchestrator
   made (a false claim is corrected at the next re-check, which reads the real status). `ticket-check.sh pending` lists
-  `<KEY> :todo|:needs-info` for every undone move whose plan is not a stub (a cleared or answered ticket whose move to
-  To Do failed); Phase B starts by retrying them.
+  `<KEY> :todo` for every undone move back to To Do (a cleared or answered ticket whose move failed) whose plan is still before the
+  build (no plan yet, or pending, edited, runnable); Phase B starts by retrying them. A plan that is a stub prints nothing, and a plan
+  that is executing, waiting, done, failed, skipped or stale prints nothing and its stale move is dropped from the state, so a built
+  ticket is never sent back to To Do. `:needs-info` is never printed by `pending`: that move waits for the comment and only `run` asks for it.
 - **Answers.** A human comment, one that does not start with the marker and holds no `asdlc-check:` line, that the state
   has not seen counts as an answer. Automation comments (a merge bot, a workflow rule) must start with the marker, or they count as answers.
   A comment holding an `asdlc-check:` line never counts as an answer, so changing `PIPELINE_COMMENT_MARKER` no longer
@@ -340,10 +345,10 @@ The re-run table (strict, a stub exists or not; the blocker check runs on every 
 
 | Now | Verdict | Writes | NEXT lines |
 |---|---|---|---|
-| new ticket fails | `NEEDS_INFO new <names>` | needs-info stub; state; move to Needs info pending | `NEXT comment` (unless posted), `NEXT transition :needs-info` |
+| new ticket fails | `NEEDS_INFO new <names>` | needs-info stub; state; move to Needs info pending | `NEXT comment` (unless posted); the first run prints no transition |
 | stub, still failing, new human comments | `PLAN answered <n> missing, <m> new comments` | stub removed; move to To Do pending unless the status is already To Do | `NEXT transition :todo` |
-| stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment`, `NEXT transition :needs-info` |
-| stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the move is not done |
+| stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment` |
+| stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the tag is posted or found and the move is not done (this is the re-run after the comment) |
 | stub, now passes | `PLAN cleared` | stub removed; move to To Do pending | `NEXT transition :todo` |
 | no stub and no plan, last verdict `answered` (or `cleared`), still failing | the same `PLAN answered <n> missing, <m> new comments` (or `PLAN cleared`) again; `<m>` counts only comments newer than the recorded ones | state (the answering comment ids are kept as seen) | `NEXT transition :todo` only while that move is pending |
 | the same, but a human moved the ticket back to Needs info by hand (no `:todo` move pending) | `NEEDS_INFO new <names>` | needs-info stub; the recorded questions comment is reused | none when the tag is already posted and Jira already shows Needs info |
@@ -354,8 +359,8 @@ answers. A later human comment adds to the count, a changed description changes 
 `strict -> warn -> strict` keeps it: warn mode writes nothing here. A needs-info stub is also written again, as a new ticket, after a
 hand move back to Needs info. The state file keeps this in `resume: answered|cleared` (an older state without it falls back to `verdict`).
 
-`NEXT transition :needs-info` is printed only once the tag is posted; with the comment unposted only `NEXT comment` is printed
-and the move waits. A fixed description (the stub's ticket now passes) is planned as a new ticket and moved back to To Do.
+`NEXT transition :needs-info` is printed only once the tag is posted or found; with the comment unposted only `NEXT comment` is
+printed and the move waits. After the comment is posted, the orchestrator runs the check again and gets the transition alone. A fixed description (the stub's ticket now passes) is planned as a new ticket and moved back to To Do.
 
 - **`/asdlc:jira-run`.** For `NEXT comment` it posts the questions comment as above; for `NEXT transition` it moves the ticket
   (`jira-transition.sh <KEY> :needs-info|:todo`, or the MCP transition steps) and runs `ticket-check.sh moved`. A failed move is
@@ -375,8 +380,8 @@ and the move waits. A fixed description (the stub's ticket now passes) is planne
 
 `plans/<KEY>/ticket-check.json` is written (atomically, never through a symbolic link) when a stub is written or removed and on every strict run.
 It holds `{v, key, checked_at, mode, template, verdict, missing, not_sure, blockers, seen_comment_ids, comment, move}`:
-canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` is `{tag, id}` once the questions comment is posted (else `null`), and `move` is `{want, done}` while a move is pending (else `null`); both are set only in strict mode. `ticket-check.sh pending` prints one `<KEY> :todo|:needs-info`
-line per state file whose move is not done and whose plan is not a stub, and `moved <KEY> <:todo|:needs-info>` records a move
+canonical section names, ticket keys, comment ids and counts only, no ticket text. `comment` is `{tag, id}` once the questions comment is posted (else `null`), and `move` is `{want, done}` while a move is pending (else `null`); both are set only in strict mode. `ticket-check.sh pending` prints one `<KEY> :todo`
+line per state file whose move back to To Do is not done and whose plan is still before the build, and `moved <KEY> <:todo|:needs-info>` records a move
 as done. A state file is the run's own record, not an approval.
 
 ## Transport
@@ -1065,7 +1070,7 @@ What each script's exit code means (1.20.0). Common to nearly every script and n
 | `jira-transition.sh --verify-args <KEY>` | `0` prints the read call; `1` no open request, or a bad key; `2` no session |
 | `jira-transition.sh --verify-from-mcp <KEY> <target>` | `0` `MOVED "<status>"`; `1` no open request or valid capture (no session included); `3` NOT MOVED |
 | `ticket-check.sh run <KEY>` | `0` printed `PLAN pass`, `PLAN warn <n> missing: <names>`, `PLAN unblocked`, `PLAN cleared` or `BLOCKED <keys>`; strict also `NEEDS_INFO new|changed <names>`, `NEEDS_INFO same` and `PLAN answered <n> missing, <m> new comments`, each with its `NEXT` lines; `10` another session holds the plan's claim, nothing written; `2` refused, nothing on stdout: bad key, no `plans/<KEY>/raw/`, a symbolic link, an unknown source, malformed saved data, a bad override ticket template, `TICKET_CHECK_MODE` not `strict` or `warn`, usage; `1` an unexpected failure (missing or bad config, a tool failed): no verdict, so never plan unchecked |
-| `ticket-check.sh pending` | `0` printed one `<KEY> :todo\|:needs-info` line per unfinished move (none when no move is pending; moves are set in strict mode); `2` usage |
+| `ticket-check.sh pending` | `0` printed one `<KEY> :todo` line per unfinished move back to To Do whose plan is still before the build (none otherwise; moves are set in strict mode; `:needs-info` is never listed); `2` usage |
 | `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |

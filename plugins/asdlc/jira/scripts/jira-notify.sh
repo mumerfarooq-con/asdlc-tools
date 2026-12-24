@@ -74,7 +74,7 @@ if [ "$MODE" = from ]; then
   exit 0
 fi
 
-# The questions comment: no account ids, no watcher (OPEN-9).
+# The questions comment: no account ids, no watcher.
 if [ "$MODE" = questions ] || [ "$MODE" = qadf ]; then
   qdoc="$(tc_questions_adf "$KEY")" || { echo "no questions to post for $KEY (no ticket-check state, nothing missing, or a template that is not bug or feature)" >&2; exit 2; }
   qtag="$(tc_state_read "$KEY" | jq -r '.missing | join("\n")' | { names=(); while IFS= read -r n; do names+=("$n"); done; tc_questions_tag "${names[@]}"; })" || exit 2
