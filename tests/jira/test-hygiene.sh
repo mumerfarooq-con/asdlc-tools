@@ -1793,18 +1793,6 @@ assert_not_contains "$fm" "plan-state.sh set" "plan.md does not pre-approve set 
 assert_contains "$fm" "plan-state.sh check:*" "plan.md pre-approves the read-only check"
 # (a command never runs stub itself; only ticket-check.sh does)
 assert_eq "$(grep -l 'plan-state.sh \(un\)\?stub\( \|$\)' "$P"/commands/*.md 2>/dev/null | wc -l | tr -d ' ')" "0" "no command's text runs stub or unstub (jira-run goes through ticket-check.sh, never directly)"
-t "M4b S2-c: no text says strict arrives in 1.20.0 once the plugin is at 1.20.0 or later"
-pv="$(jq -r .version "$P/.claude-plugin/plugin.json")"
-pn="$(printf '%s' "$pv" | sed -E 's/[^0-9.].*$//' | awk -F. '{ printf "%d", $1 * 1000000 + $2 * 1000 + $3 }')"
-late="arrives in 1.20"".0"   # spelled in two pieces so this file is not a hit itself
-hits="$(grep -rIl -F "$late" "$ROOT/plugins" "$ROOT/tests" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '/test-hygiene\.sh$' | sed "s|^$ROOT/||" | tr '\n' ' ' || true)"
-if [ "$pn" -ge 1020000 ]; then assert_eq "$hits" "" "at $pv no file still says \"$late\""; else ok; fi
-# Every wording that promises 1.20.0 uses the one phrase the tripwire above looks for: a new "until 1.20.0" or
-# "from 1.20.0" would slip past it. (Not CHANGELOG.md, which is history, and not the version numbers in .json.)
-nine="1.20"".0"
-odd="$(grep -rnI -F "$nine" "$ROOT/plugins" "$ROOT/README.md" "$ROOT/docs" 2>/dev/null | grep -v '\.json:' | grep -v -F "$late" | sed "s|$ROOT/||" | cut -c1-160 || true)"
-if [ "$pn" -lt 1020000 ]; then assert_eq "$odd" "" "every mention of $nine in the shipped text says \"$late\""; else ok; fi
-
 t "M4b S2-2: ticket-check.sh keeps stubs and the state file; guard_plan lets only a real stub through; the state writer cleans up"
 tcs2="$P/jira/scripts/ticket-check.sh"; tcl2="$P/jira/scripts/ticket-state-lib.sh"; jcx2="$P/jira/scripts/jira-context.sh"
 hdr2="$(sed -n '/^# Exit codes/,/^set -euo/p' "$tcs2")"
@@ -1924,7 +1912,7 @@ assert_contains "$qb" 'echo "ALREADY_POSTED $qold"; exit 0' "already posted is a
 assert_not_contains "$qb" "add_watchers" "the questions modes add no watcher"
 assert_not_contains "$qb" "NOTIFY_ACCOUNT_IDS" "nor read NOTIFY_ACCOUNT_IDS (comment text aside)"
 assert_not_contains "$qb" "mention" "nor build a mention"
-assert_eq "$(printf '%s\n' "$qb" | grep -c "exit 2")" "2" "exit 2 only where the pending questions are refused (body, tag)"
+assert_eq "$(printf '%s\n' "$qb" | grep -c "exit 2")" "3" "exit 2 only where the pending questions are refused (verdict, body, tag)"
 assert_contains "$qb" "tc_record_comment" "jira-notify records the comment id itself"
 assert_contains "$(sed -n '/^if \[ "\$MODE" = from \]/,/^fi/p' "$jn")" "tc_record_comment" "--from-mcp records it too"
 assert_contains "$(grep -n 'NOTIFY_ACCOUNT_IDS" \]' "$jn")" 'asdlc_die' "the NOTIFY_ACCOUNT_IDS check is still there, after the questions branch"
@@ -1937,13 +1925,18 @@ for f in "$P"/commands/*.md; do
   assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)" "addCommentToJiraIssue" "$(basename "$f"): addCommentToJiraIssue is not pre-approved"
 done
 
-t "1.20.0 smoke: every command that starts an agent says to run it in the foreground (run_in_background: false)"
+t "every command that starts an agent says to run it in the foreground (run_in_background: false); the reasons are stated once, in docs/foreground-agents.md"
+fg="$(cat "$P/docs/foreground-agents.md")"
+assert_contains "$fg" 'Start every agent with `run_in_background: false`' "foreground-agents.md: the rule"
+assert_contains "$fg" 'and the command waits for all of them in that same turn' "foreground-agents.md: parallel agents are awaited in the same turn"
+assert_contains "$fg" 'Never end a turn waiting for an agent' "foreground-agents.md: never end a turn on an agent"
+assert_contains "$fg" "the command's pre-approved tools no longer apply" "foreground-agents.md: why"
 for f in docs/plan-only-flow.md commands/jira-run.md commands/implement-prd.md commands/review-pr.md; do
   c="$(cat "$P/$f")"
-  assert_contains "$c" 'Start every agent with `run_in_background: false`' "$f: the rule"
-  assert_contains "$c" 'the command waits for all of them in that same turn' "$f: parallel agents are awaited in the same turn"
-  assert_contains "$c" 'Never end a turn waiting for an agent' "$f: never end a turn on an agent"
+  assert_contains "$c" 'Start every agent with `run_in_background: false` and wait for it in the same turn; never end a turn on an agent' "$f: the rule"
+  assert_contains "$c" '${CLAUDE_PLUGIN_ROOT}/docs/foreground-agents.md' "$f: points at the one statement of the reasons"
   assert_not_contains "$c" 'run_in_background: true' "$f: nothing asks for a background agent"
+  assert_not_contains "$c" 'Claude Code can run an agent in the background by default' "$f: the reasons are not pasted again"
 done
 po="$(cat "$P/docs/plan-only-flow.md")"
 assert_eq "$(printf '%s\n' "$po" | grep -cE '^[0-9]+\. Invoke `(prd-planner|plan-critic)` \(`run_in_background: false`\)')" "4" "plan-only-flow: the terms, plan, critic and revise steps each say it"

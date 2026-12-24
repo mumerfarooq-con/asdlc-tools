@@ -22,7 +22,7 @@ Scripts live in `${CLAUDE_PLUGIN_ROOT}/jira/scripts/`. Always call them by that 
 below; run them from the repo root. They read the project's `.asdlc/jira.conf` and the token env vars.
 
 ## 0. Config, lock, args
-- **Every agent runs in the foreground.** Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent. This covers the planner and critic that `plan-only-flow.md` starts, `implement-prd`'s executor, reviewer and tester, the review agents and `review-brief`.
+- **Every agent runs in the foreground.** Start every agent with `run_in_background: false` and wait for it in the same turn; never end a turn on an agent (why: `${CLAUDE_PLUGIN_ROOT}/docs/foreground-agents.md`). This covers the planner and critic that `plan-only-flow.md` starts, `implement-prd`'s executor, reviewer and tester, the review agents and `review-brief`.
 - Read the config: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh`. If it fails, relay its message exactly
   (it says when this is a git worktree and where the config is), then STOP. Suggest `/asdlc:jira-setup`
   only when the message doesn't mention a worktree. Note `TARGET_BRANCH` — every `<TARGET_BRANCH>` below is that value.
