@@ -80,6 +80,21 @@ tc_record_comment() {  # <KEY> <tag> <id|unknown>
 
 # --- the questions comment --------------------------------------------------------
 
+# The one reading of a comment, as jq definitions (no single quotes). Prepend it to a jq program that runs on one
+# comment object ({id, body}); seen_ids (ticket-check.sh) and tc_find_tag both use it, so the pipeline's own
+# comments and the human ones are told apart by one rule.
+#   tc_lines    the lines of the comment body: a string body split on newlines, an ADF body as one line per
+#               paragraph (its text nodes joined), anything else none
+#   tc_norm     a line without carriage returns and surrounding whitespace
+#   tc_tagline  true for a line that is an "asdlc-check:" line (the pipeline's own questions comment)
+TC_JQ_COMMENT='
+def tc_lines: .body | if type == "string" then split("\n")
+    elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
+    else [] end;
+def tc_norm: gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "");
+def tc_tagline: tc_norm | startswith("asdlc-check:");
+'
+
 # One fixed question per required section (and the either-or pair, under its joined name), "name|question".
 # test-ticket-check.sh pins it to TICKET_SECTIONS_* so a new required section cannot lack one.
 TC_QUESTIONS="What's wrong|what is going wrong, and where do you see it?
@@ -120,11 +135,8 @@ tc_find_tag() {  # <rawdir> <tag>
   local files=("$1"/comments-*.json)
   printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
   [ -e "${files[0]}" ] || return 2
-  jq -rs --arg want "asdlc-check: $2" '
-    def lines: if type == "string" then split("\n")
-      elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
-      else [] end;
+  jq -rs --arg want "asdlc-check: $2" "$TC_JQ_COMMENT"'
     [.[] | (.comments | if type == "array" then .[] else empty end)
-     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(.body | lines | .[]; gsub("\\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "") == $want))
+     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(tc_lines | .[]; tc_norm == $want))
      | .id | tostring] | first // empty' "${files[@]}" 2>/dev/null || return 2
 }

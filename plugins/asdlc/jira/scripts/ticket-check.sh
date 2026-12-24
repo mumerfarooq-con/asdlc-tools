@@ -199,11 +199,8 @@ blocker_check() {  # <issue.json>
 # answers), so it is never a human comment.
 seen_ids() {  # <dir holding comments-*.json>
   comments_all "$1" "$D/c.json" 2>/dev/null || return 1
-  jq -c --arg m "${PIPELINE_COMMENT_MARKER-}" "$JQ_COMMON"'
-    def tagged: (.body | if type == "string" then split("\n")
-        elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
-        else [] end) | any(.[]; gsub("\\r"; "") | sub("^\\s+"; "") | startswith("asdlc-check:"));
-    [.[] | select(ispipe | not) | select(tagged | not) | .id | num] | sort' "$D/c.json" 2>/dev/null
+  jq -c --arg m "${PIPELINE_COMMENT_MARKER-}" "$JQ_COMMON$TC_JQ_COMMENT"'
+    [.[] | select(ispipe | not) | select(any(tc_lines | .[]; tc_tagline) | not) | .id | num] | sort' "$D/c.json" 2>/dev/null
 }
 # seen_ids for a caller in the run: strict mode stops (exit 1, no verdict) when the thread is unreadable; warn
 # mode keeps no ids and does not need them.
