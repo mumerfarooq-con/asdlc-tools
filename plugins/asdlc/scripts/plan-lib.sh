@@ -404,7 +404,7 @@ validate_part() {
     }'
 }
 
-# The "## PR slices" section of the approved part on stdin (item 7, D-H9). No section, or only
+# The "## PR slices" section of the approved part on stdin. No section, or only
 # the template's hint row: prints nothing and succeeds (the plan is one slice). Otherwise it checks
 #   - at most 3 rows, numbered 1..n in order in the Slice column;
 #   - the Tasks cell is a list like "1, 2" or "1-2" or "1-2, 4" (a range is first-last, inclusive);

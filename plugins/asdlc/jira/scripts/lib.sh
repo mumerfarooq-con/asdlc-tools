@@ -157,7 +157,7 @@ asdlc_refuse_test_modes() {  # <what>
   fi
 }
 
-# /asdlc:jira-run keeps its plans, claims and run registrations in the main checkout (D-P6: plan
+# /asdlc:jira-run keeps its plans, claims and run registrations in the main checkout (plan
 # worktrees are only driven from there), so run-state.sh lock and
 # start-branch and every jira-setup.sh subcommand stop in a linked worktree. Never call this from
 # asdlc_init or asdlc_load_conf: /asdlc:ship and /asdlc:merged read the config from a worktree.
@@ -216,10 +216,10 @@ asdlc_check_bb_target() {
   done
 }
 
-# TEST_ENV (parallel builds, D-P9): its grammar and the helpers asdlc_test_env_check, _lines and
+# TEST_ENV (parallel builds): its grammar and the helpers asdlc_test_env_check, _lines and
 # _refs live in scripts/test-env-lib.sh (1.16.0), sourced at the top of this file.
 
-# WORKTREE_LINKS (parallel builds, D-P8): untracked paths of the main checkout that each plan worktree
+# WORKTREE_LINKS (parallel builds): untracked paths of the main checkout that each plan worktree
 # (.worktrees/<id>, made by run-state.sh start-branch) gets as a symbolic link to <main>/<path>, for
 # example WORKTREE_LINKS=.venv,.env,node_modules. A plan worktree is a fresh checkout of the target
 # branch, so without a link it has no untracked file of the main checkout (virtualenv, .env, installed
@@ -494,7 +494,7 @@ asdlc_rest_ready() { [ -n "${ASDLC_FIXTURES:-}" ] || { [ -n "${JIRA_EMAIL:-}" ] 
 . "$ASDLC_JIRA_SCRIPTS/mcp-lib.sh"
 . "$ASDLC_JIRA_SCRIPTS/review-lib.sh"   # need_key/need_dir, pr id, hunk grammar (shared by the review scripts)
 
-# ---- Bitbucket over MCP (the seam, D-M7) -------------------------------------------------------
+# ---- Bitbucket over MCP (the seam) -------------------------------------------------------
 # BB_TRANSPORT=rest (default) is the token path. BB_TRANSPORT=mcp needs a profile for the team's
 # Bitbucket MCP server: jira/mcp/bitbucket-<profile>.json maps open_pr and pr_comment to a tool
 # name, an argument template ("{title}"-style placeholders) and the response paths of the id and

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The optional edit guard (parallel builds, D-P11 part 2): a PreToolUse hook on Edit, Write,
+# The optional edit guard (parallel builds, the second of two drift guards): a PreToolUse hook on Edit, Write,
 # MultiEdit and NotebookEdit.
 #
 # With EDIT_GUARD=on in the project's .asdlc/jira.conf, and while this session holds a live build
@@ -7,7 +7,7 @@
 # (under <MAIN>/.worktrees/), it refuses a write whose path resolves physically under the main
 # checkout <MAIN> outside plans/, prds/ and that tree: exit 2 and one line on stderr, which Claude
 # Code routes as a "deny" and shows to the model as the reason. It is a slip catcher for an agent
-# that went back to the main checkout; the drift check after each agent (D-P11 part 1) stays the
+# that went back to the main checkout; the drift check after each agent (the first guard) stays the
 # required check.
 #
 #   <MAIN>     CLAUDE_PROJECT_DIR (when it is unset, the directory the hook runs in: Claude Code

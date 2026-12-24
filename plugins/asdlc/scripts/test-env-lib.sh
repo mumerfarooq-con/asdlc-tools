@@ -1,11 +1,11 @@
 # shellcheck shell=bash
-# The TEST_ENV grammar and the test-settings scan (parallel builds, D-P9), sourced (never run) by
+# The TEST_ENV grammar and the test-settings scan (parallel builds), sourced (never run) by
 # jira/scripts/lib.sh, so by every script that sources it: scripts/test-env.sh (write) and
 # jira/scripts/jira-setup.sh (check). Moved here from lib.sh in 1.16.0. The TEST_ENV key itself (the
 # allowlist and its empty default) stays in lib.sh with the other config keys. No dependencies and no
 # shell options set; written for bash 3.2.
 
-# TEST_ENV (parallel builds, D-P9): extra test settings that scripts/test-env.sh writes into a
+# TEST_ENV (parallel builds): extra test settings that scripts/test-env.sh writes into a
 # build's <tree>/.asdlc/test.env. One line of space-separated NAME=template pairs, for example
 #   TEST_ENV=DB_TEST_NAME=app_test{suffix} DEV_PORT={port}
 # A name matches ^[A-Z][A-Z0-9_]*$, appears once, and is none of PATH, LD_*, DYLD_*, BASH_ENV, ENV,

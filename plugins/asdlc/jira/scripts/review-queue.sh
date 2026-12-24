@@ -3,15 +3,15 @@
 # git ls-remote only); prints no PR titles or ticket text.
 # Usage: review-queue.sh [--plans-dir plans] [--all]
 #   Counts every <plans-dir>/*.plan.md whose `pr` is https://bitbucket.org/<BB_WORKSPACE>/<BB_REPO>/pull-requests/<id>
-#   (D-H1: PRs this plugin opened, not every PR the user authored). Any other host is skipped with a warning,
+#   (PRs this plugin opened, not every PR the user authored). Any other host is skipped with a warning,
 #   and so is an <id> that is not a plain PR id (asdlc_pr_id_ok: no leading zero, at most 18 digits).
 # Output:
 #   QUEUE <waiting + building>/<max>
 #   PR <id> <KEY> <state> human=<none|current|stale> teammate=<yes|no> tier=<high|normal|skim|unknown> reasons=<csv or ->
 #   BUILDING <ID> <mine|live|other-host> <run label>
 #   Only waiting PRs get a PR line; --all prints every PR (merged and declined too).
-# Waiting = state OPEN or UNKNOWN, and human is not current, and teammate=no (D-H3).
-# Building (D-P5, parallel builds) = a plan with a build claim held by a session not known dead
+# Waiting = state OPEN or UNKNOWN, and human is not current, and teammate=no.
+# Building (parallel builds) = a plan with a build claim held by a session not known dead
 #   (plan-state.sh holds-build: mine, live, or on another host) AND no `pr` recorded in plans/<ID>.plan.md
 #   (claims live under ./plans, whatever --plans-dir says). A plan with a PR recorded is counted only as a
 #   PR (waiting or not), never also as building, so no build is counted twice.
@@ -60,7 +60,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"      # die, re_ok and the temp-file trap, which claim-lib.sh needs
 . "$ASDLC_SHARED_SCRIPTS/claim-lib.sh"     # claim records: the tie-break reads since and session
-asdlc_refuse_test_modes "review-queue.sh"   # a fixture directory must not empty the queue (D-H2)
+asdlc_refuse_test_modes "review-queue.sh"   # a fixture directory must not empty the queue
 
 die2() { echo "review-queue: $*" >&2; exit 2; }
 PLANS="plans"; ALL=0
@@ -247,7 +247,7 @@ for plan in "$PLANS"/*.plan.md; do
   fi
 done
 
-# Builds in progress (D-P5): a build claim and no PR yet. One holds-build call lists every claim.
+# Builds in progress: a build claim and no PR yet. One holds-build call lists every claim.
 hb="$("$PS" holds-build 2>/dev/null)" || die2 "could not list the build claims (plan-state.sh holds-build); run it to see why"
 # rank_of <ID>: RK = "<since> <session>" from the build claim's record on plans/<ID> (the tie-break's
 # order: since is fixed width, so one string compare orders by since, then session), or "" when the

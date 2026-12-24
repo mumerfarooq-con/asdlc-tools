@@ -31,7 +31,7 @@
 # like "run-state.sh unlock:*" can never pre-approve it. gc --remove is pre-approved by no rule either:
 # plain gc only ever as the exact rule `run-state.sh gc`, never gc:* (test-hygiene.sh pins both).
 #
-# Runs and claims (parallel builds, D-P4). Several sessions may run /asdlc:jira-run in one checkout;
+# Runs and claims (parallel builds). Several sessions may run /asdlc:jira-run in one checkout;
 # what keeps them apart is the per-plan claim (plan-state.sh claim, plans/<ID>/.run.lock), not a
 # repo-wide lock. A session is its long-lived claude process (session-lib.sh); identity is read from
 # this script's own environment, never from arguments. claim-lib.sh defines and parses the records.
@@ -83,8 +83,8 @@
 #   next-slice refuses (10) a plan another session claims live, before Bitbucket is asked and again
 #             just before the write.
 #
-# Plan worktrees (parallel builds, D-P1, D-P2, D-P12). start-branch runs in the main checkout <MAIN>
-# (it refuses in a linked worktree, D-P6) and never switches or dirties it, except for the migration
+# Plan worktrees (parallel builds). start-branch runs in the main checkout <MAIN>
+# (it refuses in a linked worktree) and never switches or dirties it, except for the migration
 # below. Each plan builds in its own git worktree <WT> = <MAIN>/.worktrees/<id>, where <id> is the
 # plan's report id (plan-state.sh report-id: <KEY>, or <KEY>-s<k> on slice k > 1). Its stdout is:
 #   line 1: the branch name
@@ -130,7 +130,7 @@
 # branch syntax, this ticket's feature/<KEY>-* branch, not TARGET_BRANCH, the -s<k> suffix from slice
 # 2 on; else exit 2. So tree-path, tree-status and stage never take a plan to a tree it does not own
 # (a plan edited to record `branch: main` gets 2, not <MAIN>).
-# main-status (the drift check, D-P11) prints one fingerprint of the main checkout, always computed
+# main-status (the drift check) prints one fingerprint of the main checkout, always computed
 # in <MAIN>, whatever the current directory (from any linked worktree too):
 #   git status --porcelain --untracked-files=all -- . ':(exclude)plans' ':(exclude)prds' ':(exclude).worktrees'
 #   diff sha256:<hex>        the sha256 of git diff --no-ext-diff --no-textconv --binary HEAD over the same pathspec
@@ -197,7 +197,7 @@
 # (or no longer) that finding, or the worktree holds the caller's directory; 10 another session holds the
 # worktree's plan; 12 the worktree has changes.
 #
-# cleanup-plan <plan> (1.16.0, D-P10) cleans up after a plan's PR merged: /asdlc:merged runs it from the
+# cleanup-plan <plan> (1.16.0) cleans up after a plan's PR merged: /asdlc:merged runs it from the
 # main checkout, after the ticket transition and before it deletes the branch. It may be pre-approved
 # (`run-state.sh cleanup-plan:*`). <plan> is plans/<ID>.plan.md in this checkout, or a bare <ID>; its
 # status must be done or waiting (a failed, skipped or blocked plan keeps its worktree for a human: gc lists
@@ -234,7 +234,7 @@
 #      holds it (plan-state.sh release <ID> ends it)"); another session's live claim stopped the command
 #      before step 1.
 #   5. The derived test database names, for the user to drop (asdlc never drops a database, and no config
-#      key names a command, D-P9): "test database to drop: <name>", one line per TEST_ENV pair whose name
+#      key names a command): "test database to drop: <name>", one line per TEST_ENV pair whose name
 #      matches *DB*, *DATABASE* or *SCHEMA*, as the env file read in step 1 has it, else the config's
 #      TEST_ENV expanded with the run's key, suffix and port; then "test database suffix: <suffix>". The run
 #      key is the env file's, else the claim record's, else the plan's report id (when it records a branch);
@@ -247,7 +247,7 @@
 # worktree kept); 12 something was kept: the worktree has changes or a real file at a WORKTREE_LINKS
 # path, or the test env file was not cleared (12 also with no worktree, or in legacy mode).
 #
-# next-slice (item 7, D-H9: a plan can be split into up to 3 sequential PR slices) moves a plan that
+# next-slice (a plan can be split into up to 3 sequential PR slices) moves a plan that
 # is `waiting` (a slice's PR is open and later slices remain) back to `approved` for the next slice. It
 # is the second of the only two scripted paths back to approved, the other being plan-state.sh
 # reset-executing; both go through restore_approved in plan-lib.sh, a compare-and-set on the hash the
