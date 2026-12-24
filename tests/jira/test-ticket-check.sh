@@ -6,6 +6,8 @@
 TC="$S/ticket-check.sh"
 F="$FIXTURES/tickets"
 unset TEMPLATE_BUG_TYPES TICKET_BOLD_HEADINGS
+# Every run appends the row (tc_decide's D_ID) it took; the last test checks the README's table against it.
+TRACE="$(mktemp)"; export TICKET_CHECK_TRACE="$TRACE"
 
 # mkraw <KEY> <rest|mcp> <text file> <issue type>: the saved raw/ of a ticket, as fetch leaves it.
 mkraw() {
@@ -645,5 +647,16 @@ mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; jset PROJ-1 '.fields.status 
 run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN unblocked" "the blocker is gone: planned, not asked again"
 run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "and then the answer row"
 
+t "the README's strict re-run table: every row it lists is produced by some test above"
+README="$S/../README.md"
+rows="$(awk '/^The re-run table \(strict/ {f=1} f && /^\| `/ {print} f && /^An answered or cleared ticket/ {exit}' "$README" | sed -n 's/^| `\([a-z-]*\)`.*/\1/p')"
+[ -n "$rows" ] && ok || nok "no rows found in the README's re-run table"
+while IFS= read -r r; do
+  [ -z "$r" ] && continue
+  if grep -qx "$r" "$TRACE"; then ok; else nok "README row '$r' is produced by no test"; fi
+done <<EOF2
+$rows
+EOF2
+rm -f "$TRACE"
 
 finish
