@@ -41,8 +41,12 @@
 #                                         line "asdlc-check: <tag>" (a string body, or an ADF body's paragraphs),
 #                                         or nothing. Returns 0 whether or not found; 2 for a bad tag or unreadable
 #                                         comment pages. The comment must either start with
-#                                         PIPELINE_COMMENT_MARKER (its first line, as the questions comment does)
-#                                         or have the recorded comment id <id> (digits). Remaining trust: a user
+#                                         PIPELINE_COMMENT_MARKER (its first non-blank line, as the questions comment does)
+#                                         or have the recorded comment id <id> (digits). A blank marker matches no
+#                                         comment by marker. ticket-check.sh passes the id of the state's comment only when that
+#                                         comment's tag is not the wanted one, so there the id never matches (a lost
+#                                         state plus a changed marker can still post the questions twice; the confirm
+#                                         gate is what stops it). Remaining trust: a user
 #                                         who copies the marker (it is not secret) and the tag line can still make
 #                                         the scan find a forged comment, and so suppress the questions
 
@@ -92,20 +96,21 @@ tc_record_comment() {  # <KEY> <tag> <id|unknown>
 #               paragraph (its text nodes joined), anything else none
 #   tc_norm     a line without carriage returns and surrounding whitespace
 #   tc_tagline  true for a line that is an "asdlc-check:" line (the pipeline's own questions comment)
-#   tc_unesc    a line with Markdown's escaped brackets (\[ and \]) read as plain ones
-#   tc_marked($m)  true when the first line of the comment starts with the marker $m (PIPELINE_COMMENT_MARKER)
+#   tc_marked($m)  true when the first non-blank line of the comment starts with the marker $m (PIPELINE_COMMENT_MARKER;
+#               escaped brackets read as plain ones). A blank marker matches nothing. It is leads() of context-lib.sh,
+#               the rule ispipe (jira-context.sh) uses too, so the two cannot disagree
 TC_JQ_COMMENT='
 def tc_lines: .body | if type == "string" then split("\n")
     elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
     else [] end;
 def tc_norm: gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "");
 def tc_tagline: tc_norm | startswith("asdlc-check:");
-def tc_unesc: split("\\[") | join("[") | split("\\]") | join("]");
-def tc_marked($m): (tc_lines | .[0] // "") | sub("^\\s+"; "") | tc_unesc | startswith($m);
+def tc_marked($m): (tc_lines | map(select(tc_norm != "")) | .[0] // "") | leads($m);
 '
 
 # The either-or sections' joined name, read from the one section list (TICKET_SECTIONS_FEATURE in ticket-lib.sh).
 [ -n "${TICKET_SECTIONS_FEATURE-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/ticket-lib.sh"
+[ -n "${JQ_COMMON-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/context-lib.sh"   # leads(), the marker rule
 TC_EITHER=""
 while IFS='|' read -r _tcn _tcf _tca; do
   if [ "$_tcf" = E ]; then TC_EITHER="${TC_EITHER:+$TC_EITHER / }$_tcn"; fi
@@ -155,7 +160,7 @@ tc_find_tag() {  # <rawdir> <tag> [<recorded comment id>]
   case "${3-}" in ''|*[!0-9]*) ;; *) rid="$3" ;; esac
   printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
   [ -e "${files[0]}" ] || return 2
-  jq -rs --arg want "asdlc-check: $2" --arg m "${PIPELINE_COMMENT_MARKER-}" --arg rid "$rid" "$TC_JQ_COMMENT"'
+  jq -rs --arg want "asdlc-check: $2" --arg m "${PIPELINE_COMMENT_MARKER-}" --arg rid "$rid" "$JQ_COMMON$TC_JQ_COMMENT"'
     [.[] | (.comments | if type == "array" then .[] else empty end)
      | select((.id | tostring | test("\\A[0-9]+\\z")) and any(tc_lines | .[]; tc_norm == $want)
               and (tc_marked($m) or (.id | tostring) == $rid))

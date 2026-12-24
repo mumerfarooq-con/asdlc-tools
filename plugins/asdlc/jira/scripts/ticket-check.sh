@@ -22,7 +22,9 @@
 #   PLAN pass                        the ticket follows the template; plan it
 #   PLAN warn <n> missing: <names>   gaps; plan it, each gap becomes an open question (warn mode)
 #   PLAN cleared | PLAN unblocked    a stub was removed (plans/<KEY>/last-stub.md); plan it (strict mode: a still-pending
-#                                    move back to STATUS_TODO is printed as NEXT transition :todo)
+#                                    move back to STATUS_TODO is printed as NEXT transition :todo, but only while the
+#                                    fetched status is STATUS_NEEDS_INFO or unknown; any other fetched status drops the
+#                                    stale move and prints nothing, as `pending` does)
 #   BLOCKED <KEY>, <KEY>             an unfinished ticket blocks it: a "blocked" stub is kept, do not plan
 # Strict mode only (TICKET_CHECK_MODE=strict), each followed by NEXT lines for the orchestrator:
 #   NEEDS_INFO new <names>           an incomplete ticket: a needs-info stub is written; do not plan
@@ -35,8 +37,10 @@
 #   next run: with no plan and no stub, and the state's last verdict (or "resume") answered or cleared, it prints
 #   the same PLAN row again (PLAN answered <n> missing, <m> new comments; m counts only comments newer than the
 #   recorded ones) with no stub, no questions and no move to Needs info; NEXT transition :todo only while that move
-#   is pending. A new human comment or a changed description changes nothing else (a cleared ticket whose gaps
-#   changed is checked again). A human who moved the ticket back to STATUS_NEEDS_INFO by hand (no :todo move
+#   is pending (and the fetched status is not another one, as above). A new human comment or a changed description
+#   changes nothing else (a cleared ticket whose gaps changed is checked again; a cleared ticket is resumed only
+#   after a warn-mode run cleared its stub, since a strict clear leaves no gaps, so a strict ticket that fails
+#   again after a clear is new). A human who moved the ticket back to STATUS_NEEDS_INFO by hand (no :todo move
 #   pending) makes it a new ticket again: NEEDS_INFO new, no second comment (its tag is recorded). The saved answer
 #   expires (resume and verdict cleared) once a plan exists or a run is not in strict mode.
 #   NEXT comment                     the questions comment is not posted yet (not found by its tag either)
@@ -345,7 +349,13 @@ case "$SUB" in
     if status_is needs-info; then MV_NI_NEW=ni-done; else MV_NI_NEW=ni-open; fi
     if [ "$ST_NI" = 1 ]; then MV_NI_KEEP=""; MV_WARN_DROP=null; else MV_NI_KEEP="$MV_NI_NEW"; MV_WARN_DROP=""; fi
     if status_is todo; then MV_TODO=null; TODO_ASK=0; else MV_TODO=todo; TODO_ASK=1; fi
-    TODO_KEEP=0; { [ "$STRICT" = 1 ] && [ "$MOVE_WANT" = todo ]; } && TODO_KEEP=1
+    # A pending :todo is printed again (unblocked, resumed) only while the fetched status is STATUS_NEEDS_INFO or
+    # unknown, the rule `pending` uses. When the fetch shows another status a human moved the ticket on: the move is
+    # dropped (the rows are claim-guarded) and nothing is printed, so a ticket is never dragged back to To Do.
+    TODO_KEEP=0; TODO_DROP=""
+    if [ "$STRICT" = 1 ] && [ "$MOVE_WANT" = todo ]; then
+      if [ -n "$CUR" ] && ! status_is needs-info; then TODO_DROP=null; else TODO_KEEP=1; fi
+    fi
 
     # ---- THE TABLE: the one place that decides a run ----
     # Inputs: mode (STRICT), the stub kind, N missing sections, the blockers (BLOCK_N), the saved verdict or resume
@@ -392,9 +402,9 @@ case "$SUB" in
         *:clear:stub-needs-info:*)                  # warn mode: the stub goes, no Jira write, no move to retry
           D_ID=warn-cleared; D_LINE="PLAN cleared"; D_STUB=unstub; D_VERDICT=cleared; D_MOVE=$MV_WARN_DROP ;;
         *:clear:stub-blocked:*)
-          D_ID=unblocked; D_LINE="PLAN unblocked"; D_STUB=unstub; D_VERDICT=unblocked; D_TODO=$TODO_KEEP ;;
+          D_ID=unblocked; D_LINE="PLAN unblocked"; D_STUB=unstub; D_VERDICT=unblocked; D_TODO=$TODO_KEEP; D_MOVE=$TODO_DROP ;;
         pending:clear:stub-none:*)                     # answered or cleared, still no plan: the same PLAN row again
-          D_ID=resumed; D_STUB=claim; D_VERDICT=$PEND; D_SEEN=hum; D_RESUME=$PEND; D_TODO=$TODO_KEEP
+          D_ID=resumed; D_STUB=claim; D_VERDICT=$PEND; D_SEEN=hum; D_RESUME=$PEND; D_TODO=$TODO_KEEP; D_MOVE=$TODO_DROP
           if [ "$PEND" = answered ]; then D_LINE="PLAN answered $N missing, $NEWC new comments"; else D_LINE="PLAN cleared"; fi ;;
         *:clear:stub-none:*)
           if [ "$N" -eq 0 ]; then D_ID=pass; D_LINE="PLAN pass"; else D_ID=warn; D_LINE="PLAN warn $N missing: $NAMES"; fi ;;

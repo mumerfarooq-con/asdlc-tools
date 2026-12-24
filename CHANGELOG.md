@@ -21,7 +21,9 @@ Follow-ups from the 1.20.0 review: the strict ticket check is driven by one deci
 - **`jira-notify.sh --questions` / `--questions-adf` refuse (exit 2, nothing posted) unless the ticket-check verdict is needs-info**, so a stray call after an answer cannot post stale questions.
 - **`ticket-check.sh pending` skips plans that were already built or reset** (an edited plan only while still approved or pending), keeps a stale plan's move, and drops the move when the saved fetch shows a status other than Needs info.
 - A cleared ticket whose gaps changed is checked as new, not resumed; the saved answer (`resume`) expires once a plan exists or a run is not strict.
-- `PLAN unblocked` prints a still-pending `NEXT transition :todo`.
+- `PLAN unblocked` prints a still-pending `NEXT transition :todo`, and so does the resumed row, but only while the fetched status is Needs info (or unknown): when the ticket shows any other status the stale move is dropped and nothing is printed, so a ticket a human moved on is never dragged back to To Do.
+- A blank `PIPELINE_COMMENT_MARKER` marks no comment (it used to mark every one, which brought the forged questions tag back).
+- The marker check in the tag scan and `ispipe` are one rule (the first non-blank line starts with the marker), so a comment that starts with blank lines is read the same way by both.
 - The comments are read before a blocked stub is written, so an unreadable thread writes nothing.
 - The section parser: an empty `Examples` heading before a filled `Acceptance criteria` no longer leaves the either-or section missing.
 - Removed the fulfilled 1.20.0 version tripwires from the hygiene tests; reworded internal plan ids in shipped script comments.
