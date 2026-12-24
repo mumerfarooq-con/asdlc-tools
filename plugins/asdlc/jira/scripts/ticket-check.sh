@@ -18,7 +18,8 @@
 # Verdict lines of run (the first word is the verdict; the rest is template vocabulary):
 #   PLAN pass                        the ticket follows the template; plan it
 #   PLAN warn <n> missing: <names>   gaps; plan it, each gap becomes an open question (warn mode)
-#   PLAN cleared | PLAN unblocked    a stub was removed (plans/<KEY>/last-stub.md); plan it
+#   PLAN cleared | PLAN unblocked    a stub was removed (plans/<KEY>/last-stub.md); plan it (strict mode: a still-pending
+#                                    move back to STATUS_TODO is printed as NEXT transition :todo)
 #   BLOCKED <KEY>, <KEY>             an unfinished ticket blocks it: a "blocked" stub is kept, do not plan
 # Strict mode only (TICKET_CHECK_MODE=strict), each followed by NEXT lines for the orchestrator:
 #   NEEDS_INFO new <names>           an incomplete ticket: a needs-info stub is written; do not plan
@@ -367,7 +368,7 @@ case "$SUB" in
         *:clear:stub-needs-info:*)                  # warn mode: the stub goes, no Jira write, no move to retry
           D_ID=warn-cleared; D_LINE="PLAN cleared"; D_STUB=unstub; D_VERDICT=cleared; D_MOVE=$MV_WARN_DROP ;;
         *:clear:stub-blocked:*)
-          D_ID=unblocked; D_LINE="PLAN unblocked"; D_STUB=unstub; D_VERDICT=unblocked ;;
+          D_ID=unblocked; D_LINE="PLAN unblocked"; D_STUB=unstub; D_VERDICT=unblocked; D_TODO=$TODO_KEEP ;;
         pending:clear:stub-none:*)                     # answered or cleared, still no plan: the same PLAN row again
           D_ID=resumed; D_STUB=claim; D_VERDICT=$PEND; D_SEEN=hum; D_RESUME=$PEND; D_TODO=$TODO_KEEP
           if [ "$PEND" = answered ]; then D_LINE="PLAN answered $N missing, $NEWC new comments"; else D_LINE="PLAN cleared"; fi ;;
