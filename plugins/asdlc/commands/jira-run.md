@@ -22,6 +22,7 @@ Scripts live in `${CLAUDE_PLUGIN_ROOT}/jira/scripts/`. Always call them by that 
 below; run them from the repo root. They read the project's `.asdlc/jira.conf` and the token env vars.
 
 ## 0. Config, lock, args
+- **Every agent runs in the foreground.** Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent. This covers the planner and critic that `plan-only-flow.md` starts, `implement-prd`'s executor, reviewer and tester, the review agents and `review-brief`.
 - Read the config: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh`. If it fails, relay its message exactly
   (it says when this is a git worktree and where the config is), then STOP. Suggest `/asdlc:jira-setup`
   only when the message doesn't mention a worktree. Note `TARGET_BRANCH` — every `<TARGET_BRANCH>` below is that value.
@@ -263,10 +264,10 @@ earlier in this run posts a comment on the PR. Never Read the brief or the diff;
    that already has a human-review record, add `--since <sha>` with the sha from
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last <KEY> <PR_ID>` (nothing printed = no record, no `--since`).
    It prints the path and counts, no diff text.
-2. Run the `review-brief` agent with only these paths: the plan, `./plans/<KEY>/context.md`, `./plans/pr-review-<ID>.md`
+2. Run the `review-brief` agent (`run_in_background: false`) with only these paths: the plan, `./plans/<KEY>/context.md`, `./plans/pr-review-<ID>.md`
    (it may be missing), `./plans/<KEY>/review.diff` and, with `--since`, that sha. Then
    `${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh check <KEY>` (add `--rereview` when you used `--since`). It prints counts, never the brief.
-   Exit 2 → run the agent once more, then check again; still exit 2 → report "<KEY>: reviewer brief invalid — not posted" and post nothing.
+   Exit 2 → run the agent once more (`run_in_background: false`), then check again; still exit 2 → report "<KEY>: reviewer brief invalid — not posted" and post nothing.
 3. (confirm) post the brief: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-pr-comment.sh <PR_ID> --file plans/<KEY>/review-brief.md`.
 4. (confirm) post the AI summary. It is an AI review, not a human one, and it says so:
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-pr-comment.sh <PR_ID> "[asdlc] AI review (not a human review): <summary>"`.
@@ -372,7 +373,7 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
      3. Then: a `PLAN …` verdict → step 2 (a `:todo` move after `PLAN answered` or `PLAN cleared` is done before planning); a
         `NEEDS_INFO …` or `BLOCKED …` verdict → step 4. Report a needs-info ticket as "needs info: <KEY> (<n> gaps, questions posted,
         moved)", or as "<KEY>: needs info — questions not posted (<why>)" when the comment step did not post.
-  2. Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD `./plans/<KEY>/context.md`
+  2. Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it (its agents run with `run_in_background: false`), with the PRD `./plans/<KEY>/context.md`
      (it writes + stamps ./plans/<KEY>.plan.md, then stops; on a re-plan it reuses the `.prev` answers and
      handles `changes.md`). Where the flow says STOP, it ends for this key: go on to step 3.
   3. Report: `<KEY> planned — answer open questions, then /asdlc:plan approve <KEY>`

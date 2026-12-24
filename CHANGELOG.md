@@ -31,6 +31,8 @@ Strict mode: an incomplete ticket is asked about instead of planned. Set `TICKET
 ### Fixed
 
 - Two test asserts that were silently skipped (`assert_same`).
+- **An answered ticket whose plan is never written is no longer sent back to Needs info (strict mode; found by the 1.20.0 smoke).** If planning failed or was interrupted after `PLAN answered` (or `PLAN cleared`), the next run saw no plan and no stub and treated the ticket as new: it rewrote the stub, printed `NEXT transition :needs-info` and counted the human's answer as seen, so it never counted again. Now the check reads the state's last verdict (and `resume`, plus the answering comment ids it records): with no plan and no stub it prints the same `PLAN answered`/`PLAN cleared` row again, with no stub, no questions and no move to Needs info (`NEXT transition :todo` only while that move is pending). A later human comment counts as one more answer; a human who moves the ticket back to Needs info by hand makes it new again; strict, warn, strict keeps it.
+- **Agents run in the foreground.** Claude Code 2.1.294 can run an agent in the background by default; the turn then ends, the command's pre-approved tools stop applying, and a headless `/asdlc:jira-run` stopped with its claim left behind. `plan-only-flow.md`, `jira-run`, `implement-prd` and `review-pr` now say to start every agent with `run_in_background: false`; parallel agents (the council panelists) start in one message and are awaited in the same turn.
 
 ### Upgrading
 

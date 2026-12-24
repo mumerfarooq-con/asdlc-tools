@@ -22,7 +22,7 @@ claim; see *Build claim* below.
 worktree (a value in single quotes is one path, without the quotes), where this build's code, git and tests run; see *Build tree* below. It is valid only in Execute mode: with any
 other mode, say so and STOP. Without it, the build runs in this checkout, as before.
 
-You coordinate only — route all planning, coding, review, and testing through subagents to keep your context small.
+You coordinate only — route all planning, coding, review, and testing through subagents to keep your context small. Every subagent runs in the foreground (`run_in_background: false`); see *Rules*.
 
 ## Plan-only mode (the default, or --plan-only) — produce a plan and STOP
 Read `${CLAUDE_PLUGIN_ROOT}/docs/plan-only-flow.md` and follow it, with the PRD path from the arguments. Nothing is implemented in
@@ -240,7 +240,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
 - Plan-only mode, the default, never implements and never approves. Only the user's own `--pipeline` builds a plan nobody approved. Execute mode never runs a plan that is not RUNNABLE and VALID.
 - Never implement code yourself in this session; all changes go through `prd-executor`.
 - A build (Execute or Pipeline mode) runs only under this session's build claim, and runs *Release* (see *Build claim*) at every stop and at the end, unless `--claimed`. Never run `plan-state.sh force-release`: it is the user's alone.
-- Run subagents in the foreground and wait for each result (parallel calls in one message are fine). Don't background them: a turn that ends while a subagent works drops the calling command's pre-approved tools, and later steps stall on permission prompts.
+- Start every agent with `run_in_background: false`: Claude Code can run an agent in the background by default, the turn then ends while it works, and the command's pre-approved tools no longer apply, so later steps stall on permission prompts (or a headless run stops with its claims left behind). Agents that run in parallel are started together in one message, each with `run_in_background: false`, and the command waits for all of them in that same turn before it goes on. Never end a turn waiting for an agent.
 - Run each `${CLAUDE_PLUGIN_ROOT}/scripts/` command on its own, as one plain command with literal arguments: no `;`, `&&`, pipes, `echo $?` or shell variables. A pre-approval matches only that, and a session that cannot ask (headless) denies anything else, so the step never runs. Read the exit code from the tool result.
 - Keep per-task commentary to 2–3 lines; plan and review files in ./plans/ are the source of truth for state.
 - If context grows large mid-run, /compact and resume from `plan-state.sh progress <plan>`.

@@ -550,5 +550,56 @@ sandbox; mkdir -p plans/PROJ-5 plans/PROJ-6
 echo '{"v":1,"key":"PROJ-5","move":{"want":"needs-info","done":false}}' > plans/PROJ-5/ticket-check.json; echo '{' > plans/PROJ-6/ticket-check.json
 run "$TC" pending; assert_eq "$OUT" "PROJ-5 :needs-info" "listed"; assert_eq "$CODE" "0" "exit 0"
 
+t "strict: an answered ticket whose plan is never written stays planned-pending (the 1.20.0 smoke's dryX); no stub, no re-asking, the answer stays seen"
+strictbare rest; comments PROJ-1 '[{"id":"101","body":"first"}]'; run "$TC" run PROJ-1; run "$TC" moved PROJ-1 :needs-info
+comments PROJ-1 '[{"id":"101","body":"first"},{"id":"30001","body":"the answer"}]'; jset PROJ-1 '.fields.status = {name: "Needs info"}'
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 1 new comments
+NEXT transition :todo" "run 2: answered"
+assert_eq "$(jq -c '[.verdict, .seen_comment_ids]' "$SB/plans/PROJ-1/ticket-check.json")" '["answered",["101","30001"]]' "the answering comment is recorded"
+run "$TC" moved PROJ-1 :todo; jset PROJ-1 '.fields.status = {name: "To Do"}'
+# no plan is written (the planner failed): run 3 and 4
+for n in 3 4; do
+  run "$TC" run PROJ-1
+  assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "run $n: the same PLAN row, no NEEDS_INFO, no NEXT line"
+  assert_eq "$(st PROJ-1)" "MISSING" "run $n: no stub written"
+  assert_eq "$(jq -c '[.verdict, .seen_comment_ids, .move.done]' "$SB/plans/PROJ-1/ticket-check.json")" '["answered",["101","30001"],true]' "run $n: state stable"
+done
+# the move still pending (it failed): NEXT transition :todo again, and pending lists it
+strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; jset PROJ-1 '.fields.status = {name: "Needs info"}'; run "$TC" run PROJ-1
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments
+NEXT transition :todo" "answered, the move failed: the transition is asked again (status still Needs info, not a hand move)"
+run "$TC" pending; assert_eq "$OUT" "PROJ-1 :todo" "and pending lists it"
+
+t "strict: after an answer with no plan, a later human comment or a changed description changes nothing else; a hand move back to Needs info asks again, once"
+strictbare rest; run "$TC" run PROJ-1; ql tc_record_comment PROJ-1 "$TAG3" 4242; run "$TC" moved PROJ-1 :needs-info
+comments PROJ-1 '[{"id":"9","body":"answer"}]'; jset PROJ-1 '.fields.status = {name: "Needs info"}'; run "$TC" run PROJ-1; run "$TC" moved PROJ-1 :todo
+jset PROJ-1 '.fields.status = {name: "To Do"}'
+comments PROJ-1 '[{"id":"9","body":"answer"},{"id":"10","body":"more"}]'; run "$TC" run PROJ-1
+assert_eq "$OUT" "PLAN answered 3 missing, 1 new comments" "a later human comment: one more answer, still planned-pending"
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "and recorded"
+mkraw PROJ-1 rest "$F/legacy.rest.txt" Bug
+jset PROJ-1 '.fields.status = {name: "To Do"}'; run "$TC" run PROJ-1
+assert_eq "$OUT" "PLAN answered 4 missing, 0 new comments" "a changed description: still answered, the planner reads the new ticket"
+assert_eq "$(st PROJ-1)" "MISSING" "no stub"
+mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; jset PROJ-1 '.fields.status = {name: "Needs info"}'
+run "$TC" run PROJ-1
+assert_eq "$OUT" "NEEDS_INFO new $NAMES3" "a hand move back to Needs info (the :todo move is done): a new ticket again, and no second comment, no second move"
+assert_eq "$(st PROJ-1)" "NEEDS_INFO" "the stub is written"
+assert_eq "$(jq -c '[.verdict, .resume, .comment.id, .move]' "$SB/plans/PROJ-1/ticket-check.json")" '["needs-info",null,"4242",{"want":"needs-info","done":true}]' "state"
+run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same" "and quiet"
+
+t "strict: strict -> warn -> strict keeps an answered ticket pending; a cleared one stays cleared; an unblocked answer is not asked again"
+strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; run "$TC" run PROJ-1; jset PROJ-1 '.fields.status = {name: "To Do"}'; run "$TC" run PROJ-1
+conf_set TICKET_CHECK_MODE warn; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN warn 3 missing: $NAMES3" "warn: gaps go to the planner"
+assert_eq "$(jq -r .verdict "$SB/plans/PROJ-1/ticket-check.json")" "answered" "warn writes nothing"
+conf_set TICKET_CHECK_MODE strict; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "back in strict: pending, not new"
+strictbare rest; run "$TC" run PROJ-1; conf_set TICKET_CHECK_MODE warn; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN cleared" "warn clears the stub"
+conf_set TICKET_CHECK_MODE strict; run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN cleared" "strict again, no plan: cleared, not NEEDS_INFO new"
+strictbare rest; run "$TC" run PROJ-1; comments PROJ-1 '[{"id":"9","body":"answer"}]'; jset PROJ-1 '.fields.status = {name: "To Do"}'
+addlink PROJ-1 Blocks in PROJ-9 new; run "$TC" run PROJ-1; assert_contains "$OUT" "BLOCKED PROJ-9" "answered, then blocked: a blocked stub"
+mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; jset PROJ-1 '.fields.status = {name: "To Do"}'; comments PROJ-1 '[{"id":"9","body":"answer"}]'
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN unblocked" "the blocker is gone: planned, not asked again"
+run "$TC" run PROJ-1; assert_eq "$OUT" "PLAN answered 3 missing, 0 new comments" "and then the answer row"
+
 
 finish

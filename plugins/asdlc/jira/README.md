@@ -345,6 +345,14 @@ The re-run table (strict, a stub exists or not; the blocker check runs on every 
 | stub, still failing, nothing new, list changed | `NEEDS_INFO changed <names>` | stub and state (new tag) | `NEXT comment`, `NEXT transition :needs-info` |
 | stub, still failing, nothing new, same list | `NEEDS_INFO same` | state | `NEXT comment` only if this tag is not posted; `NEXT transition :needs-info` only if the move is not done |
 | stub, now passes | `PLAN cleared` | stub removed; move to To Do pending | `NEXT transition :todo` |
+| no stub and no plan, last verdict `answered` (or `cleared`), still failing | the same `PLAN answered <n> missing, <m> new comments` (or `PLAN cleared`) again; `<m>` counts only comments newer than the recorded ones | state (the answering comment ids are kept as seen) | `NEXT transition :todo` only while that move is pending |
+| the same, but a human moved the ticket back to Needs info by hand (no `:todo` move pending) | `NEEDS_INFO new <names>` | needs-info stub; the recorded questions comment is reused | none when the tag is already posted and Jira already shows Needs info |
+
+An answered or cleared ticket whose plan is never written (the planner failed or the run was interrupted) is not a new ticket at the
+next run: it is planned again, never stubbed, asked again or moved back to Needs info, and its answering comments stay counted as
+answers. A later human comment adds to the count, a changed description changes nothing (the planner reads the new text), and
+`strict -> warn -> strict` keeps it: warn mode writes nothing here. A needs-info stub is also written again, as a new ticket, after a
+hand move back to Needs info. The state file keeps this in `resume: answered|cleared` (an older state without it falls back to `verdict`).
 
 `NEXT transition :needs-info` is printed only once the tag is posted; with the comment unposted only `NEXT comment` is printed
 and the move waits. A fixed description (the stub's ticket now passes) is planned as a new ticket and moved back to To Do.

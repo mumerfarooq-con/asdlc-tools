@@ -1929,4 +1929,21 @@ for f in "$P"/commands/*.md; do
   assert_not_contains "$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)" "addCommentToJiraIssue" "$(basename "$f"): addCommentToJiraIssue is not pre-approved"
 done
 
+t "1.20.0 smoke: every command that starts an agent says to run it in the foreground (run_in_background: false)"
+for f in docs/plan-only-flow.md commands/jira-run.md commands/implement-prd.md commands/review-pr.md; do
+  c="$(cat "$P/$f")"
+  assert_contains "$c" 'Start every agent with `run_in_background: false`' "$f: the rule"
+  assert_contains "$c" 'the command waits for all of them in that same turn' "$f: parallel agents are awaited in the same turn"
+  assert_contains "$c" 'Never end a turn waiting for an agent' "$f: never end a turn on an agent"
+  assert_not_contains "$c" 'run_in_background: true' "$f: nothing asks for a background agent"
+done
+po="$(cat "$P/docs/plan-only-flow.md")"
+assert_eq "$(printf '%s\n' "$po" | grep -cE '^[0-9]+\. Invoke `(prd-planner|plan-critic)` \(`run_in_background: false`\)')" "4" "plan-only-flow: the terms, plan, critic and revise steps each say it"
+rp="$(cat "$P/commands/review-pr.md")"
+assert_contains "$rp" 'start all three in ONE message, each with `run_in_background: false`, and wait for all three in that same turn' "review-pr: the council panelists run in parallel and are awaited in the same turn"
+assert_eq "$(printf '%s\n' "$rp" | grep -c '`run_in_background: false`')" "6" "review-pr: the rule, the council line, and solo, security (both) and the chair each say it"
+jr="$(cat "$P/commands/jira-run.md")"
+assert_contains "$jr" 'Run the `review-brief` agent (`run_in_background: false`)' "jira-run: the brief agent"
+assert_contains "$jr" 'its agents run with `run_in_background: false`' "jira-run: the plan-only flow step repeats it"
+
 finish

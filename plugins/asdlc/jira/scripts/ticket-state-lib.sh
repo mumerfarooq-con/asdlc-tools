@@ -15,6 +15,8 @@
 #                                         names only, never ticket text:
 #     {v:1, key, checked_at, mode, template, verdict, missing:[canonical names], not_sure, blockers:[keys],
 #      seen_comment_ids:[ids], comment:{tag, id, posted_at}|null, move:{want:"needs-info"|"todo", done}|null}
+#     plus, once a needs-info stub was cleared, resume:"answered"|"cleared" (ticket-check.sh: a ticket whose plan was
+#     never written is not asked again), cleared again by the next needs-info stub
 #   tc_record_move <KEY> <todo|needs-info> [done]   sets move.done to true when the stored move wants that target
 #                                         (no state or another target: nothing changes); returns 2 on a symlink.
 #                                         The optional third word is the plan's spelling, "done"; it changes nothing
