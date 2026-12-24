@@ -8,10 +8,13 @@
 #                                    then "missing: <names>|none" (for setup and the eval); read-only
 #   ticket-check.sh pending          one "<KEY> :todo" line per ticket whose move back to STATUS_TODO is not done
 #                                    (a cleared or answered ticket whose move failed) and whose plan is still
-#                                    before the build: no plan yet, or PENDING, EDITED or RUNNABLE per plan-state.sh
-#                                    check. A plan that is EXECUTING, WAITING, DONE, FAILED, SKIP or STALE prints
-#                                    nothing and its stale move is dropped from the state (so it never fires again,
-#                                    even when the ticket was later re-planned); a stub prints nothing. :todo is the
+#                                    before the build: no plan yet, or PENDING, RUNNABLE or STALE per plan-state.sh
+#                                    check, or EDITED while its status is approved or pending; and only while the
+#                                    saved fetch still shows STATUS_NEEDS_INFO (or no status). Any other plan state
+#                                    (EXECUTING, WAITING, DONE, FAILED, SKIP, EDITED with another status) or another
+#                                    fetched status prints nothing and the stale move is dropped from the state (so it
+#                                    never fires again, even when the ticket was later re-planned); a stub prints
+#                                    nothing. A STALE plan is before the build (its ticket changed): it keeps its move. :todo is the
 #                                    only output: a :needs-info move is never pending, it waits for the questions
 #                                    comment and is asked for by "run" alone
 #   ticket-check.sh moved <KEY> <:todo|:needs-info>   record that the orchestrator made that move
@@ -129,6 +132,16 @@ claim_check() {
   esac
 }
 
+# The status name the saved fetch of a ticket shows (REST or MCP raw/), or nothing when there is none.
+raw_status() {  # <KEY>
+  local f
+  for f in "plans/$1/raw/issue.json" "plans/$1/raw/mcp-issue.json"; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    jq -r '(.fields // .issues.nodes[0].fields // {}) | .status | objects | .name | strings' "$f" 2>/dev/null | head -n 1 | tr -d '\000-\037' | cut -c1-80 || true
+    return 0
+  done
+}
+
 case "$SUB" in
   pending)
     for f in plans/*/ticket-check.json; do
@@ -137,17 +150,28 @@ case "$SUB" in
       # Only a :todo move is ever pending. A needs-info move waits for the questions comment and run asks for it.
       want="$(jq -r '.move | if type == "object" and .done == false and .want == "todo" then .want else empty end' "$f" 2>/dev/null)" || continue
       [ -n "$want" ] || continue
-      # Where the plan is decides. A stub waits for the ticket (nothing to retry yet). Before the build (no plan, or
-      # PENDING, EDITED, RUNNABLE) the move is retried. Past it (EXECUTING, WAITING, DONE, FAILED, SKIP, STALE) the
-      # ticket has moved on: the move is dropped, so a built ticket is never sent back to To Do.
+      # Where the plan and the ticket are decides. A stub waits for the ticket (nothing to retry yet). Before the build
+      # (no plan, PENDING, RUNNABLE, STALE, or EDITED while its status is approved or pending) the move is retried, but
+      # only while the saved fetch still shows STATUS_NEEDS_INFO (or has no status). Past it (EXECUTING, WAITING, DONE,
+      # FAILED, SKIP, a built or reset plan whose header was damaged) or once Jira shows another status, the ticket has
+      # moved on: the move is dropped, so a built ticket is never sent back to To Do.
       [ -z "$("$PS" stub-kind "plans/$k.plan.md" 2>/dev/null || true)" ] || continue
       st="$("$PS" check "plans/$k.plan.md" 2>/dev/null | head -n 1 | awk '{print $1}' || true)"
+      pre=0
       case "$st" in
-        MISSING|PENDING|EDITED|RUNNABLE) echo "$k :$want" ;;
-        "") ;;   # unreadable: neither list nor drop
-        *) case "$("$PS" claimed "plans/$k.plan.md" 2>/dev/null || true)" in live*|other-host*) ;; *)
-             tc_state_write "$k" '{"move":null}' >/dev/null 2>&1 || true ;; esac ;;
+        "") continue ;;   # unreadable: neither list nor drop
+        MISSING|PENDING|RUNNABLE|STALE) pre=1 ;;
+        EDITED) case "$("$PS" get "plans/$k.plan.md" status 2>/dev/null || true)" in approved|pending) pre=1 ;; esac ;;
       esac
+      if [ "$pre" = 1 ]; then
+        cur="$(raw_status "$k")"
+        if [ -n "$cur" ] && [ "$(printf '%s' "$cur" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "${STATUS_NEEDS_INFO:-}" | tr '[:upper:]' '[:lower:]')" ]; then pre=0; fi
+      fi
+      if [ "$pre" = 1 ]; then echo "$k :$want"
+      else
+        case "$("$PS" claimed "plans/$k.plan.md" 2>/dev/null || true)" in live*|other-host*) ;; *)
+          tc_state_write "$k" '{"move":null}' >/dev/null 2>&1 || true ;; esac
+      fi
     done
     DONE=1; exit 0 ;;
   moved)

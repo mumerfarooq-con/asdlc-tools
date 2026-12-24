@@ -589,6 +589,42 @@ run "$TC" pending; assert_eq "$OUT" "PROJ-7 :todo" "no plan at all (the planner 
 printf '# PROJ-7: plan\n\n## Changes\n### Task 1\nDo it.\n' > "$(planf PROJ-7)"; "$PSH" stamp "$(planf PROJ-7)" >/dev/null; approve_plan "$(planf PROJ-7)" executing
 echo 'edit' >> "$(planf PROJ-7)"; run "$TC" pending; assert_eq "$OUT" "" "an executing plan that was edited: still nothing"
 
+t "pending: an EDITED plan is listed only while its status is approved or pending; a STALE plan (before the build) keeps its move; a fetched status other than Needs info drops it"
+sandbox
+mv_todo() { mkdir -p "plans/$1"; echo '{"v":1,"key":"'"$1"'","move":{"want":"todo","done":false}}' > "plans/$1/ticket-check.json"; }
+mkplan() {  # <KEY> <status>: a stamped plan with that status and a duplicated header field (EDITED)
+  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "$(planf "$1")"; "$PSH" stamp "$(planf "$1")" >/dev/null
+  [ "$2" = pending ] || approve_plan "$(planf "$1")" "$2"
+}
+dup() { awk '{print} /^status:/ {print "fingerprint_at: x"; print "fingerprint_at: y"}' "$(planf "$1")" > "$SB/d.md" && mv "$SB/d.md" "$(planf "$1")"; }
+for st in approved pending done executing; do
+  mv_todo PROJ-7; mkplan PROJ-7 $st; dup PROJ-7
+  assert_eq "$(st PROJ-7)" "EDITED" "$st: set up: EDITED"
+  run "$TC" pending
+  case "$st" in
+    approved|pending) assert_eq "$OUT" "PROJ-7 :todo" "EDITED, status $st: listed" ;;
+    *) assert_eq "$OUT" "" "EDITED, status $st: not listed (the plan was built or reset)"
+       assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" "null" "EDITED, status $st: the move is dropped" ;;
+  esac
+done
+mv_todo PROJ-7; mkplan PROJ-7 pending; "$PSH" set "$(planf PROJ-7)" status stale >/dev/null
+assert_eq "$(st PROJ-7)" "STALE" "set up: STALE"
+run "$TC" pending; assert_eq "$OUT" "PROJ-7 :todo" "a STALE plan is before the build: its move is kept"
+assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" '{"want":"todo","done":false}' "and stays in the state"
+rm -f "$(planf PROJ-7)"
+for stname in "In Progress" "Testing" "To Do" "needs INFO"; do
+  mv_todo PROJ-7; mkplan PROJ-7 approved; mkdir -p plans/PROJ-7/raw; jq -n --arg n "$stname" '{key:"PROJ-7",fields:{status:{name:$n}}}' > plans/PROJ-7/raw/issue.json
+  run "$TC" pending
+  case "$stname" in
+    "needs INFO") assert_eq "$OUT" "PROJ-7 :todo" "fetched status '$stname' (case-insensitive Needs info): retried"
+                  assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" '{"want":"todo","done":false}' "'$stname': the move is kept" ;;
+    *) assert_eq "$OUT" "" "fetched status '$stname': not retried"
+       assert_eq "$(jq -c .move plans/PROJ-7/ticket-check.json)" "null" "'$stname': the stale move is dropped" ;;
+  esac
+done
+mv_todo PROJ-7; mkdir -p plans/PROJ-7/raw; jq -n '{issues:{nodes:[{key:"PROJ-7",fields:{status:{name:"Testing"}}}]}}' > plans/PROJ-7/raw/mcp-issue.json; rm -f plans/PROJ-7/raw/issue.json
+run "$TC" pending; assert_eq "$OUT" "" "the MCP capture's status counts too"
+
 t "strict: an unreadable comment thread is an error (exit 1, no verdict, nothing written), never 'no comments yet'"
 strictbare rest; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
 run "$TC" run PROJ-1; assert_eq "$CODE" "1" "new ticket, no comment pages: exit 1"; assert_eq "$OUT" "" "no verdict"
@@ -599,6 +635,11 @@ assert_eq "$(st PROJ-1)" "NEEDS_INFO" "the stub stays"
 strictbare rest; echo '{ broken' > "$SB/plans/PROJ-1/raw/comments-0.json"; run "$TC" run PROJ-1; assert_eq "$CODE" "1" "malformed pages: exit 1"
 sandbox TICKET_CHECK_MODE=warn; mkraw PROJ-1 rest "$F/feature-bare.rest.txt" Story; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
 run "$TC" run PROJ-1; assert_eq "$CODE" "0" "warn mode does not read comments: unchanged"
+
+t "strict: a blocked ticket with an unreadable thread writes nothing (no stub, no state), exit 1"
+sandbox TICKET_CHECK_MODE=strict; mkraw PROJ-1 rest "$F/bug-complete.rest.txt" Bug; addlink PROJ-1 Blocks in PROJ-9 new; rm -f "$SB/plans/PROJ-1/raw/comments-0.json"
+run "$TC" run PROJ-1; assert_eq "$CODE" "1" "exit 1"; assert_eq "$OUT" "" "no verdict"
+[ ! -e "$(planf PROJ-1)" ] && [ ! -e "$SB/plans/PROJ-1/ticket-check.json" ] && ok || nok "the blocked path wrote before the failed read"
 
 t "strict: the first run prints no move; once the questions comment is recorded the re-run prints the transition alone; every other end prints none"
 strictbare rest; run "$TC" run PROJ-1
