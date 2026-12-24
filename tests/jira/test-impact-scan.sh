@@ -29,7 +29,7 @@ assert_contains "$M" "Pass: 1 | Terms: 1 | Roots: . | Generated: 2000-01-01T00:0
 assert_contains "$M" "## \`access\` (3 hits)" "count"
 assert_contains "$M" "- src/auth/gate.py:1: access granted [sensitive path]" "sensitive path"
 assert_contains "$M" "- src/views.py:1: def access(x):" "plain hit has no marker"
-assert_not_contains "$M" "access_level + access [" "no marker on a plain hit"
+assert_contains "$M" "- src/views.py:2: return access_level + access [topic: access]" "access is a built-in topic: its hits carry the mark"
 order="$(printf '%s\n' "$M" | grep '^- src' | cut -d: -f1,2 | tr '\n' ' ')"
 assert_eq "$order" "- src/auth/gate.py:1 - src/views.py:1 - src/views.py:2 " "sort order"
 t "excluded dirs and plans/prds/.asdlc are not scanned"
@@ -48,7 +48,7 @@ run "$SCAN" PROJ-1
 assert_eq "$CODE" "0" "exit"
 M="$(cat plans/PROJ-1/impact.md)"
 assert_contains "$M" "Access rules: docs/access-rules.md (missing) | Known traps: docs/known-traps.md (missing)" "missing"
-assert_contains "$M" "Sensitive topics: none" "no topics"
+assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration | " "no config: the built-in topics"
 t "access rules present"
 echo x > docs/access-rules.md
 run "$SCAN" PROJ-1 --reset
@@ -74,17 +74,32 @@ head -n 50 src/many.txt > src/m2 && mv src/m2 src/many.txt
 run "$SCAN" PROJ-1 --reset
 assert_not_contains "$(cat plans/PROJ-1/impact.md)" "more hits not shown" "no note at the cap"
 
-t "topic markers: whole word, case-insensitive, one per topic"
+t "a hit that names no topic and sits on no sensitive path has no marker"
+repo
+printf 'xyzzy\n' > plans/PROJ-1/terms.txt
+printf 'call xyzzy now\n' > src/plain.py
+run "$SCAN" PROJ-1
+assert_eq "$(grep '^- src/plain.py' plans/PROJ-1/impact.md)" "- src/plain.py:1: call xyzzy now" "no marker on a plain hit"
+
+t "topic markers: identifier parts, case-insensitive, one per topic, built-ins first"
 repo "SENSITIVE_TOPICS=refund, Token"
 printf 'term\n' > plans/PROJ-1/terms.txt
 printf 'term REFUND flow\nterm tokens only\nterm token and refund\n' > src/t.py
 run "$SCAN" PROJ-1
 M="$(cat plans/PROJ-1/impact.md)"
-assert_contains "$M" "Sensitive topics: refund, Token" "topics header"
+assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration, refund, token | " "topics header: built-ins first, then the project's words, lower-cased"
 assert_contains "$M" "- src/t.py:1: term REFUND flow [topic: refund]" "topic case-insensitive"
-assert_contains "$M" "- src/t.py:2: term tokens only
-" "tokens is not token"
-assert_contains "$M" "- src/t.py:3: term token and refund [topic: refund] [topic: Token]" "two topics, config order"
+assert_contains "$M" "- src/t.py:2: term tokens only [topic: token]" "a plural matches (edited on purpose: it did not)"
+assert_contains "$M" "- src/t.py:3: term token and refund [topic: refund] [topic: token]" "two topics, list order"
+printf 'term retoken\nterm refundx\nterm user_refund\nterm TokenStore\n' > src/t.py
+run "$SCAN" PROJ-1 --reset
+M="$(cat plans/PROJ-1/impact.md)"
+assert_contains "$M" "- src/t.py:1: term retoken
+" "a topic inside a longer word is no hit"
+assert_contains "$M" "- src/t.py:2: term refundx
+" "a topic followed by a letter is no hit"
+assert_contains "$M" "- src/t.py:3: term user_refund [topic: refund]" "an identifier part is a hit"
+assert_contains "$M" "- src/t.py:4: term TokenStore [topic: token]" "a camelCase part is a hit"
 t "REVIEW_COUNCIL_PATHS from config, case-insensitive"
 repo "REVIEW_COUNCIL_PATHS=(views)"
 run "$SCAN" PROJ-1
@@ -92,11 +107,22 @@ assert_contains "$(cat plans/PROJ-1/impact.md)" "- src/views.py:1: def access(x)
 
 t "long and control characters in hit text"
 repo
-printf 'access\x01\tX %0260d\n' 0 > src/long.txt
+printf 'xyzzy\n' > plans/PROJ-1/terms.txt
+printf 'xyzzy\x01\tX %0260d\n' 0 > src/long.txt
 run "$SCAN" PROJ-1
 line="$(grep '^- src/long.txt' plans/PROJ-1/impact.md)"
 assert_eq "$(printf '%s' "$line" | tr -d '[:print:]' | wc -c | tr -d ' ')" "0" "no control chars"
 assert_eq "$(printf '%s' "${line#- src/long.txt:1: }" | wc -c | tr -d ' ')" "200" "trimmed to 200"
+
+t "a bad topic word is warned about and skipped; the scan still writes impact.md and exits 0"
+repo "SENSITIVE_TOPICS=v0ucher, voucher, two words"
+run "$SCAN" PROJ-1
+assert_eq "$CODE" "0" "exit"
+assert_contains "$ERR" "SENSITIVE_TOPICS: 'v0ucher' is not a single word of letters" "warns on the first bad word"
+assert_contains "$ERR" "SENSITIVE_TOPICS: 'two words' is not a single word of letters" "warns on the second"
+M="$(cat plans/PROJ-1/impact.md)"
+assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration, voucher | " "the good words stay"
+assert_file plans/PROJ-1/plan-template.md
 
 t "extra paths: included, missing one warned and skipped"
 repo "IMPACT_EXTRA_PATHS=../extra-$$, nope-dir"

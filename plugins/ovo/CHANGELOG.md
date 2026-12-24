@@ -4,6 +4,12 @@ All notable changes to the `ovo` plugin are documented here. The format follows 
 
 Every change to Ovo's content bumps `plugins/ovo/.claude-plugin/plugin.json` and adds an entry here. A change in `shared/` changes both plugins: bump both.
 
+## [0.2.0] - 2026-12-24
+
+### Changed
+
+- **The shared impact search gained a topic-match mode and a new word rule** (`shared/scripts/impact-core.sh`, shared with asdlc). A topic word now matches as part of a name (`user_<word>`, `<Word>Service`) and as a plural, not only as a whole word. Ovo's output is unchanged: it sets no topics.
+
 ## [0.1.1] - 2026-12-11
 
 ### Fixed

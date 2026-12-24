@@ -88,4 +88,33 @@ REVIEW_SECURITY_CONTENT='a|[b]"c'd'
 EOF
 run "$S/jira-conf.sh" REVIEW_SECURITY_CONTENT; assert_eq "$OUT" "a|[b]\"c'd" "custom value with | [ \" '"
 
+# asdlc_topics: the built-in words, then the project's, one line. Run in a subshell so lib.sh's
+# state stays out of this test.
+topics() {  # <SENSITIVE_TOPICS value>
+  ( . "$S/lib.sh"; SENSITIVE_TOPICS="$1"; asdlc_topics ) 2>"$TD_ERR"
+}
+TD_ERR="$(mktemp)"; SANDBOXES+=("$TD_ERR")
+BUILTIN="auth,access,permission,payment,billing,pii,secret,migration"
+t "asdlc_topics: the built-in list alone, and the project's words after it"
+out="$(topics "")"; assert_eq "$out" "$BUILTIN" "built-ins only"
+out="$(topics "Voucher, refund")"; assert_eq "$out" "$BUILTIN,voucher,refund" "built-in first, then project words in config order, lower-cased"
+t "asdlc_topics: a repeated word (any case, also a built-in) is listed once"
+out="$(topics "Payment, voucher, VOUCHER, Auth")"; assert_eq "$out" "$BUILTIN,voucher" "de-duplicated"
+t "asdlc_topics: a bad word is named and left out, status 2, the rest still printed"
+for bad in v0ucher "two words" user_x x "$(printf 'a%.0s' $(seq 1 41))"; do
+  out="$(topics "voucher,$bad,refund")"; rc=0; ( . "$S/lib.sh"; SENSITIVE_TOPICS="voucher,$bad,refund"; asdlc_topics >/dev/null 2>&1 ) || rc=$?
+  assert_eq "$out" "$BUILTIN,voucher,refund" "good words kept around [$bad]"; assert_eq "$rc" "2" "status for [$bad]"
+  assert_contains "$(cat "$TD_ERR")" "SENSITIVE_TOPICS: '" "one warning for [$bad]"
+done
+topics "v0ucher" >/dev/null; assert_eq "$(cat "$TD_ERR")" "SENSITIVE_TOPICS: 'v0ucher' is not a single word of letters" "the exact warning"
+topics "$(printf 'a%.0s' $(seq 1 45))" >/dev/null; assert_eq "$(cat "$TD_ERR")" "SENSITIVE_TOPICS: '$(printf 'a%.0s' $(seq 1 40))' is not a single word of letters" "a long bad word is cut to 40 bytes"
+topics "$(printf 'a\001b')" >/dev/null; assert_eq "$(tr -d '[:print:]\n' < "$TD_ERR" | wc -c | tr -d ' ')" "0" "a control byte is never echoed"
+t "asdlc_topics: at most 100 words; more is status 2 with the first 100 printed"
+many="$(for i in $(seq 1 120); do printf 'w%s,' "$i"; done | tr '0123456789' 'abcdefghij')"
+rc=0; out="$( . "$S/lib.sh"; SENSITIVE_TOPICS="$many"; asdlc_topics 2>/dev/null )" || rc=$?
+assert_eq "$(printf '%s' "$out" | awk -F, '{print NF}')" "100" "100 words"
+rc=0; ( . "$S/lib.sh"; SENSITIVE_TOPICS="$many"; asdlc_topics >/dev/null 2>&1 ) || rc=$?; assert_eq "$rc" "2" "status"
+t "asdlc_topics: the template's SENSITIVE_TOPICS is empty, so a fresh project gets the built-in list alone"
+assert_eq "$(grep -c '^SENSITIVE_TOPICS=$' "$ROOT/plugins/asdlc/jira/templates/jira.conf")" "1" "template line"
+
 finish

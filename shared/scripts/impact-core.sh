@@ -4,6 +4,9 @@
 # the paths, the config and the excludes, and pass them as flags.
 #   impact-core.sh --id <id> --terms <file> --out <file> --top <dir> [options]
 #   impact-core.sh --secret-globs     print the secret-file globs, one per line (the one list)
+#   impact-core.sh --topic-hits <csv> <file>
+#                                     print "<line>\t<word>" for each line of <file> that names a
+#                                     topic word (the first word in list order); read-only
 # Reads <terms> (one term per line; blank and # lines ignored), searches <top> and each --also
 # dir (read-only) for each term as a fixed, whole word, and writes <out> atomically. On success
 # it prints one line: "pass <n>, <m> term(s) -> <out>".
@@ -12,7 +15,8 @@
 #   --exclude <name>           a file or directory name skipped at any depth (repeatable)
 #   --always-exclude <name>    a name skipped at the top of each root only (repeatable)
 #   --sensitive-paths <regex>  a hit whose path matches gets " [sensitive path]" (case-insensitive)
-#   --sensitive-words <csv>    single words; a hit line with one gets " [topic: <word>]"
+#   --sensitive-words <csv>    words of letters only; a hit line that names one, whole or as part of
+#                              a name (see below), gets " [topic: <word>]" per word, in list order
 #   --pass-file <file>         where the previous pass number is read (default: --out)
 #   --max-passes <n>           passes allowed before --reset is needed (default 2, at most 9)
 #   --reset                    start again at pass 1
@@ -22,9 +26,17 @@
 #   --label <flag>=<name>      the name a warning uses for also, sensitive-paths or sensitive-words
 #   --no-rg                    search with grep even when rg is on PATH
 #   --now <time>               the Generated time (tests)
+# Topic words (--sensitive-words and --topic-hits) match identifier parts, case-insensitively, by
+# the one awk program TOPIC_AWK below: every byte outside [A-Za-z0-9] separates tokens; a token
+# splits into parts at lower-to-Upper, at the last capital of a capital run that a lower-case
+# letter follows, and between a letter and a digit; a word matches 1 to 3 consecutive parts of one
+# token joined, with an optional plural s or es on the last. So user_voucher, VoucherService,
+# vouchers and OAuthClient match voucher, voucher, voucher and oauth; prevoucher and voucherx do
+# not. --topic-hits exits 0 (hits or none) or 2 (bad usage, a missing or symlinked file, a bad
+# word), and prints no line text.
 # Uses ripgrep when a real rg binary is on PATH, else grep. Both give the same output for the
 # same tree.
-# Exit codes: 0 written (--secret-globs: printed); 2 bad usage, bad input or refused (bad term, too
+# Exit codes: 0 written (--secret-globs, --topic-hits: printed); 2 bad usage, bad input or refused (bad term, too
 # many terms, no terms, pass limit), or a failed search (nothing written). The exit 3 in the search
 # is internal: a root it cannot enter ends that subshell with 3, which is reported as a failed
 # search (exit 2).
@@ -33,6 +45,62 @@ set -euo pipefail
 export LC_ALL=C
 
 CAP=50; MAX_TERMS=200; MAX_TERM_LEN=100; MAX_LINE=200
+# The one topic matcher (mawk-safe, byte semantics). Input: lines on stdin, -v topics=<csv>,
+# -v mode=first|all. For each input line: first prints "<n>\t<word>" for the first word in list
+# order that the line names (nothing when none); all prints one line per input line, the
+# " [topic: <word>]" suffixes of every word it names, in list order (empty when none).
+TOPIC_AWK='
+function lowc(c) { return tolower(c) }
+function isup(c) { return c >= "A" && c <= "Z" }
+function islo(c) { return c >= "a" && c <= "z" }
+function isdg(c) { return c >= "0" && c <= "9" }
+# Fill P[1..np] with the lower-cased parts of one token.
+function parts(tok,   n, i, c, p, nx, cut, cur) {
+  np = 0; n = length(tok); cur = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(tok, i, 1); cut = 0
+    if (i > 1) {
+      p = substr(tok, i - 1, 1); nx = (i < n) ? substr(tok, i + 1, 1) : ""
+      if (islo(p) && isup(c)) cut = 1
+      else if (isup(p) && isup(c) && nx != "" && islo(nx)) cut = 1
+      else if (isdg(p) != isdg(c)) cut = 1
+    }
+    if (cut) { P[++np] = lowc(cur); cur = "" }
+    cur = cur c
+  }
+  if (cur != "") P[++np] = lowc(cur)
+}
+# 1 when the topic matches 1 to 3 consecutive parts, the last optionally plural.
+function hit(w,   s, e, j) {
+  for (s = 1; s <= np; s++) {
+    j = ""
+    for (e = s; e <= np && e < s + 3; e++) {
+      j = j P[e]
+      if (j == w || j == w "s" || j == w "es") return 1
+    }
+  }
+  return 0
+}
+BEGIN { nt = split(topics, T, ","); for (k = 1; k <= nt; k++) L[k] = tolower(T[k]) }
+{
+  line = $0; ntok = 0; cur = ""
+  for (i = 1; i <= length(line); i++) {
+    c = substr(line, i, 1)
+    if (isup(c) || islo(c) || isdg(c)) cur = cur c
+    else if (cur != "") { TK[++ntok] = cur; cur = "" }
+  }
+  if (cur != "") TK[++ntok] = cur
+  for (k = 1; k <= nt; k++) H[k] = 0
+  for (i = 1; i <= ntok; i++) {
+    parts(TK[i])
+    for (k = 1; k <= nt; k++) if (!H[k] && hit(L[k])) H[k] = 1
+  }
+  out = ""; first = ""
+  for (k = 1; k <= nt; k++) if (H[k]) { out = out " [topic: " T[k] "]"; if (first == "") first = T[k] }
+  if (mode == "all") print out
+  else if (first != "") print NR "\t" first
+}'
+topic_word_ok() { [[ $1 =~ ^[A-Za-z]{2,40}$ ]]; }
 # Secret files, never searched at any depth or in any root: hit lines are copied verbatim into
 # the output. Not an --exclude, because a wrapper's excludes can be replaced by a project. rg's
 # -g '!glob' prunes files and directories alike; grep gets both --exclude and --exclude-dir so a
@@ -61,6 +129,18 @@ ALSO=(); EXCLUDES=(); HEADER_LINES=(); ALWAYS_EXCLUDE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --secret-globs) printf '%s\n' "${SECRET_GLOBS[@]}"; exit 0 ;;
+    --topic-hits)
+      [ $# -eq 3 ] || usage
+      [ -n "$2" ] || usage
+      [ -f "$3" ] && [ ! -L "$3" ] || { echo "$prog: --topic-hits: $3 is not a regular file" >&2; exit 2; }
+      tw=""
+      while IFS= read -r i; do
+        topic_word_ok "$i" || { echo "$prog: --topic-hits: not a single word of letters" >&2; exit 2; }
+        tw="$tw${tw:+,}$i"
+      done < <(split_csv "$2")
+      [ -n "$tw" ] || usage
+      tr '\0' ' ' < "$3" | awk -v topics="$tw" -v mode=first "$TOPIC_AWK"
+      exit 0 ;;
     --reset) reset=1; shift; continue ;;
     --no-rg) no_rg=1; shift; continue ;;
   esac
@@ -189,7 +269,7 @@ fi
 TOPICS=()
 while IFS= read -r tp; do
   [ -n "$tp" ] || continue
-  if [[ $tp =~ ^[A-Za-z0-9_]+$ ]]; then TOPICS+=("$tp"); else warn "$words_label: '$tp' is not a single word, skipped"; fi
+  if topic_word_ok "$tp"; then TOPICS+=("$tp"); else warn "$words_label: not a single word of letters, skipped"; fi
 done < <(split_csv "$sens_words")
 
 work="$(mktemp -d)"; otmp=""
@@ -203,6 +283,8 @@ for tp in ${TOPICS[@]+"${TOPICS[@]}"}; do topics_txt="$topics_txt${topics_txt:+,
 
 body="$work/body"
 shopt -s nocasematch
+topics_csv=""
+for tp in ${TOPICS[@]+"${TOPICS[@]}"}; do topics_csv="$topics_csv${topics_csv:+,}$tp"; done
 for term in "${TERMS[@]}"; do
   : > "$work/hits"
   i=0
@@ -215,22 +297,30 @@ for term in "${TERMS[@]}"; do
   total=$(( $(wc -l < "$work/sorted") ))
   printf '\n## `%s` (%s hits)\n' "$term" "$total" >> "$body"
   if [ "$total" -eq 0 ]; then echo "- none" >> "$body"; continue; fi
-  head -n "$CAP" "$work/sorted" | awk -v max="$MAX_LINE" '
+  head -n "$CAP" "$work/sorted" | awk -v max="$MAX_LINE" -v texts="$work/texts" '
     { i = index($0, ":"); path = substr($0, 1, i - 1); r = substr($0, i + 1)
       j = index(r, ":"); n = substr(r, 1, j - 1); t = substr(r, j + 1)
       gsub(/\t/, " ", t); gsub(/[[:cntrl:]]/, "", t)
       gsub(/^ +/, "", t); gsub(/ +$/, "", t)
       if (length(t) > max) { t = substr(t, 1, max); gsub(/ +$/, "", t) }
+      print t > texts
       print path ":" n ":" t }' > "$work/shown"
+  # The topic marks: the one matcher, one pass over the shown hit texts (empty when no topics).
+  if [ -n "$topics_csv" ]; then
+    awk -v topics="$topics_csv" -v mode=all "$TOPIC_AWK" "$work/texts" > "$work/marks"
+  else
+    : > "$work/marks"
+  fi
+  exec 4< "$work/marks"
   while IFS= read -r h; do
     path="${h%%:*}"; r="${h#*:}"; n="${r%%:*}"; text="${r#*:}"
     m=""
     if [ -n "$sens_re" ] && [[ $path =~ $sens_re ]]; then m=" [sensitive path]"; fi
-    for tp in ${TOPICS[@]+"${TOPICS[@]}"}; do
-      if [[ $text =~ (^|[^A-Za-z0-9_])$tp([^A-Za-z0-9_]|$) ]]; then m="$m [topic: $tp]"; fi
-    done
+    mk=""; IFS= read -r mk <&4 || true
+    m="$m$mk"
     printf -- '- %s:%s: %s%s\n' "$path" "$n" "$text" "$m" >> "$body"
   done < "$work/shown"
+  exec 4<&-
   if [ "$total" -gt "$CAP" ]; then
     printf -- '- … %s more hits not shown (cap %s)\n' "$((total - CAP))" "$CAP" >> "$body"
   fi

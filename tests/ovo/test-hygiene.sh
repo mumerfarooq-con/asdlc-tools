@@ -192,4 +192,40 @@ for f in "$ROOT"/plugins/*/commands/*.md "$ROOT"/plugins/*/agents/*.md; do
   assert_eq "$(fm "$f" | grep -nE '^[A-Za-z-]+:[[:space:]]+[[{]' || true)" "" "${f#"$ROOT"/} has an unquoted [ or { value"
 done
 
+# The identifier-part word pass: every text file under the given dirs goes through the one topic
+# matcher, so user_<word>, <Word>Service and plurals are caught as well as the whole word.
+ident_hits() {  # <csv of words> <dir>...  -> "file:line" per hit
+  local words="$1" f w ok="" m; shift
+  for w in $(printf '%s' "$words" | tr ',' ' '); do
+    case "$w" in *[!A-Za-z]*|?) ;; *) [ "${#w}" -le 40 ] && ok="$ok${ok:+,}$w" ;; esac
+  done
+  [ -n "$ok" ] || return 0
+  m="$ROOT/shared/scripts/impact-core.sh"
+  while IFS= read -r f; do
+    grep -Iq . "$f" 2>/dev/null || continue
+    "$m" --topic-hits "$ok" "$f" | while IFS="$(printf '\t')" read -r n _; do printf '%s:%s\n' "${f#"$ROOT"/}" "$n"; done
+  done < <(find "$@" -type f 2>/dev/null)
+}
+
+t "the word check also catches a word inside a name (user_<word>, <Word>Service, plurals), over both plugins and shared/ (one matcher)"
+IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared"
+assert_contains "$IDENT_DIRS" "$ROOT/shared" "shared/ is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/plugins/ovo" "Ovo is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/plugins/asdlc" "asdlc is in the pass"
+IT="$(mktemp -d)"; SANDBOXES+=("$IT")
+printf 'let user_voucher = 1\n' > "$IT/a.txt"; printf 'new VoucherService()\n' > "$IT/b.txt"; printf 'prevoucher voucherx\n' > "$IT/c.txt"; printf 'vouchers\n' > "$IT/d.txt"
+mkdir -p "$IT/shared"; printf 'x_voucher_y\n' > "$IT/shared/f.txt"
+printf 'user_voucher\n' > "$IT/e.bin"; printf '\0\0\0' >> "$IT/e.bin"
+IR="$(ROOT="$ROOT" ident_hits voucher "$IT" | LC_ALL=C sort | tr '\n' ' ')"
+assert_contains "$IR" "a.txt:1" "user_voucher"; assert_contains "$IR" "b.txt:1" "VoucherService"; assert_contains "$IR" "d.txt:1" "a plural"
+assert_contains "$IR" "shared/f.txt:1" "a file under a shared/ directory is read"
+assert_not_contains "$IR" "c.txt" "a longer word is no hit"; assert_not_contains "$IR" "e.bin" "a binary file is skipped"
+assert_eq "$(ident_hits "v0ucher,x,two words" "$IT")" "" "a word the matcher cannot take is left to the whole-word check"
+if [ -n "${ASDLC_HYGIENE_WORDS:-}" ]; then
+  assert_eq "$(ident_hits "$ASDLC_HYGIENE_WORDS" $IDENT_DIRS)" "" "project-specific words inside names"
+fi
+
+t "the part-splitting awk lives in impact-core.sh only (asdlc's suite checks the list)"
+assert_eq "$(grep -rlE 'function (isup|parts|hit)\(' "$ROOT/plugins" "$ROOT/shared" | sed "s|^$ROOT/||")" "shared/scripts/impact-core.sh" "one matcher"
+
 finish

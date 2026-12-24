@@ -1953,4 +1953,51 @@ grep -q 'On that re-run do only the transition' "$JR" && ok || nok "jira-run: th
 grep -q 'never post again' "$JR" && ok || nok "jira-run: no second questions comment on the re-run"
 grep -q 'one questions comment per ticket per run' "$JR" && ok || nok "jira-run: one questions comment per ticket per run"
 
+# The identifier-part word pass: every text file under the given dirs goes through the one topic
+# matcher, so user_<word>, <Word>Service and plurals are caught as well as the whole word.
+ident_hits() {  # <csv of words> <dir>...  -> "file:line" per hit
+  local words="$1" f w ok="" m; shift
+  for w in $(printf '%s' "$words" | tr ',' ' '); do
+    case "$w" in *[!A-Za-z]*|?) ;; *) [ "${#w}" -le 40 ] && ok="$ok${ok:+,}$w" ;; esac
+  done
+  [ -n "$ok" ] || return 0
+  m="$ROOT/shared/scripts/impact-core.sh"
+  while IFS= read -r f; do
+    grep -Iq . "$f" 2>/dev/null || continue
+    "$m" --topic-hits "$ok" "$f" | while IFS="$(printf '\t')" read -r n _; do printf '%s:%s\n' "${f#"$ROOT"/}" "$n"; done
+  done < <(find "$@" -type f 2>/dev/null)
+}
+
+t "the word check also catches a word inside a name (user_<word>, <Word>Service, plurals), over both plugins and shared/ (one matcher)"
+IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared"
+assert_contains "$IDENT_DIRS" "$ROOT/shared" "shared/ is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/plugins/ovo" "Ovo is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/plugins/asdlc" "asdlc is in the pass"
+IT="$(mktemp -d)"; SANDBOXES+=("$IT")
+printf 'let user_voucher = 1\n' > "$IT/a.txt"; printf 'new VoucherService()\n' > "$IT/b.txt"; printf 'prevoucher voucherx\n' > "$IT/c.txt"; printf 'vouchers\n' > "$IT/d.txt"
+mkdir -p "$IT/shared"; printf 'x_voucher_y\n' > "$IT/shared/f.txt"
+printf 'user_voucher\n' > "$IT/e.bin"; printf '\0\0\0' >> "$IT/e.bin"
+IR="$(ROOT="$ROOT" ident_hits voucher "$IT" | LC_ALL=C sort | tr '\n' ' ')"
+assert_contains "$IR" "a.txt:1" "user_voucher"; assert_contains "$IR" "b.txt:1" "VoucherService"; assert_contains "$IR" "d.txt:1" "a plural"
+assert_contains "$IR" "shared/f.txt:1" "a file under a shared/ directory is read"
+assert_not_contains "$IR" "c.txt" "a longer word is no hit"; assert_not_contains "$IR" "e.bin" "a binary file is skipped"
+assert_eq "$(ident_hits "v0ucher,x,two words" "$IT")" "" "a word the matcher cannot take is left to the whole-word check"
+if [ -n "${ASDLC_HYGIENE_WORDS:-}" ]; then
+  assert_eq "$(ident_hits "$ASDLC_HYGIENE_WORDS" $IDENT_DIRS)" "" "project-specific words inside names"
+fi
+
+t "one topic list and one matcher: the built-in words are assigned in lib.sh only, the part-splitting awk lives in impact-core.sh only, and the config comment names the same words"
+assert_eq "$(grep -rlF 'ASDLC_TOPICS_BUILTIN=' "$ROOT/plugins" "$ROOT/shared" | sed "s|^$ROOT/||")" "plugins/asdlc/jira/scripts/lib.sh" "one assignment of the built-in list"
+assert_eq "$(grep -rlE 'auth,access,permission|auth, access, permission' "$ROOT/plugins" "$ROOT/shared" | sed "s|^$ROOT/||" | LC_ALL=C sort | tr '\n' ' ')" "plugins/asdlc/jira/scripts/lib.sh " "the list is spelled out in lib.sh only (the config comment wraps it over lines, checked below)"
+assert_eq "$(grep -rlE 'function (isup|parts|hit)\(' "$ROOT/plugins" "$ROOT/shared" | sed "s|^$ROOT/||")" "shared/scripts/impact-core.sh" "the part-splitting awk is in impact-core.sh only"
+cdoc="$(sed -n '/^# Your project/,/^SENSITIVE_TOPICS=/p' "$ROOT/plugins/asdlc/jira/templates/jira.conf" | sed 's/^# *//' | tr '\n' ' ')"
+lst="$(printf '%s' "$cdoc" | sed -n 's/.*built-in list (\([^)]*\)).*/\1/p' | tr -d ' ')"
+want="$(sed -n 's/^ASDLC_TOPICS_BUILTIN="\(.*\)"$/\1/p' "$ROOT/plugins/asdlc/jira/scripts/lib.sh")"
+assert_eq "$lst" "$want" "the jira.conf comment lists the built-in words"
+
+t "files changed for the topic list and matcher state their rules in words: no private plan ids"
+for f in plugins/asdlc/jira/scripts/lib.sh plugins/asdlc/scripts/impact-scan.sh plugins/asdlc/jira/templates/jira.conf shared/scripts/impact-core.sh plugins/ovo/CHANGELOG.md; do
+  assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$ROOT/$f" || true)" "" "$f names no plan id"
+done
+
 finish
