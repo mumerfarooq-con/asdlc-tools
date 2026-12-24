@@ -289,7 +289,7 @@ hook "$(write_in addCommentToJiraIssue '{"error":true,"message":"nope"}')"
 expect_rejected "a comment error" "tool reported an error"
 t "questions comment (M4b S3-1): the body --questions-adf prints passes the guard, commentId is still blocked, the hook stores the id only, --from-mcp records it"
 sandbox
-run bash -c '. "$1/ticket-state-lib.sh"; tc_state_write PROJ-1 "$2"' _ "$S" '{"template":"bug","missing":["Goal","Must still work"]}'
+run bash -c '. "$1/ticket-state-lib.sh"; tc_state_write PROJ-1 "$2"' _ "$S" '{"template":"bug","verdict":"needs-info","missing":["Goal","Must still work"]}'
 run "$S/jira-notify.sh" --questions-adf PROJ-1; assert_eq "$CODE" "0" "--questions-adf exit"; QADF="$OUT"
 hook "$(guard_in addCommentToJiraIssue "$(jq -nc --arg b "$QADF" '{issueIdOrKey: "PROJ-1", contentFormat: "adf", commentBody: $b}')")" guard
 assert_eq "$CODE/$ERR" "0/" "the questions body passes the guard"
