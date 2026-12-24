@@ -510,6 +510,13 @@ for v in rest mcp; do
   assert_eq "$(q '[.sections[] | select(.canonical == null and .known == false) | .name]')" '["Examples"]' "reversed $v: the later Examples heading is the unknown section"
   assert_eq "$(q '[.sections[] | select(.canonical == "Examples")] | length')" "1" "reversed $v: one Examples section"
 done
+t "alias: an empty Examples heading first and a filled Acceptance criteria after it: the filled one counts"
+for v in rest mcp; do
+  parse feature-ac-empty-first $v Story
+  assert_eq "$(q .missing)" "[]" "empty-first $v: the filled alias satisfies the either-or"
+  assert_eq "$(q '[.sections[] | select(.canonical == "Examples") | .body | test("viewer sees")]')" "[true]" "empty-first $v: the filled alias is the Examples section"
+  assert_eq "$(q '[.sections[] | select(.canonical == "Examples")] | length')" "1" "empty-first $v: one Examples section"
+done
 # an override template without an Examples section: the alias has no target and does nothing
 printf '## Goal\n## Must still work\n## What changes, per user type\n' > "$TMP/nt.md"
 printf '## Goal\nx\n## Must still work\ny\n## Acceptance criteria\n- a\n' > "$TMP/nt.txt"; mkissue "$TMP/nt.txt" Story "$TMP/i.json"

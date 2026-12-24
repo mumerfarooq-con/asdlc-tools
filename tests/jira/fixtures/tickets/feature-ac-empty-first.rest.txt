@@ -1,0 +1,10 @@
+h2. Goal
+Let users export a report, so that support can stop sending them by hand.
+
+h2. Examples
+
+h2. Acceptance criteria
+* A viewer sees no Export button
+
+h2. Must still work
+Viewing the report on screen.

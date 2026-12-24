@@ -171,16 +171,19 @@ def tmpl_model($tmpl; $spec):
      hints: (reduce $ts[] as $t ({}; .[$t.n] += [$t.lines[] | select((. | trim) != "") | hnormline | select(. != "")])),
      canon: (reduce $ts[] as $t ({}; if has($t.n) then . else .[$t.n] = $t.canon end))};
 
-# A section and its alias heading (the third field of the section list) are one section: the first one stays, a later one is an
-# unknown section (named as typed, canonical null, and a name no section check matches).
+# A section and its alias heading (the third field of the section list) are one section: the first FILLED one stays (the first
+# one when none is filled); any other is an unknown section (named as typed, canonical null, and a name no section check matches).
+def alias_group($m; $s): [$m.groups[] | select(. as $g | ($s.n != null and ($s.n | isin($g))))][0];
 def dedupe_alias($m):
-  reduce .[] as $s ({seen: [], out: []};
-    ([$m.groups[] | select(. as $g | ($s.n != null and ($s.n | isin($g))))][0]) as $g
-    | if $g != null and (.seen as $sn | $g[0] | isin($sn)) then
-        .out += [$s + {canonical: null, known: false, n: ("~" + $s.n),
-                       name: ($s.raw_h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim)}]
-      else (if $g != null then .seen += [$g[0]] else . end) | .out += [$s] end)
-  | .out;
+  . as $all
+  | ([$all | to_entries[] | .key as $i | .value as $s | alias_group($m; $s) as $g
+      | select($g != null) | {i: $i, g: $g[0], e: $s.empty}]
+     | group_by(.g) | map({key: .[0].g, value: (([.[] | select(.e | not)][0] // .[0]).i)}) | from_entries) as $keep
+  | [$all | to_entries[] | .key as $i | .value as $s | alias_group($m; $s) as $g
+     | if $g != null and $keep[$g[0]] != $i then
+         $s + {canonical: null, known: false, n: ("~" + $s.n),
+               name: ($s.raw_h | sub("^[*_]+"; "") | sub("[*_]+$"; "") | trim)}
+       else $s end];
 
 # The ticket description split into sections: [{h, n, name, canonical, known, empty, body, cbody, bl, hs}].
 # body is the raw text; cbody and bl are the cleaned copy that detection reads.
