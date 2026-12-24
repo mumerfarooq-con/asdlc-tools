@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# The ticket check's state file, plans/<KEY>/ticket-check.json (M4b). Sourced by ticket-check.sh; not meant to
-# be run on its own. It sets no shell options, reads no config file (the questions body reads PIPELINE_COMMENT_MARKER from the environment) and only returns (no exit). It was part of
-# ticket-lib.sh (the template parser) until a later groundwork change split the two. Offline; bash 3.2 and jq 1.6 to 1.8.
+# The ticket check's state file, plans/<KEY>/ticket-check.json (M4b), and the questions comment built from it.
+# Sourced by ticket-check.sh and jira-notify.sh; not meant to be run on its own. It sets no shell options, reads no
+# config file (the questions body reads PIPELINE_COMMENT_MARKER from the environment) and only returns (no exit).
+# It sources ticket-lib.sh (the section list) when that is not loaded yet. Offline; bash 3.2 and jq 1.6 to 1.8.
 #
 # Functions:
 #   tc_state_read <KEY>                   prints plans/<KEY>/ticket-check.json (compact) and returns 0; returns 1
@@ -103,14 +104,24 @@ def tc_unesc: split("\\[") | join("[") | split("\\]") | join("]");
 def tc_marked($m): (tc_lines | .[0] // "") | sub("^\\s+"; "") | tc_unesc | startswith($m);
 '
 
-# One fixed question per required section (and the either-or pair, under its joined name), "name|question".
-# test-ticket-check.sh pins it to TICKET_SECTIONS_* so a new required section cannot lack one.
+# The either-or sections' joined name, read from the one section list (TICKET_SECTIONS_FEATURE in ticket-lib.sh).
+[ -n "${TICKET_SECTIONS_FEATURE-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/ticket-lib.sh"
+TC_EITHER=""
+while IFS='|' read -r _tcn _tcf _tca; do
+  if [ "$_tcf" = E ]; then TC_EITHER="${TC_EITHER:+$TC_EITHER / }$_tcn"; fi
+done <<EOF2
+$TICKET_SECTIONS_FEATURE
+EOF2
+
+# One fixed question per required section (and the either-or pair, under its joined name), "name|question". The
+# either-or key comes from the section list; test-ticket-check.sh pins every key to TICKET_SECTIONS_* so a new
+# required section cannot lack a question.
 TC_QUESTIONS="What's wrong|what is going wrong, and where do you see it?
 What should happen|what should the user see instead?
 How to reproduce|which steps, as which user, in which environment?
 Must still work|what works today and must not break? \"Not sure\" is a fine answer.
 Goal|what problem are we solving, and why?
-What changes, per user type / Examples|either a per-user-type table, or examples of done, including one that must NOT change."
+${TC_EITHER}|either a per-user-type table, or examples of done, including one that must NOT change."
 
 tc_questions_tag() {  # <name>...
   [ "$#" -gt 0 ] || return 2
