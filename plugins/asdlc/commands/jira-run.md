@@ -365,11 +365,13 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
         Only `COMMENT <id>` or `ALREADY_POSTED <id>` means the questions are posted. Then run
         `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run <KEY>` again (offline; it prints `NEEDS_INFO same` and now the
         `NEXT transition :needs-info` line, which `run` never prints before the comment is posted) and do that transition (step 2).
+        On that re-run do only the transition: if it prints `NEXT comment` again (the id was not recorded), never post again — at
+        most one questions comment per ticket per run; the next run finds the posted comment by its tag.
         Anything else (I declined, it was denied, an exit code, no output) → report "<KEY>: needs info — questions not posted (<why>)",
         do not re-run, and SKIP the `NEXT transition :needs-info` line, if one is printed (second guard: the move is never done without the posted
         questions). Exit 1 (HTTP 000: the comment may have been posted): never post it again by hand; the next run finds it by its tag
         and then prints the transition. Exit 2: nothing to ask; report it.
-     2. `NEXT transition :needs-info` or `NEXT transition :todo` (the first run of a new ticket prints no `:needs-info` line; it comes with the re-run of step 1) → the move, automatic (strict mode's standing authorization, below):
+     2. `NEXT transition :needs-info` or `NEXT transition :todo` (`run` prints the `:needs-info` line only once the questions comment is posted or found: with the re-run of step 1, or on a later run) → the move, automatic (strict mode's standing authorization, below):
         under `mcp` the "Transition" of "Jira over MCP" with that target, under `rest`
         `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh <KEY> :needs-info|:todo`. On `MOVED`, `ALREADY` or REST success:
         `${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved <KEY> <target>`, then report "<KEY>: moved to <status>". On a failure

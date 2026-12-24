@@ -1954,4 +1954,10 @@ jr="$(cat "$P/commands/jira-run.md")"
 assert_contains "$jr" 'Run the `review-brief` agent (`run_in_background: false`)' "jira-run: the brief agent"
 assert_contains "$jr" 'its agents run with `run_in_background: false`' "jira-run: the plan-only flow step repeats it"
 
+t "1.20.0 chair re-check: the re-run after the questions comment never posts a second comment"
+JR="$P/commands/jira-run.md"
+grep -q 'On that re-run do only the transition' "$JR" && ok || nok "jira-run: the re-run after COMMENT/ALREADY_POSTED does only the transition"
+grep -q 'never post again' "$JR" && ok || nok "jira-run: no second questions comment on the re-run"
+grep -q 'one questions comment per ticket per run' "$JR" && ok || nok "jira-run: one questions comment per ticket per run"
+
 finish
