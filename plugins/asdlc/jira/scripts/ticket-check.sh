@@ -396,7 +396,7 @@ EOF2
       TAG="$(tc_questions_tag "${TAGARGS[@]}")" || die2 "could not build the questions tag"
       if [ "$(printf '%s' "$STATE" | jq -r --arg t "$TAG" '.comment | if type == "object" and .tag == $t then "y" else "n" end')" = y ]; then POSTED=1
       else
-        FOUND="$(tc_find_tag "$COMDIR" "$TAG" 2>/dev/null || true)"
+        FOUND="$(tc_find_tag "$COMDIR" "$TAG" "$(printf '%s' "$STATE" | jq -r '.comment | if type == "object" and (.id | type) == "string" then .id else "" end')" 2>/dev/null || true)"
         if [ -n "$FOUND" ]; then POSTED=1; tc_record_comment "$KEY" "$TAG" "$FOUND" || die2 "could not write plans/$KEY/ticket-check.json (not a plain file)"; fi
       fi
     fi

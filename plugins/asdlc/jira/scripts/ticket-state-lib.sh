@@ -36,10 +36,14 @@
 #                                         the team's <bug|feature> template. Please add them to the description,
 #                                         or answer here:", a bullet list "<Section>: <fixed question>", and a
 #                                         last paragraph "asdlc-check: <tag>". No mention, no watcher.
-#   tc_find_tag <rawdir> <tag>            prints the id of the first fetched comment (rawdir/comments-*.json) with a
+#   tc_find_tag <rawdir> <tag> [<id>]     prints the id of the first fetched comment (rawdir/comments-*.json) with a
 #                                         line "asdlc-check: <tag>" (a string body, or an ADF body's paragraphs),
 #                                         or nothing. Returns 0 whether or not found; 2 for a bad tag or unreadable
-#                                         comment pages. A comment of any author counts: the tag is the proof
+#                                         comment pages. The comment must either start with
+#                                         PIPELINE_COMMENT_MARKER (its first line, as the questions comment does)
+#                                         or have the recorded comment id <id> (digits). Remaining trust: a user
+#                                         who copies the marker (it is not secret) and the tag line can still make
+#                                         the scan find a forged comment, and so suppress the questions
 
 # --- the state file: plans/<KEY>/ticket-check.json ------------------------------
 
@@ -87,12 +91,16 @@ tc_record_comment() {  # <KEY> <tag> <id|unknown>
 #               paragraph (its text nodes joined), anything else none
 #   tc_norm     a line without carriage returns and surrounding whitespace
 #   tc_tagline  true for a line that is an "asdlc-check:" line (the pipeline's own questions comment)
+#   tc_unesc    a line with Markdown's escaped brackets (\[ and \]) read as plain ones
+#   tc_marked($m)  true when the first line of the comment starts with the marker $m (PIPELINE_COMMENT_MARKER)
 TC_JQ_COMMENT='
 def tc_lines: .body | if type == "string" then split("\n")
     elif type == "object" then [.. | objects | select(.type == "paragraph") | [.. | objects | select(.type == "text") | .text | strings] | join("")]
     else [] end;
 def tc_norm: gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "");
 def tc_tagline: tc_norm | startswith("asdlc-check:");
+def tc_unesc: split("\\[") | join("[") | split("\\]") | join("]");
+def tc_marked($m): (tc_lines | .[0] // "") | sub("^\\s+"; "") | tc_unesc | startswith($m);
 '
 
 # One fixed question per required section (and the either-or pair, under its joined name), "name|question".
@@ -131,12 +139,14 @@ tc_questions_adf() {  # <KEY>
       p("asdlc-check: " + $tag)]}'
 }
 
-tc_find_tag() {  # <rawdir> <tag>
-  local files=("$1"/comments-*.json)
+tc_find_tag() {  # <rawdir> <tag> [<recorded comment id>]
+  local files=("$1"/comments-*.json) rid=""
+  case "${3-}" in ''|*[!0-9]*) ;; *) rid="$3" ;; esac
   printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
   [ -e "${files[0]}" ] || return 2
-  jq -rs --arg want "asdlc-check: $2" "$TC_JQ_COMMENT"'
+  jq -rs --arg want "asdlc-check: $2" --arg m "${PIPELINE_COMMENT_MARKER-}" --arg rid "$rid" "$TC_JQ_COMMENT"'
     [.[] | (.comments | if type == "array" then .[] else empty end)
-     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(tc_lines | .[]; tc_norm == $want))
+     | select((.id | tostring | test("\\A[0-9]+\\z")) and any(tc_lines | .[]; tc_norm == $want)
+              and (tc_marked($m) or (.id | tostring) == $rid))
      | .id | tostring] | first // empty' "${files[@]}" 2>/dev/null || return 2
 }

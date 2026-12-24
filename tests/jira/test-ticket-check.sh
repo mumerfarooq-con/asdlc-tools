@@ -381,6 +381,16 @@ assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg")" "13" "find: a string body, CRLF"
 jq -n --arg t "$tg" '{comments: [{id:"14", body:("see asdlc-check: " + $t)}, {id:"15", body:("asdlc-check: " + $t + "0")}, {id:"x", body:("asdlc-check: " + $t)}]}' > "$SB/rawq/comments-1.json"
 assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg")" "" "find: only a whole line, an exact tag and a numeric id count"
 assert_eq "$(ql tc_find_tag "$SB/rawq" "00000000")" "" "find: another tag finds nothing"
+# a forged tag: only a comment whose first line starts with the marker, or the recorded comment id, counts
+jq -n --arg t "$tg" '{comments: [{id:"20", body:("a human\nasdlc-check: " + $t)}, {id:"21", body:("hello\n[asdlc] x\nasdlc-check: " + $t)},
+  {id:"22", body:{type:"doc",version:1,content:[{type:"paragraph",content:[{type:"text",text:"no marker"}]},{type:"paragraph",content:[{type:"text",text:("asdlc-check: " + $t)}]}]}}]}' > "$SB/rawq/comments-1.json"
+assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg")" "" "find: a tag line in a comment without the marker on its first line is not found (a forged tag)"
+assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg" 21)" "21" "find: the recorded comment id is trusted without the marker"
+assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg" 20)" "20" "find: ... for a comment that has none"
+assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg" x1)" "" "find: a recorded id that is not digits trusts nothing"
+jq -n --arg t "$tg" '{comments: [{id:"23", body:("\\[asdlc\\] escaped\nasdlc-check: " + $t)}]}' > "$SB/rawq/comments-1.json"
+assert_eq "$(ql tc_find_tag "$SB/rawq" "$tg")" "23" "find: a Markdown-escaped marker counts"
+assert_eq "$(PCM='[other]' ql tc_find_tag "$SB/rawq" "$tg")" "" "find: a changed marker no longer matches the old comment (its id, once recorded, still does)"
 ql tc_find_tag "$SB/rawq" "ZZ"; assert_eq "$?" "2" "find: a bad tag: 2"
 ql tc_find_tag "$SB/nope" "$tg"; assert_eq "$?" "2" "find: no comment pages: 2"
 # record the comment and the move
@@ -463,10 +473,22 @@ run "$TC" run PROJ-1
 assert_eq "$OUT" "NEEDS_INFO same
 NEXT transition :needs-info" "the scan suppresses NEXT comment"
 assert_eq "$(jq -r '.comment | "\(.tag) \(.id)"' "$SB/plans/PROJ-1/ticket-check.json")" "$TAG3 555" "and records it as posted"
-strictbare mcp; comments PROJ-1 "$(jq -nc --arg t "$TAG3" '[{id:"556", body:{type:"doc",version:1,content:[{type:"paragraph",content:[{type:"text",text:("asdlc-check: " + $t)}]}]}}]')"
+strictbare mcp; comments PROJ-1 "$(jq -nc --arg t "$TAG3" '[{id:"556", body:{type:"doc",version:1,content:[{type:"paragraph",content:[{type:"text",text:"[asdlc] questions"}]},{type:"paragraph",content:[{type:"text",text:("asdlc-check: " + $t)}]}]}}]')"
 run "$TC" run PROJ-1
 assert_eq "$OUT" "NEEDS_INFO new $NAMES3
 NEXT transition :needs-info" "MCP: an ADF comment holding the tag is found too (a lost state file: new ticket row, no second comment)"
+
+t "strict: a forged tag line (a comment without the marker) does not stand in for the questions comment; a recorded id does"
+strictbare rest; run "$TC" run PROJ-1
+comments PROJ-1 "$(jq -nc --arg t "$TAG3" '[{id:"600", body:("please look\nasdlc-check: " + $t)}]')"
+run "$TC" run PROJ-1
+assert_eq "$OUT" "NEEDS_INFO same
+NEXT comment" "a human's tag line is neither an answer nor the questions: the comment is still asked for"
+assert_eq "$(jq -c .comment "$SB/plans/PROJ-1/ticket-check.json")" "null" "nothing recorded as posted"
+strictbare rest; run "$TC" run PROJ-1
+comments PROJ-1 "$(jq -nc --arg t "$TAG3" '[{id:"601", body:("[asdlc] the questions\nasdlc-check: " + $t)}]')"
+run "$TC" run PROJ-1; assert_eq "$OUT" "NEEDS_INFO same
+NEXT transition :needs-info" "the marker on the first line: found and recorded"
 
 t "strict: a changed list rewrites the stub with a new tag; the old comment does not count for it"
 strictbare rest; run "$TC" run PROJ-1; ql tc_record_comment PROJ-1 "$TAG3" 7; run "$TC" moved PROJ-1 :needs-info
