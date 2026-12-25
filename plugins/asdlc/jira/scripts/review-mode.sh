@@ -2,19 +2,33 @@
 # Decide PR review depth from the ACTUAL diff against the base branch.
 # Prints exactly one word, "council", "security" or "solo", on stdout; a one-line
 # reason on stderr ("review-mode: <mode> — <reason>").
-# Usage: review-mode.sh [--cap security] [base-branch] [head-ref] [issue_type] [labels_csv]
+# Usage: review-mode.sh [--cap security] [--plan <plan>] [base-branch] [head-ref] [issue_type] [labels_csv]
 # base-branch defaults to TARGET_BRANCH. Settings come from .asdlc/jira.conf:
 #   REVIEW_COUNCIL_FILES  (default 10)   files changed >= this  -> council
 #   REVIEW_COUNCIL_LINES  (default 400)  lines changed >= this  -> council
 #   REVIEW_COUNCIL_PATHS  (regex)        any changed path matching -> council
 #                                        (empty = no path rule)
+#   SENSITIVE_TOPICS      (words)        the project's own topic words, added to the built-in
+#                                        list (asdlc_topics in lib.sh is the one reader)
 #   REVIEW_SECURITY_CONTENT (regex)      when no council rule fired: any ADDED line
 #                                        matching (grep -Ei), outside test and doc
 #                                        files -> security (empty = no content rule)
-# The council rules (files, lines, paths, issue type Epic/Story, label "large")
-# come first; the content rule runs only when none of them fired. The reason for
-# "security" names up to 3 hits as "path:line [match]": the match only, at most
-# 40 printable bytes, never the whole line; the path printable, at most 80 bytes.
+# Rule order: the council rules (files, lines, paths, issue type Epic/Story, label "large"),
+# then the topic rule, then the content rule. The topic rule runs whether or not
+# REVIEW_SECURITY_CONTENT is empty: a topic word in an added or a removed line (a deleted
+# file's lines included, under its old path), outside test and doc files, or in the Topics
+# line of the plan's Risk section (--plan), means council. Words match identifier parts
+# (user_voucher, VoucherService, vouchers), by impact-core.sh --topic-hits, the one matcher.
+# The reason names the configured word and path:line, never line text:
+#   topic "<word>" in <path>:<line>            an added line
+#   topic "<word>" in <path>:<line> (removed)  a removed line, its old path and line
+#   topic "<word>" in the plan's Topics line
+# up to 3, then "(+<n> more)"; the path printable, at most 80 bytes.
+# --plan <plan> (before the refs): plans/<name>.plan.md or ./plans/<name>.plan.md in the main
+# checkout, a regular file and no symlink. Only the approved part is read (above the progress
+# line), and in it the first Topics: line under "## Risk" that is not a placeholder hint.
+# The content rule's reason for "security" names up to 3 hits as "path:line [match]": the match
+# only, at most 40 printable bytes, never the whole line; the path printable, at most 80 bytes.
 # What the content rule never scans: removed lines (deleting a guard adds none),
 # files on the test and doc paths, and mode-only changes. Files git treats as
 # binary are read as text (--text; UTF-16 byte by byte, so its words don't match)
@@ -25,31 +39,47 @@
 # --cap security (before the refs): any "council", fail-closed included, prints
 # "security" instead, with "(capped from council: <reason>)". No other --cap value.
 # Fails closed: if the diff can't be measured (a ref doesn't resolve, git or
-# grep errors, a bad threshold or regex) the answer is "council" with the
+# grep errors, a bad threshold or regex), the plan can't be read, a topic word is bad, or the
+# topic matcher is missing, fails or prints something odd, the answer is "council" with the
 # reason, never "solo" (or "security" under --cap).
 # Exit codes: 0 a mode was printed (fail-closed council included); 1 nothing
 # printed on stdout: no base was given and TARGET_BRANCH is empty or unset (no
 # config counts as unset), or --fixtures names no directory; 2 a ref has invalid
-# syntax, --cap is misused, or it was called from a plan worktree whose main
+# syntax, --cap or --plan is misused (no value, twice, after the refs), or it was called from a plan worktree whose main
 # checkout it cannot enter. The callers fail closed on any non-zero exit:
 # review-pr's automatic depth reads it as "security", jira-run as "council".
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
+. "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"   # body_of, approved_part, re_ok; it sets an EXIT handler, replaced just below
+TMPD=""
+trap 'cleanup; rm -rf "${TMPD:-}"' EXIT
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
-# asdlc_init has taken --conf/--fixtures from anywhere; --cap must come before the refs.
-CAP=""
+# asdlc_init has taken --conf/--fixtures from anywhere; --cap and --plan must come before the refs.
+CAP=""; PLAN=""; PLAN_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --cap)   [ $# -ge 2 ] || { echo "review-mode: --cap needs a value: security" >&2; exit 2; }
-             CAP="$2"; shift 2 ;;
-    --cap=*) CAP="${1#--cap=}"; shift ;;
+             CAP="$2"; shift 2
+             [ "$CAP" = "security" ] || { echo "review-mode: --cap takes only 'security'" >&2; exit 2; } ;;
+    --cap=*) CAP="${1#--cap=}"; shift
+             [ "$CAP" = "security" ] || { echo "review-mode: --cap takes only 'security'" >&2; exit 2; } ;;
+    --plan|--plan=*)
+             [ "$PLAN_SET" -eq 0 ] || { echo "review-mode: --plan given twice" >&2; exit 2; }
+             if [ "$1" = --plan ]; then
+               [ $# -ge 2 ] || { echo "review-mode: --plan needs a value: the plan file" >&2; exit 2; }
+               PLAN="$2"; shift 2
+             else PLAN="${1#--plan=}"; shift; fi
+             PLAN_SET=1
+             case "$PLAN" in ""|-*) echo "review-mode: --plan needs a plan file" >&2; exit 2 ;; esac ;;
     *)       break ;;
   esac
-  [ "$CAP" = "security" ] || { echo "review-mode: --cap takes only 'security'" >&2; exit 2; }
 done
 for a in "$@"; do
-  case "$a" in --cap|--cap=*) echo "review-mode: --cap must come before the refs" >&2; exit 2 ;; esac
+  case "$a" in
+    --cap|--cap=*)   echo "review-mode: --cap must come before the refs" >&2; exit 2 ;;
+    --plan|--plan=*) echo "review-mode: --plan must come before the refs" >&2; exit 2 ;;
+  esac
 done
 BASE="${1:-$TARGET_BRANCH}"
 [ -n "$BASE" ] || asdlc_die "pass a base branch or set TARGET_BRANCH in $ASDLC_CONF_FILE"
@@ -121,15 +151,15 @@ elif [ "$nlines" -ge "$LINES_MAX" ]; then mode="council"; reason="$nlines lines 
 elif printf '%s' "$ITYPE" | grep -qiE '^(epic|story)$'; then mode="council"; reason="issue type $ITYPE"
 elif printf ',%s,' "$LABELS" | grep -qiE ',[[:space:]]*large[[:space:]]*,'; then mode="council"; reason="labelled large"
 fi
-[ "$mode" = solo ] && [ -n "$CONTENT_RE" ] || say "$mode" "$reason"
+[ "$mode" = solo ] || say "$mode" "$reason"
 
-# Content rule. Only lines the PR adds count, in files that are neither tests nor docs.
+# The diff is read whether or not the content rule is on: the topic rule needs it.
+# Added lines (and removed ones, for the topic rule) only, in files that are neither tests nor docs.
 # awk follows the -U0 hunk headers ("@@ -a,b +c,d @@"), so an added line that starts
 # with "++" is still content and never read as a file header. Bytes, not characters
 # (LC_ALL=C) from here on, so grep, awk, sed and cut read any byte the same way.
 export LC_ALL=C
-TMPD="$(mktemp -d 2>/dev/null)" || council_because "no temp dir for the content rule"
-trap 'rm -rf "$TMPD"' EXIT
+TMPD="$(mktemp -d 2>/dev/null)" || council_because "no temp dir for the diff rules"
 # --no-color and the explicit prefixes: a user's color.diff or diff.noprefix can't hide a line.
 # --text: a -diff or binary attribute (the PR's own .gitattributes), a NUL byte or UTF-16
 # can't turn added lines into "Binary files differ". --no-renames: a moved file is all
@@ -138,25 +168,32 @@ trap 'rm -rf "$TMPD"' EXIT
 git diff --no-ext-diff --no-textconv --no-color --text --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
   2>/dev/null | tr '\000' ' ' > "$TMPD/diff" \
   || council_because "git diff failed"
-META="$TMPD/meta" TEXT="$TMPD/text" awk '
+META="$TMPD/meta" TEXT="$TMPD/text" RMETA="$TMPD/rmeta" RTEXT="$TMPD/rtext" awk '
   function excluded(p,  q) {
     q = "/" p
     return q ~ /\/(tests?|spec|__tests__)\// || p ~ /_test\./ || p ~ /\.test\./ || p ~ /\.spec\./ ||
            q ~ /\/test_[^\/]*$/ || p ~ /\.(md|markdown|rst|txt|adoc)$/
   }
-  BEGIN { meta = ENVIRON["META"]; text = ENVIRON["TEXT"]; old = 0; new = 0; file = "" }
+  function unq(f) { sub(/\t$/, "", f); if (f ~ /^".*"$/) f = substr(f, 2, length(f) - 2); return f }
+  BEGIN { meta = ENVIRON["META"]; text = ENVIRON["TEXT"]; rmeta = ENVIRON["RMETA"]; rtext = ENVIRON["RTEXT"]
+          old = 0; new = 0; file = ""; ofile = "" }
   old > 0 || new > 0 {                       # inside a hunk: every line is content
     c = substr($0, 1, 1)
     if (c == "+") { if (file != "" && !excluded(file)) { print file "\t" ln > meta; print substr($0, 2) > text }
                     ln++; new-- }
-    else if (c == "-") old--
-    else if (c == " ") { old--; new--; ln++ }
+    else if (c == "-") { if (ofile != "" && !excluded(ofile)) { print ofile "\t" oln > rmeta; print substr($0, 2) > rtext }
+                         oln++; old-- }
+    else if (c == " ") { old--; new--; ln++; oln++ }
     next
   }
-  /^diff --git / { file = ""; next }
+  /^diff --git / { file = ""; ofile = ""; next }
+  /^--- / {
+    f = unq(substr($0, 5))
+    ofile = (f ~ /^a\//) ? substr(f, 3) : ""
+    next
+  }
   /^\+\+\+ / {
-    f = substr($0, 5); sub(/\t$/, "", f)
-    if (f ~ /^".*"$/) f = substr(f, 2, length(f) - 2)
+    f = unq(substr($0, 5))
     file = (f ~ /^b\//) ? substr(f, 3) : ""
     next
   }
@@ -165,12 +202,82 @@ META="$TMPD/meta" TEXT="$TMPD/text" awk '
     o = h; sub(/ .*/, "", o); n = h; sub(/^[^ ]* \+/, "", n); sub(/ .*/, "", n)
     old = (o ~ /,/) ? substr(o, index(o, ",") + 1) + 0 : 1
     new = (n ~ /,/) ? substr(n, index(n, ",") + 1) + 0 : 1
-    ln = n + 0
+    ln = n + 0; oln = o + 0
     next
   }
-' "$TMPD/diff" || council_because "could not read the diff for REVIEW_SECURITY_CONTENT"
-: >> "$TMPD/meta"; : >> "$TMPD/text"
+' "$TMPD/diff" || council_because "could not read the diff for the topic and content rules"
+: >> "$TMPD/meta"; : >> "$TMPD/text"; : >> "$TMPD/rmeta"; : >> "$TMPD/rtext"
 
+# --- Topic rule. The list is asdlc_topics' (built-in words plus SENSITIVE_TOPICS); the match is
+# impact-core.sh --topic-hits, the one matcher, through the plugin's own link. Any trouble is council.
+trc=0; tout="$(asdlc_topics 2>&1)" || trc=$?
+topics="$(printf '%s\n' "$tout" | sed -n '$p')"
+if [ "$trc" -ne 0 ]; then
+  bw="$(printf '%s\n' "$tout" | sed -n '/^SENSITIVE_TOPICS: /{p;q;}' | tr -cd '[:print:]')"
+  council_because "${bw:-SENSITIVE_TOPICS is not a list of single words of letters}"
+fi
+[ -n "$topics" ] || council_because "topic check failed"
+IMPACT="$ASDLC_SHARED_SCRIPTS/impact-core.sh"
+# <text file> <out file>: the matcher's lines, each "<n>\t<word>" with a word of the list.
+topic_scan() {
+  local rc=0 n w
+  [ -f "$IMPACT" ] && [ -x "$IMPACT" ] || return 1
+  "$IMPACT" --topic-hits "$topics" "$1" > "$2" 2>/dev/null || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  while IFS=$'\t' read -r n w; do
+    [[ $n =~ ^[0-9]+$ && $w =~ ^[a-z]+$ ]] || return 1
+    case ",$topics," in *",$w,"*) ;; *) return 1 ;; esac
+  done < "$2"
+  return 0
+}
+FOUND="$TMPD/found"; : > "$FOUND"
+# <hits file> <meta file> <suffix>: one "topic ..." line per hit, path:line from the meta file.
+topic_lines() {
+  local n w where p
+  while IFS=$'\t' read -r n w; do
+    where="$(sed -n "${n}p" "$2")"
+    [ -n "$where" ] || return 1
+    p="$(printable "${where%	*}")"
+    [ "${#p}" -le 80 ] || p="${p:0:77}..."
+    printf 'topic "%s" in %s:%s%s\n' "$w" "$p" "${where##*	}" "$3" >> "$FOUND"
+  done < "$1"
+}
+topic_scan "$TMPD/text" "$TMPD/th-add" && topic_lines "$TMPD/th-add" "$TMPD/meta" "" \
+  || council_because "topic check failed"
+topic_scan "$TMPD/rtext" "$TMPD/th-del" && topic_lines "$TMPD/th-del" "$TMPD/rmeta" " (removed)" \
+  || council_because "topic check failed"
+
+# The plan's Topics line (approved part, first non-placeholder "Topics:" line under "## Risk").
+if [ "$PLAN_SET" -eq 1 ]; then
+  plan_ok=0
+  if re_ok "$PLAN" '^(\./)?plans/[A-Za-z0-9][A-Za-z0-9._-]*\.plan\.md$' && [ -f "$PLAN" ] && [ ! -L "$PLAN" ] && [ -r "$PLAN" ]; then plan_ok=1; fi
+  [ "$plan_ok" -eq 1 ] || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
+  { body_of "$PLAN" | approved_part | tr '\000\r' '  ' | awk '
+      function trim(s) { gsub(/^[ \t]+/, "", s); gsub(/[ \t]+$/, "", s); return s }
+      incom { if (index($0, "-->")) incom = 0; next }
+      /^[ \t]*<!--/ { if (!index($0, "-->")) incom = 1; next }
+      /^##[ \t]+[^#]/ { sec = tolower(trim(substr($0, 3))); next }
+      sec == "risk" && !done && $0 ~ /^[ \t]*([-*][ \t]+)?Topics:/ {
+        v = $0; sub(/^[ \t]*([-*][ \t]+)?Topics:/, "", v); v = trim(v)
+        if (v == "" || v ~ /^<.*>$/) next
+        print v; done = 1
+      }'; } > "$TMPD/ptext" 2>/dev/null || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
+  topic_scan "$TMPD/ptext" "$TMPD/th-plan" || council_because "topic check failed"
+  while IFS=$'\t' read -r n w; do
+    printf 'topic "%s" in the plan'"'"'s Topics line\n' "$w" >> "$FOUND"
+  done < "$TMPD/th-plan"
+fi
+nfound="$(grep -c . "$FOUND" || true)"
+if [ "$nfound" -gt 0 ]; then
+  shown="$(sed -n '1,3p' "$FOUND" | paste -sd';' - | sed 's/;/; /g')"
+  [ "$nfound" -le 3 ] || shown="$shown (+$((nfound - 3)) more)"
+  council_because "$shown"
+fi
+
+# No topic hit. An empty content regex turns the content rule off: solo, the reason as before.
+[ -n "$CONTENT_RE" ] || say solo "$reason"
+
+# Content rule (added lines only).
 # grep exits 2 on a bad regex; 1 only means "no match". -a: an odd byte never turns
 # a line into "Binary file matches".
 rc=0; grep -naEi -e "$CONTENT_RE" "$TMPD/text" > "$TMPD/hits" 2>/dev/null || rc=$?
