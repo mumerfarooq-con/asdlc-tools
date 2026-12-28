@@ -443,7 +443,8 @@ while IFS= read -r ref; do
       # The subcommand's case arm (<arg>) or <arg>|) at the start of a code line or after a ;, or a mode test
       # ([ "$MODE" = <arg> ]), not the bare word: a renamed subcommand whose old name stays in a comment must
       # fail.
-      { grep -v '^[[:space:]]*#' "$found" | grep -qE -- "(^|;)[[:space:]]*([A-Za-z-]+\|)*${arg}(\|[A-Za-z-]+)*\)" ||
+      # A here-string, not a pipe: under pipefail grep -q exiting early can SIGPIPE grep -v (a CI flake).
+      { grep -qE -- "(^|;)[[:space:]]*([A-Za-z-]+\|)*${arg}(\|[A-Za-z-]+)*\)" <<<"$(grep -v '^[[:space:]]*#' "$found")" ||
         grep -qE -- "\"\\\$MODE\" = ${arg}( |\\])" "$found"; } && ok || nok "a hook receipt says '$sc $arg', which $sc does not know" ;;
   esac
 done < <(grep -oE '[a-z][a-z-]*\.sh( (--)?[a-z-]+)?' "$HOOK" | sort -u)

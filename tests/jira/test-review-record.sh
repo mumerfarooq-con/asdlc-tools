@@ -140,8 +140,9 @@ for f in "$ROOT"/plugins/asdlc/commands/*.md "$ROOT"/plugins/asdlc/agents/*.md "
   [ -f "$f" ] || continue
   [ "$(basename "$f")" = review-tour.md ] && continue
   if grep -q -e '--record' "$f"; then nok "$f mentions --record"; else ok; fi
-  if grep -v -i 'never' "$f" | grep -q 'review-record.sh add'; then nok "$f calls review-record.sh add"; else ok; fi
-  if sed -n '/^allowed-tools:/p;/^tools:/p' "$f" | grep -q 'review-record.sh add'; then nok "$f allows review-record.sh add"; else ok; fi
+  # Here-strings, not pipes: under pipefail an early-exiting grep -q can SIGPIPE the producer.
+  if grep -q 'review-record.sh add' <<<"$(grep -v -i 'never' "$f")"; then nok "$f calls review-record.sh add"; else ok; fi
+  if grep -q 'review-record.sh add' <<<"$(sed -n '/^allowed-tools:/p;/^tools:/p' "$f")"; then nok "$f allows review-record.sh add"; else ok; fi
 done
 
 t "round trip: every must-read row built as <file>:<start>-<end> is recorded and read back"
