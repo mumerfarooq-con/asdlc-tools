@@ -60,7 +60,7 @@
 #                             case). Fields: Who can access, What grants it, Where the check lives,
 #                             Also shown on screen as, Last checked.
 #
-# The match (the contract Task 2's impact.md lines and Task 3's validate warnings are built on)
+# The match (the contract impact-scan.sh's header lines and plan-state.sh validate are built on)
 #   learn_match <terms file> <topics csv> <doc> traps|access [all]
 #       <terms file>   plans/<ID>/terms.txt: one term per line, blank and # lines ignored, at most 200
 #       <topics csv>   words of letters, comma separated, as impact.md's "Sensitive topics" or the
@@ -119,7 +119,10 @@ learn_path_ok() {  # <path> [<root>]
   case "$p" in *.[Mm][Dd]) ;; *) return 1 ;; esac
   case "$p" in
     [Pp][Ll][Aa][Nn][Ss]/*|[Pp][Rr][Dd][Ss]/*|.[Gg][Ii][Tt]/*|.[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/*) return 1 ;;
-    .[Aa][Ss][Dd][Ll][Cc]/*|.[Cc][Ll][Aa][Uu][Dd][Ee]/*|[Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]) return 1 ;;
+    .[Aa][Ss][Dd][Ll][Cc]/*|.[Cc][Ll][Aa][Uu][Dd][Ee]/*|.[Gg][Ii][Tt][Hh][Uu][Bb]/*) return 1 ;;
+    [Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]|*/[Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]) return 1 ;;
+    [Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]|*/[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]) return 1 ;;
+    */.[Gg][Ii][Tt]/*|*/.[Cc][Ll][Aa][Uu][Dd][Ee]/*) return 1 ;;
   esac
   [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="$PWD"
   ( cd "$root" 2>/dev/null && asdlc_plain_walk "$p" learn__die ) >/dev/null 2>&1 || return 1
@@ -178,6 +181,7 @@ function checks(v,   n, A, j, it, c, nq, Q, k, ok, out, seen) {
   for (j = 1; j <= n; j++) {
     it = trim(A[j]); gsub(/`/, "", it)
     c = index(it, ":"); if (c > 0) it = substr(it, 1, c - 1)
+    c = match(it, /[ \t]/); if (c > 0) it = substr(it, 1, c - 1)
     it = trim(it)
     if (it == "" || it ~ /[ \t]/ || it !~ "^[A-Za-z0-9._/-]+$" || it ~ "^[/-]" || it !~ "[./]") continue
     nq = split(it, Q, "/"); ok = 1

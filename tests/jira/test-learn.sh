@@ -22,7 +22,11 @@ no_ "$(printf 'a\nb.md')"
 
 t "the path rule: the deny list, case-insensitive"
 for p in plans/a.md PLANS/a.md Plans/x/a.md prds/a.md .git/a.md .GIT/a.md .worktrees/a.md .Claude/a.md .claude/x/a.md .asdlc/a.md .ASDLC/a.md claude.md CLAUDE.md Claude.MD; do no_ "$p"; done
-yes_ docs/CLAUDE.md
+yes_ docs/claude-notes.md
+
+t "the path rule: CLAUDE.md and AGENTS.md at any depth, .git and .claude at any depth, and .github"
+for p in docs/CLAUDE.md a/b/claude.MD AGENTS.md agents.md docs/AGENTS.md x/Agents.md docs/.git/x.md a/.GIT/b/x.md docs/.claude/x.md a/b/.Claude/x.md .github/copilot-instructions.md .GitHub/x.md; do no_ "$p"; done
+yes_ docs/github/x.md; yes_ docs/agents-notes.md; yes_ docs/gitlab/x.md; yes_ a/.gitignore-notes.md
 
 t "the path rule: a symbolic link anywhere in the path is refused"
 sandbox; mkdir real; ln -s real docs
@@ -104,6 +108,9 @@ E${TAB}m/n.py,ok.py
 F${TAB}
 G${TAB}" "check files"
 assert_eq "$(learn_count "$D/acc.md" access)" "7" "count"
+{ printf '## A\nWhere the check lives: a/b.py (get_queryset)\n## B\nWhere the check lives: views.py line 40, c/d.py\t(x), e/f.py:g (h)\n'; } > "$D/acc2.md"
+assert_eq "$(learn_access "$D/acc2.md")" "A${TAB}a/b.py
+B${TAB}views.py,c/d.py,e/f.py" "an item cut at the first space as well as at the first colon"
 assert_eq "$(learn_count "$D/acc.md" bogus)" "" "an unknown kind"
 
 t "the check functions: problems by id or heading and field"
@@ -300,6 +307,15 @@ run "$SETUP" docs; assert_eq "$CODE" "1" "a directory in the way: exit"; assert_
 t "jira-setup docs: a good path creates the files, a nested directory too"
 sandbox 'ACCESS_RULES_PATH=a/b/rules.md'; run "$SETUP" docs
 assert_eq "$CODE" "0" "exit"; assert_file a/b/rules.md; assert_file docs/known-traps.md
+
+t "jira-setup docs: a copy that fails is a FAIL, never 'created', and no temp file stays"
+sandbox; mkdir docs; chmod 555 docs
+run "$SETUP" docs
+chmod 755 docs
+assert_eq "$CODE" "1" "read-only directory: exit"; assert_contains "$OUT" "FAIL  cannot create docs/access-rules.md" "FAIL line"
+assert_not_contains "$OUT" "created:" "never says created"
+assert_eq "$(ls -A docs | wc -l | tr -d ' ')" "0" "no file and no temp file left"
+sandbox; run "$SETUP" docs; assert_eq "$(ls -A docs | wc -l | tr -d ' ')" "2" "a good run leaves exactly the two files"
 
 t "jira-setup check: a refused docs path fails"
 sandbox 'ACCESS_RULES_PATH=../outside.md'; use_fixtures basic

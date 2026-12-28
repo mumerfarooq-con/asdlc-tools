@@ -21,7 +21,7 @@ assert_contains "$(cat "$P/jira/templates/docs/access-rules.md")" "\"$LEARN_ASK_
 t "the path regex is one: learn-lib's equals the reviewers' prose allowlist"
 assert_eq "$(grep -c "^LEARN_PATH_RE=" "$LIB")" "1" "defined once"
 assert_eq "$(grep -c '\$LEARN_PATH_RE' "$LIB")" "1" "and used once, by learn_path_ok"
-for f in agents/pr-reviewer.md agents/pr-reviewer-security.md agents/prd-reviewer.md docs/threat-checklist.md; do
+for f in agents/pr-reviewer.md agents/pr-reviewer-security.md agents/pr-reviewer-correctness.md agents/prd-reviewer.md docs/threat-checklist.md; do
   assert_contains "$(cat "$P/$f")" "\`$LEARN_PATH_RE\`" "$f quotes the same regex"
 done
 assert_eq "$LEARN_PATH_RE" '^[A-Za-z0-9._/-]+$' "the regex"
@@ -49,6 +49,7 @@ files="$LIB $P/jira/scripts/jira-setup.sh $P/scripts/tree-lib.sh $P/commands/jir
 files="$files $ROOT/tests/jira/test-learn.sh $ROOT/tests/jira/test-pins-learn.sh $ROOT/tests/jira/fixtures/learn/known-traps.md $ROOT/tests/jira/fixtures/learn/access-rules.md"
 hits="$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' $files || true)"
 assert_eq "$hits" "" "private ids"
+assert_eq "$(grep -nE '(Task [0-9]|S[0-9] Task)' "$LIB" || true)" "" "learn-lib.sh names no plan task"
 assert_eq "$(sed -n '/learn-lib.sh/p' "$P/jira/README.md" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "README line"
 
 t "the release files say the same thing"
