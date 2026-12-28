@@ -2039,7 +2039,7 @@ t "M5 S2-1: the must-still-work scripts: one section walk, one item reader, one 
 msl="$(cat "$P/scripts/msw-lib.sh")"; plib="$(cat "$P/scripts/plan-lib.sh")"
 assert_not_contains "$(head -n1 "$P/scripts/msw-lib.sh")" "#!" "msw-lib.sh is sourced, not run"
 assert_eq "$(grep -rlF 'function walk(' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||")" "scripts/plan-lib.sh" "the section walk is defined once"
-assert_eq "$(printf '%s\n' "$plib" | grep -v '^#' | grep -c '\$WALK_AWK')" "3" "validate_part, slices_part and msw_items all use it"
+assert_eq "$(printf '%s\n' "$plib" | grep -v '^#' | grep -c '\$WALK_AWK')" "4" "validate_part, slices_part, msw_items and plan_section_lines all use it"
 assert_eq "$(printf '%s\n' "$plib" | awk '/^(validate_part|slices_part|msw_items)\(\) *\{/ {on=1} on && /incom/ {n++} /^}/ {on=0} END {print n+0}')" "0" "validate_part, slices_part and msw_items do not walk HTML comments themselves"
 assert_eq "$(grep -rlE '^msw_check\(\)|^msw_items\(\)' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||" | LC_ALL=C sort | tr '\n' ' ')" "scripts/msw-lib.sh scripts/plan-lib.sh " "the check is in msw-lib.sh and the item reader in plan-lib.sh, once each"
 assert_contains "$(cat "$P/scripts/must-still-work.sh")" '. "$HERE/msw-lib.sh"' "must-still-work.sh sources the library"

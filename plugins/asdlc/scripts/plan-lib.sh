@@ -346,7 +346,7 @@ plan_topics_value() {
 }
 
 # The one section walk (headings, HTML comments, blank lines, table rows with the "\|" cell split, hint
-# lines), shared by validate_part, slices_part and msw_items. WALK_AWK is awk source to prepend after
+# lines), shared by validate_part, slices_part, msw_items and plan_section_lines. WALK_AWK is awk source to prepend after
 # ISHINT_AWK (awk "$ISHINT_AWK$WALK_AWK"'...'); a program calls walk($0) for EVERY line, in order, and acts on
 # the kind it returns:
 #   comment   inside or opening an HTML comment (never a heading or content)
