@@ -215,10 +215,12 @@ for f in ${SEL[@]+"${SEL[@]}"}; do
   if [ "$rc" != 0 ]; then failed=$((failed + 1)); [ "$JOBS" = 1 ] || echo "FAILED: $f"; fi
   [ -n "$secs" ] && echo "$secs $f" >> "$RUNDIR/times"
 done
-# This machine's times, for the next run's order (files not run this time keep theirs).
+# This machine's times, for the next run's order (files not run this time keep theirs; a file that no
+# longer exists drops out).
 if [ -s "$RUNDIR/times" ]; then
-  { awk -v mine="$TIMES" '{ n[$2] = 1; print }
-      END { while ((getline l < mine) > 0) if (split(l, a, " ") == 2 && !(a[2] in n)) print l }' "$RUNDIR/times" \
+  { awk -v mine="$TIMES" -v all=" ${ALL[*]} " '{ n[$2] = 1; print }
+      END { while ((getline l < mine) > 0)
+              if (split(l, a, " ") == 2 && !(a[2] in n) && index(all, " " a[2] " ")) print l }' "$RUNDIR/times" \
       > "$RUNDIR/times.new" && mv "$RUNDIR/times.new" "$TIMES"; } 2>/dev/null
 fi
 echo "finished: $ran test file(s), $failed failed" >> "$STATUS"

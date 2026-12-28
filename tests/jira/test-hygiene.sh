@@ -2220,6 +2220,16 @@ echo 'x=2' > 'plugins/p/scripts/c(1)[2]+.sh'
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\nZ\n---\n2 test file(s), 0 failed/0' "the test naming c(1)[2]+.sh runs; c1.sh does not match it"
 
+t "run.sh keeps this machine's times: files not run keep theirs, a deleted file's line drops out"
+sandbox; mkdir -p tests/fake
+printf 'echo A\n' > tests/fake/test-a.sh; printf 'echo B\n' > tests/fake/test-b.sh
+printf '7 test-b.sh\n9 test-gone.sh\n' > .git/asdlc-test-times-fake
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake -j 1 a
+tm="$(<.git/asdlc-test-times-fake)"
+assert_contains "$tm" "test-a.sh" "the file run gets a time"
+assert_contains "$tm" "7 test-b.sh" "a file not run keeps its time"
+assert_not_contains "$tm" "test-gone.sh" "a deleted file's time drops out"
+
 t "every test-*.sh the runners pick up is a test (it calls finish); a shared part is named x-common.sh, never test-*"
 for f in "$ROOT"/tests/jira/test-*.sh "$ROOT"/tests/ovo/test-*.sh; do
   grep -q '^finish' "$f" && ok || nok "${f#"$ROOT"/} never calls finish: a shared part named like a test file?"

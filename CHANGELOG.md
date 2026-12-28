@@ -13,6 +13,9 @@ The slowest test files are split, so a full parallel run is no longer held up by
 - `test-context.sh` (about 680 s alone, the floor of every parallel run) is now five files, `test-ticket-check.sh` three and `test-test-env.sh` three, each about 140 s or less. Shared setup lives in `context-common.sh`, `ticket-check-common.sh` and `testenv-common.sh`. Every assertion is kept; the ticket-check decision-table coverage check now runs per file, and together the files' declared rows must cover the README table.
 - `run.sh --changed`: a changed shared part next to the tests (`x-common.sh`) selects the test files that source it.
 - The hygiene test checks that every `test-*.sh` the runners pick up is a test (it calls `finish`).
+- `run.sh` drops a deleted test file's line from this machine's times file.
+
+A full parallel jira run now takes about 5 minutes on a Mac (was about 8 in 1.22.1, about 40 serially).
 
 ## [1.22.1] - 2026-12-28
 
