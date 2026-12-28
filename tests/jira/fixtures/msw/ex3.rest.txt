@@ -1,0 +1,11 @@
+h2. Goal
+Let users redeem a voucher at checkout.
+
+h2. Examples (how we know it's done)
+* A shopper enters a valid voucher \-> the total drops
+** a nested detail that is not a separate example
+* A shopper enters an expired voucher \-> sees an error
+* A shopper with no voucher \-> pays the full price (this should NOT change)
+
+h2. Must still work
+Checking out without a voucher.

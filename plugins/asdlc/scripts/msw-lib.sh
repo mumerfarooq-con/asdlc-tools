@@ -69,7 +69,7 @@ msw_prepare() {
     MSW_SL="$SL_CUR/$SL_N"
     if [ "$SL_CUR" -eq "$SL_N" ]; then MSW_LAST=1; fi
   fi
-  all_items="$(body_of "$plan" | approved_part | msw_items)"
+  all_items="$(export LC_ALL=C; body_of "$plan" | approved_part | msw_items)"
   MSW_EXALL="$(printf '%s\n' "$all_items" | grep -c '^EX-' || true)"
   if [ "$MSW_LAST" -eq 1 ]; then MSW_ITEMS="$all_items"
   else MSW_ITEMS="$(printf '%s\n' "$all_items" | grep -v '^EX-' || true)"; fi

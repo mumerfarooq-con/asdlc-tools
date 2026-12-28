@@ -1,0 +1,10 @@
+h2. Goal
+Let users redeem a voucher at checkout.
+
+h2. Acceptance criteria
+# A shopper enters a valid voucher \-> the total drops
+# A shopper enters an expired voucher \-> sees an error
+# A shopper with no voucher \-> pays the full price
+
+h2. Must still work
+Checking out without a voucher.

@@ -20,7 +20,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1643,7 +1643,7 @@ exit_codes_unlisted() {  # <script>
 ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
-    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh)
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
   esac
@@ -2027,5 +2027,22 @@ assert_not_contains "$(sed '1,/^---$/d' "$P/commands/review-pr.md")" '--plan' "r
 rl="$(sed -n 's/^Sensitive topics: the built-in topics are `\([^`]*\)`.*/\1/p' "$ROOT/README.md")"
 assert_eq "$rl" "$(sed -n 's/^ASDLC_TOPICS_BUILTIN="\(.*\)"$/\1/p' "$P/jira/scripts/lib.sh")" "README's built-in topic list is the constant"
 assert_contains "$(cat "$P/jira/README.md")" '#### Topics' "the Jira guide has a topics section"
+
+t "M5 S2-1: the must-still-work scripts: one section walk, one item reader, one check; the table format and the examples count are documented"
+msl="$(cat "$P/scripts/msw-lib.sh")"; plib="$(cat "$P/scripts/plan-lib.sh")"
+assert_not_contains "$(head -n1 "$P/scripts/msw-lib.sh")" "#!" "msw-lib.sh is sourced, not run"
+assert_eq "$(grep -rlF 'function walk(' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||")" "scripts/plan-lib.sh" "the section walk is defined once"
+assert_eq "$(printf '%s\n' "$plib" | grep -v '^#' | grep -c '\$WALK_AWK')" "3" "validate_part, slices_part and msw_items all use it"
+assert_eq "$(printf '%s\n' "$plib" | awk '/^(validate_part|slices_part|msw_items)\(\) *\{/ {on=1} on && /incom/ {n++} /^}/ {on=0} END {print n+0}')" "0" "validate_part, slices_part and msw_items do not walk HTML comments themselves"
+assert_eq "$(grep -rlE '^msw_check\(\)|^msw_items\(\)' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||" | LC_ALL=C sort | tr '\n' ' ')" "scripts/msw-lib.sh scripts/plan-lib.sh " "the check is in msw-lib.sh and the item reader in plan-lib.sh, once each"
+assert_contains "$(cat "$P/scripts/must-still-work.sh")" '. "$HERE/msw-lib.sh"' "must-still-work.sh sources the library"
+assert_contains "$msl" '#   <!-- asdlc must-still-work v1 | plan <ID> | slice <k>/<n> | items sha256:<hex> -->' "msw-lib.sh documents the table format"
+assert_contains "$msl" '#   | MSW-1 | <item, byte-exact> | <test MSW-1> | <result MSW-1> |' "msw-lib.sh documents a row"
+assert_contains "$(cat "$P/jira/README.md")" '`must-still-work.sh` —' "the README script list names must-still-work.sh"
+assert_contains "$(cat "$P/jira/README.md")" 'examples <KEY>' "the README script list names ticket-check.sh examples"
+assert_eq "$(grep -rlE '^ticket_examples_count\(\)' "$P/jira/scripts" "$P/scripts" | sed "s|^$P/||")" "jira/scripts/ticket-lib.sh" "the example count is defined once, in ticket-lib.sh"
+for f in plugins/asdlc/scripts/msw-lib.sh plugins/asdlc/scripts/must-still-work.sh plugins/asdlc/scripts/plan-lib.sh plugins/asdlc/jira/scripts/ticket-lib.sh plugins/asdlc/jira/scripts/ticket-check.sh tests/jira/test-must-still-work.sh; do
+  assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$ROOT/$f" || true)" "" "$f names no plan id"
+done
 
 finish

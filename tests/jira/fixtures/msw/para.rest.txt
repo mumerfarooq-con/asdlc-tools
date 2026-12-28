@@ -1,0 +1,8 @@
+h2. Goal
+Let users redeem a voucher at checkout.
+
+h2. Examples
+A shopper who enters a valid voucher sees the total drop, and one who enters an expired one sees an error.
+
+h2. Must still work
+Checking out without a voucher.
