@@ -8,15 +8,17 @@
 #                                  # skipped under JIRA_TRANSPORT=mcp, or auto with no token);
 #                                  # plan worktrees: the .worktrees/ exclude, WORKTREE_LINKS
 #                                  # (a bad one fails) and what it could link, untracked CLAUDE.md
-#                                  # or ACCESS_RULES_PATH (warnings)
-#   jira-setup.sh docs             # create the access-rules and known-traps files if missing
+#                                  # or ACCESS_RULES_PATH (warnings); the two docs paths (a path refused by
+#                                  # the path rule fails; entry counts and format warnings)
+#   jira-setup.sh docs             # create the access-rules and known-traps files if missing (a path
+#                                  # the path rule refuses, learn-lib.sh, fails and nothing is written)
 #   jira-setup.sh templates        # copy the shipped ticket templates to .asdlc/ticket-templates/ when
 #                                  # absent (never overwrites); the team pastes its exact text over them.
 #                                  # check validates any override there (a missing canonical heading or
 #                                  # a symbolic link fails)
 # Exit codes: 0 done (init leaves an existing config unless --force; check: every check passed,
 # warnings alone exit 0); 1 no subcommand given, at least one check printed a FAIL line, or (check,
-# docs) no config; 2 in a linked git worktree (every subcommand: setup belongs in the main
+# docs) no config; (docs) a path refused by the path rule, or a path in the way that is not a plain file; 2 in a linked git worktree (every subcommand: setup belongs in the main
 # checkout), or an unknown subcommand; templates also exits 1 on a symbolic link in the way.
 set -euo pipefail
 # Snapshot legacy env vars whose names are also config keys: loading the
@@ -27,6 +29,7 @@ LEGACY_COUNCIL_LINES="${REVIEW_COUNCIL_LINES:-}"
 LEGACY_COUNCIL_PATHS="${REVIEW_COUNCIL_PATHS:-}"
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/ticket-lib.sh"   # ticket_template_validate: the override ticket templates
+. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"   # learn_paths_ok: the one path rule for the access-rules and known-traps files
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_worktree "jira-setup.sh"
 TEMPLATES="$ASDLC_JIRA_HOME/templates"
@@ -92,12 +95,35 @@ do_init() {
   return 0
 }
 
+# The two docs paths against the one path rule: a FAIL line for each refused key (the value shown
+# printable and cut), or for two keys naming one file. Returns 1 when any was refused.
+docs_paths_check() {
+  local rc=0 shown
+  learn_paths_ok "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$TOP" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -eq 3 ]; then fail "ACCESS_RULES_PATH and KNOWN_TRAPS_PATH name the same file"; return 1; fi
+  # rc 1: the access path is refused, and the traps path may be too; rc 2: only the traps path
+  if [ "$rc" -eq 1 ]; then
+    shown="$(printf '%s' "$ACCESS_RULES_PATH" | LC_ALL=C tr -cd '[:print:]' | cut -c1-60)"
+    fail "ACCESS_RULES_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .git, .worktrees, plans, prds, .asdlc or .claude, and with no symbolic link in it"
+    learn_path_ok "$KNOWN_TRAPS_PATH" "$TOP" || rc=2
+  fi
+  if [ "$rc" -eq 2 ]; then
+    shown="$(printf '%s' "$KNOWN_TRAPS_PATH" | LC_ALL=C tr -cd '[:print:]' | cut -c1-60)"
+    fail "KNOWN_TRAPS_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .git, .worktrees, plans, prds, .asdlc or .claude, and with no symbolic link in it"
+  fi
+  return 1
+}
+
 do_docs() {
-  local pair src dst
+  local pair src dst tmp
+  docs_paths_check || return 1
   for pair in "access-rules.md:$ACCESS_RULES_PATH" "known-traps.md:$KNOWN_TRAPS_PATH"; do
     src="$TEMPLATES/docs/${pair%%:*}"; dst="$TOP/${pair#*:}"
     if [ -f "$dst" ]; then echo "exists: ${pair#*:}"; continue; fi
-    mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"; echo "created: ${pair#*:}"
+    if [ -e "$dst" ]; then fail "${pair#*:} exists and is not a plain file"; return 1; fi
+    mkdir -p "$(dirname "$dst")"
+    tmp="$dst.tmp.$$"; cp "$src" "$tmp" && mv "$tmp" "$dst"; echo "created: ${pair#*:}"
   done
 }
 
@@ -157,7 +183,7 @@ do_check_worktrees() {
       if [ -n "$links" ]; then printf '%s,' "$(printf '%s\n' "$links" | paste -sd, -)"; fi)$sug (links share them across branches: an install in one build is seen by every build)"
   fi
   for f in CLAUDE.md "$ACCESS_RULES_PATH"; do
-    case "$f" in ''|/*|*..*) continue ;; esac
+    [ "$f" = CLAUDE.md ] || learn_path_ok "$f" "$TOP" || continue
     [ -f "$TOP/$f" ] || continue
     printf '%s\n' "$links" | grep -qxF -- "$f" && continue
     git -C "$TOP" ls-files --error-unmatch -- ":(literal)$f" >/dev/null 2>&1 || untracked="$untracked $f"
@@ -302,9 +328,19 @@ do_check() {
   fi
   rm -f "$tmp"
 
-  for k in ACCESS_RULES_PATH KNOWN_TRAPS_PATH; do
-    if [ -f "$TOP/${!k}" ]; then ok "${!k} exists"; else warn "${!k} missing — run: jira-setup.sh docs"; fi
-  done
+  if docs_paths_check; then
+    local n kind p
+    for k in ACCESS_RULES_PATH KNOWN_TRAPS_PATH; do
+      if [ -f "$TOP/${!k}" ]; then
+        kind=access; [ "$k" != KNOWN_TRAPS_PATH ] || kind=traps
+        n="$(learn_count "$TOP/${!k}" "$kind")"
+        ok "${!k} exists ($n entries)"
+        [ "$n" != 0 ] || warn "${!k} has no entries yet: filling it is a human task"
+        while IFS= read -r p; do [ -z "$p" ] || warn "${!k}: $p"; done < <(
+          if [ "$kind" = traps ]; then learn_traps_check "$TOP/${!k}"; else learn_access_check "$TOP/${!k}"; fi)
+      else warn "${!k} missing — run: jira-setup.sh docs"; fi
+    done
+  fi
 
   # Plans and PRDs hold ticket text, impact.md can quote code, .prev holds an old
   # plan, and the run lock is transient: none should ever be committed. Exit 1 means "not ignored"; 128 (no repo) says nothing.

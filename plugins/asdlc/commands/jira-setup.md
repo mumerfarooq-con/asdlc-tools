@@ -21,7 +21,8 @@ Atlassian MCP connector does the Jira work (`JIRA_TRANSPORT=mcp`, or `auto` with
      `.asdlc/jira.conf`. Don't guess values.
 2. **Docs.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh docs`. It creates the access-rules
    and known-traps files (paths from the config) from templates if they're missing. Filling them is
-   a human task; don't add entries.
+   a human task; don't add entries. A path the config gives that is not a plain relative `.md` path (or
+   has a symbolic link in it) is refused: the script says which key, and writes nothing.
 2b. **Ticket templates.** Run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-setup.sh templates`. It copies the plugin's
    generic bug and feature ticket templates to `.asdlc/ticket-templates/` when they are absent (it never
    overwrites). Tell me to paste my team's exact template text over those files, keep the headings, and commit

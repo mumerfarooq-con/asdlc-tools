@@ -249,4 +249,25 @@ JIRA_TOKEN=x run "$SETUP" check
 assert_eq "$CODE" "1" "a bad word fails the check"
 assert_contains "$OUT" "FAIL  SENSITIVE_TOPICS: 'two words' is not a single word of letters: every review is council until it is fixed" "the bad word is named"
 
+t "docs: a path the path rule refuses is a FAIL naming the key, and nothing is written (the rule itself: test-learn.sh)"
+OUTSIDE="$(mktemp -d)"; SANDBOXES+=("$OUTSIDE")
+for kv in 'ACCESS_RULES_PATH=plans/a.md' 'KNOWN_TRAPS_PATH=../t.md'; do
+  sandbox "$kv"; run "$SETUP" docs
+  assert_eq "$CODE" "1" "$kv: exit"; assert_contains "$OUT" "FAIL  ${kv%%=*}" "$kv: names the key"
+  assert_eq "$(find . -path ./.git -prune -o -path ./.asdlc -prune -o -type f -print | wc -l | tr -d ' ')" "0" "$kv: nothing written"
+done
+sandbox; ln -s "$OUTSIDE" docs
+run "$SETUP" docs; assert_eq "$CODE" "1" "a symbolic link: exit"; assert_contains "$OUT" "FAIL  ACCESS_RULES_PATH"
+assert_eq "$(ls "$OUTSIDE" | wc -l | tr -d ' ')" "0" "nothing in the link's target"
+
+t "check: a refused docs path fails; entry counts and format warnings otherwise"
+sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
+cp "$FIXTURES/learn/known-traps.md" docs/known-traps.md; cp "$FIXTURES/learn/access-rules.md" docs/access-rules.md
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "0" "warnings only"
+assert_contains "$OUT" "ok    docs/known-traps.md exists (3 entries)" "traps count"
+assert_contains "$OUT" "ok    docs/access-rules.md exists (2 entries)" "access count"
+assert_contains "$OUT" 'warn  docs/known-traps.md: T-004 lacks "Rule:"' "a missing field"
+assert_not_contains "$OUT" "docs/access-rules.md:" "the clean file has no warning"
+
 finish

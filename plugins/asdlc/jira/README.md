@@ -28,7 +28,9 @@ Run `/asdlc:jira-setup` from the repo's main checkout (not a git worktree). Comm
   configured status exists in the project's workflow. With no Jira token (MCP only) the token
   checks and the REST calls become warnings that list what you lose, and the Jira connector is
   checked instead (the tool is present, you are signed in, the project returns tickets);
-- creates `docs/access-rules.md` and `docs/known-traps.md` from templates if missing.
+- creates `docs/access-rules.md` and `docs/known-traps.md` from templates if missing. A path the config gives for either
+  that is not a plain relative `.md` path (no `..`, no symbolic link, not under `.git`, `plans`, `.claude` and the like) is
+  refused with a `FAIL`, and nothing is written; `check` also counts each file's entries and warns about a missing field.
 
 Tokens never go in the config. The Jira token is optional when the Atlassian MCP connector is
 connected (see [Transport](#transport)); the Bitbucket token is needed unless you use a Bitbucket
@@ -1128,6 +1130,7 @@ confirm a merge or empty the review queue.
   tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
   `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `must-still-work.sh` — `init <plan> [--all-slices] | check <plan> | files <plan>` (shared `scripts/`; the rules are in `msw-lib.sh`, sourced, which `run-state.sh stage` calls too: it refuses with exit 23 unless the check is `MSW PASS`). `init` writes `plans/<ID>/must-still-work.md`: a header comment (plan, slice, a hash of the items) and one row per item of the approved plan's Must still work section (`MSW-<n>`), plus one per `Example:` bullet of Tests (`EX-<n>`) on the last slice (`--all-slices` always), each with a hint in its Test and Result cells; it prints `ITEMS <n>: <m> must still work, <e> examples`, refuses a plan with no items or more than 50 (exit 2), and exits 10 under another session's claim. `check` prints `MSW PASS <n> items: <t> tested, <m> manual` or `MSW FAIL <k> of <n>: no test <ids>; failing <ids>; bad row <ids>; examples <m> of <x>` (both exit 0; ids and counts only): a row is tested when its Test cell is `<path>::<name>` (the file exists in the build tree, is not a symbolic link, and the name is on a definition line of it) with Result `pass`, manual when it is `manual: <steps>` with Result `manual`, failing with Result `fail`; a table whose header, rows or Item cells differ from what `init` writes is a bad row; on the last slice the plan must also list at least as many `Example:` lines as the ticket has examples. `files` prints the test paths the table names. The tree is the one the plan's build claim records, else the repository root.
+- `learn-lib.sh` — sourced library (shared `scripts/`), never run: the one path rule for `ACCESS_RULES_PATH` and `KNOWN_TRAPS_PATH` (`learn_path_ok`, `learn_paths_ok`), the entry parsers (`learn_traps`, `learn_trap_ids`, `learn_access`, `learn_count`, the two `_check` functions) and `learn_match`, which meets a ticket's terms with the entries through `impact-core.sh --topic-hits`. `jira-setup.sh`, `tree-lib.sh` and the later impact and validate steps all use it; its header is the specification.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. The only writer of the approval hash: a plan is
   `RUNNABLE` only after it ran. Refuses invalid and STALE plans, and an approved plan whose header or
@@ -1188,7 +1191,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `jira-notify.sh --questions-adf <KEY>` | `0` prints the ADF body (the call on stderr), or `ALREADY_POSTED <id>` on stdout with no request; `1` config, `JIRA_BASE_URL` unset or refused, marker, bad key, or the request could not be written; `2` no pending questions, no session or a bad setup (never "already posted") |
 | `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; checked with or without a login), bad key, or `NOTIFY_ACCOUNT_IDS` unset |
 | `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` a setup problem (no config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, no project key and none given), or Jira refused the call |
-| `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
+| `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config, or a docs path the path rule refuses; `2` in a linked git worktree, or unknown subcommand |
 | `jira-setup.sh check` | `0` all checks passed (warnings allowed); `1` at least one `FAIL` line, or no config; `2` in a linked git worktree |
 | `jira-sprints.sh [PROJECT]` | `0` listed; `1` a setup problem (as `jira-people.sh`), no board found, or no sprint list (not a Scrum board, or the call failed) |
 | `jira-transition.sh <KEY> <status>` (REST) | `0` moved, or already in that status; `1` error (config, bad key or status alias, Jira refused the call), or no transition to that status (lists the ones available); `3` NOT MOVED: the status read back is not the target |

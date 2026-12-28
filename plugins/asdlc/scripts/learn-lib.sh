@@ -82,7 +82,7 @@
 #         <key> <kind> <what>
 #       <key>   the trap's id (T-003), or the access entry's heading (printable ASCII)
 #       <kind>  "term" (what: the term, only characters of [A-Za-z0-9_.-], at most 40) or "topic"
-#               (what: the topic word); an entry matched by route (a) is listed once, as "term"
+#               (what: the topic word, lower-case); an entry matched by route (a) is listed once, as "term"
 #       without "all" and with more than LEARN_SHOWN_MAX matches: the first LEARN_SHOWN_MAX, then a last line
 #       "(+<n> more)" for the rest. Nothing is printed for no match, a missing or non-regular terms
 #       file or <doc> (the caller says which of those it was).
@@ -95,21 +95,321 @@
 # ever runs in the subshell that walks a path (it makes that subshell fail). Statuses: learn_path_ok 0 or
 # 1; learn_paths_ok 0, 1, 2 or 3; the parsers and learn_count 0; learn_match 0, 1 or 2.
 
-# Interface commit: the functions below are stubs; the next commit fills them in.
 LEARN_PATH_RE='^[A-Za-z0-9._/-]+$'
 LEARN_ACCESS_MARKER='<!-- Entries start below this line. -->'
 LEARN_TRAPS_MARKER='<!-- Entries start below this line, newest first. -->'
 LEARN_ASK_MISSING='access rules missing for'
 LEARN_SHOWN_MAX=20
-LEARN_CORE="${BASH_SOURCE[0]%/*}/impact-core.sh"
+_ll="${BASH_SOURCE[0]%/*}"; [ "$_ll" != "${BASH_SOURCE[0]}" ] || _ll=.
+LEARN_CORE="$_ll/impact-core.sh"
+if ! declare -F asdlc_plain_walk >/dev/null 2>&1; then
+  . "$_ll/../jira/scripts/review-lib.sh"   # asdlc_plain_walk
+fi
+unset _ll
 
-learn__die() { exit 1; }
-learn_path_ok() { return 1; }
-learn_paths_ok() { return 1; }
-learn_traps() { return 0; }
-learn_trap_ids() { return 0; }
-learn_access() { return 0; }
-learn_count() { return 0; }
-learn_traps_check() { return 0; }
-learn_access_check() { return 0; }
-learn_match() { return 1; }
+# ---- paths ----------------------------------------------------------------------------------------
+learn__die() { exit 1; }   # only ever runs in the subshell of learn_path_ok's walk
+
+# The case-insensitive tests are written as patterns (no process, no shopt) so a check costs no fork
+# but the walk's subshell.
+learn_path_ok() {  # <path> [<root>]
+  local LC_ALL=C p="${1-}" root="${2:-}"
+  [[ $p =~ $LEARN_PATH_RE ]] || return 1
+  case "$p" in /*|-*) return 1 ;; esac
+  case "$p" in *.[Mm][Dd]) ;; *) return 1 ;; esac
+  case "$p" in
+    [Pp][Ll][Aa][Nn][Ss]/*|[Pp][Rr][Dd][Ss]/*|.[Gg][Ii][Tt]/*|.[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/*) return 1 ;;
+    .[Aa][Ss][Dd][Ll][Cc]/*|.[Cc][Ll][Aa][Uu][Dd][Ee]/*|[Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]) return 1 ;;
+  esac
+  [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="$PWD"
+  ( cd "$root" 2>/dev/null && asdlc_plain_walk "$p" learn__die ) >/dev/null 2>&1 || return 1
+  return 0
+}
+
+learn_paths_ok() {  # <access path> <traps path> [<root>]
+  local a="${1-}" b="${2-}" root="${3:-}" same=1 nc=1
+  learn_path_ok "$a" "$root" || return 1
+  learn_path_ok "$b" "$root" || return 2
+  shopt -q nocasematch && nc=0
+  shopt -s nocasematch
+  [[ $a == "$b" ]] && same=0     # both passed LEARN_PATH_RE, so no pattern character is in $b
+  [ "$nc" -eq 0 ] || shopt -u nocasematch
+  [ "$same" -ne 0 ] || return 3
+  return 0
+}
+
+# ---- parsers --------------------------------------------------------------------------------------
+# One awk program reads a file and prints what op asks for. kind is traps or access, marker is that
+# kind's marker line. mawk-safe (no intervals, no gensub), byte semantics (the caller runs it under LC_ALL=C).
+LEARN_AWK='
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function bad(s) { return (s ~ /[^\t -~]/) }
+function isdate(s) { return (s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) }
+function iskey(s) { return (s ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/) }
+# The id a "## T-<digits>" heading names, as T-<digits> ("" when it names none).
+function headid(   dg) {
+  if (!match(h, /^[Tt]-[0-9]+/)) return ""
+  dg = substr(h, 3, RLENGTH - 2)
+  if (length(dg) > 9) return "T-999999999"
+  return "T-" dg
+}
+# Sets tvalid, tid, tdate, tbug, tcause from the heading h.
+function tparse(   n, P, d, p, tc) {
+  tvalid = 0
+  if (bad(h)) return
+  n = split(h, P, / \| /)
+  if (n != 3) return
+  if (P[1] !~ /^T-[0-9]+$/) return
+  d = length(P[1]) - 2
+  if (d < 3 || d > 9) return
+  if (!isdate(P[2])) return
+  if (P[3] !~ /^[A-Z][A-Z0-9_]*-[0-9]+ \(caused by .*\)$/) return
+  p = index(P[3], " ")
+  tbug = substr(P[3], 1, p - 1)
+  tc = substr(P[3], p + 1)
+  tcause = substr(tc, 12, length(tc) - 12)
+  if (!(iskey(tcause) || tcause == "unknown")) return
+  tid = P[1]; tdate = P[2]; tvalid = 1
+}
+# The check files of a "Where the check lives:" value, comma separated.
+function checks(v,   n, A, j, it, c, nq, Q, k, ok, out, seen) {
+  out = ""; seen = ","
+  n = split(v, A, /[,;]/)
+  for (j = 1; j <= n; j++) {
+    it = trim(A[j]); gsub(/`/, "", it)
+    c = index(it, ":"); if (c > 0) it = substr(it, 1, c - 1)
+    it = trim(it)
+    if (it == "" || it ~ /[ \t]/ || it !~ "^[A-Za-z0-9._/-]+$" || it ~ "^[/-]" || it !~ "[./]") continue
+    nq = split(it, Q, "/"); ok = 1
+    for (k = 1; k <= nq; k++) if (Q[k] == "" || Q[k] == "." || Q[k] == "..") ok = 0
+    if (!ok || index(seen, "," it ",")) continue
+    seen = seen it ","; out = out (out == "" ? "" : ",") it
+  }
+  return out
+}
+function anybad(   j) {
+  if (bad(h)) return 1
+  for (j = 1; j <= nk; j++) if (bad(V[j])) return 1
+  return 0
+}
+function flush(   hd, lab, j, dg, text, lh) {
+  cnt++
+  if (op == "ids") { if (headid() != "") print headid(); return }
+  if (kind == "traps") {
+    if (op == "traps" || op == "text") {
+      tparse(); if (!tvalid) return
+      if (op == "traps") print tid "\t" tdate "\t" tbug "\t" tcause
+      else { text = V[1] " " V[2]; gsub(/[^ -~]/, " ", text); print tid "\t" text }
+    } else if (op == "check") {
+      lab = headid(); if (lab == "") lab = "entry " cnt
+      tparse()
+      if (!tvalid) print lab " heading is not \"T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)\""
+      if (anybad()) print lab " text has a byte outside printable ASCII"
+      for (j = 1; j <= nk; j++) {
+        if (!S[j]) print lab " lacks \"" K[j] ":\""
+        else if (V[j] == "") print lab " \"" K[j] ":\" is empty"
+      }
+      if (headid() != "") {
+        dg = substr(headid(), 3); sub(/^0+/, "", dg); if (dg == "") dg = "0"
+        if (dg in seenid) print lab " id used twice"
+        seenid[dg] = 1
+      }
+    }
+    return
+  }
+  hd = h; gsub(/\t/, " ", hd)
+  if (op == "access" || op == "text") {
+    if (hd == "" || bad(h)) return
+    if (op == "access") print hd "\t" checks(V[3])
+    else { text = hd " " V[2] " " V[3] " " V[4]; gsub(/[^ -~]/, " ", text); print hd "\t" text }
+  } else if (op == "check") {
+    if (hd == "" || bad(h)) lab = "entry " cnt; else lab = "\"" substr(hd, 1, 80) "\""
+    if (hd == "") print lab " heading is empty"
+    if (anybad()) print lab " text has a byte outside printable ASCII"
+    for (j = 1; j <= nk; j++) {
+      if (!S[j]) print lab " lacks \"" K[j] ":\""
+      else if (V[j] == "") print lab " \"" K[j] ":\" is empty"
+    }
+    if (S[5] && V[5] != "" && !isdate(V[5])) print lab " \"Last checked:\" is not YYYY-MM-DD"
+    lh = tolower(hd)
+    if (hd != "") { if (lh in seenh) print lab " heading used twice"; seenh[lh] = 1 }
+  }
+}
+BEGIN {
+  if (kind == "traps") { nk = 4; K[1] = "Trap"; K[2] = "How to spot it"; K[3] = "Rule"; K[4] = "Test" }
+  else { nk = 5; K[1] = "Who can access"; K[2] = "What grants it"; K[3] = "Where the check lives"; K[4] = "Also shown on screen as"; K[5] = "Last checked" }
+}
+{ s = $0; sub(/\r$/, "", s); L[NR] = s; n = NR }
+END {
+  infence = 0; fch = ""
+  for (i = 1; i <= n; i++) {
+    s = L[i]; fl[i] = infence
+    if (s ~ /^ ? ? ?```/ || s ~ /^ ? ? ?~~~/) {
+      c = substr(trim(s), 1, 1)
+      if (!infence) { infence = 1; fch = c; fl[i] = 1 }
+      else if (c == fch) { infence = 0; fl[i] = 1 }
+    }
+  }
+  mk = 0
+  for (i = 1; i <= n; i++) if (!fl[i] && trim(L[i]) == marker) { mk = i; break }
+  nent = 0; cnt = 0
+  for (i = (mk ? mk + 1 : 1); i <= n; i++) {
+    if (fl[i]) continue
+    s = L[i]
+    if (s ~ /^##([ \t]|$)/) {
+      if (nent) flush()
+      nent++; h = trim(substr(s, 3))
+      for (j = 1; j <= nk; j++) { V[j] = ""; S[j] = 0 }
+      continue
+    }
+    if (!nent) continue
+    for (j = 1; j <= nk; j++) if (!S[j] && index(s, K[j] ":") == 1) { S[j] = 1; V[j] = trim(substr(s, length(K[j]) + 2)); break }
+  }
+  if (nent) flush()
+  if (op == "count") print cnt + 0
+}'
+
+learn__awk() {  # <op> <kind> <file>: the parsers' one reader; prints nothing for a file it will not read
+  local marker="$LEARN_ACCESS_MARKER"
+  [ "$2" != traps ] || marker="$LEARN_TRAPS_MARKER"
+  [ -f "$3" ] && [ ! -L "$3" ] || return 0
+  head -c 1048576 "$3" 2>/dev/null | LC_ALL=C tr '\0' ' ' | LC_ALL=C awk -v op="$1" -v kind="$2" -v marker="$marker" "$LEARN_AWK" 2>/dev/null || true
+  return 0
+}
+learn_traps() { learn__awk traps traps "${1-}"; }
+learn_trap_ids() { learn__awk ids traps "${1-}"; }
+learn_access() { learn__awk access access "${1-}"; }
+learn_count() {  # <file> traps|access
+  case "${2-}" in traps|access) learn__awk count "$2" "${1-}" ;; esac
+  return 0
+}
+learn_traps_check() { learn__awk check traps "${1-}"; }
+learn_access_check() { learn__awk check access "${1-}"; }
+
+# ---- the match ------------------------------------------------------------------------------------
+# Entry text in (lines "<key><TAB><text>"), tokens out: rawf the tokens one per line, camf the same with
+# a token that holds _ - or . joined in camel case (the matcher splits at those, so a word made of two
+# parts would never meet them), mapf the entry number of each line.
+LEARN_TOK_AWK='
+function camel(t,   n, S, k, seg, out) {
+  n = split(t, S, /[_.-]+/); out = ""
+  for (k = 1; k <= n; k++) {
+    seg = S[k]; if (seg == "") continue
+    if (length(seg) > 1 && seg ~ /^[A-Z]+$/) seg = substr(seg, 1, 1) tolower(substr(seg, 2))
+    if (out != "") seg = toupper(substr(seg, 1, 1)) substr(seg, 2)
+    out = out seg
+  }
+  return out
+}
+{
+  ne++; t = $2
+  gsub(/[^A-Za-z0-9_.-]+/, " ", t)
+  nt = split(t, W, " ")
+  for (i = 1; i <= nt; i++) {
+    w = W[i]; sub(/^[_.-]+/, "", w); sub(/[_.-]+$/, "", w)
+    if (w == "") continue
+    if (length(w) > 80) w = substr(w, 1, 80)
+    print w > rawf
+    print ((w ~ /[_.-]/) ? camel(w) : w) > camf
+    print ne > mapf
+  }
+}'
+# The terms file in; wordsf out: "<word><TAB><term>" for each term that makes a route (a) word; ttf: the
+# term tokens, one per line, for route (b).
+LEARN_TERM_AWK='
+{
+  t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (t == "" || t ~ /^#/) next
+  if (++n > 200) exit
+  u = t; gsub(/[^A-Za-z0-9_.-]+/, " ", u)
+  nt = split(u, W, " ")
+  for (i = 1; i <= nt; i++) {
+    w = W[i]; sub(/^[_.-]+/, "", w); sub(/[_.-]+$/, "", w)
+    if (w != "") print substr(w, 1, 80) > ttf
+  }
+  if (t ~ /[0-9]/) next
+  w = t; gsub(/[^A-Za-z]/, "", w); w = tolower(w)
+  if (length(w) < 2 || length(w) > 40 || (w in seen)) next
+  d = t; gsub(/[^A-Za-z0-9_.-]/, "", d); d = substr(d, 1, 40)
+  if (d == "") next
+  seen[w] = 1; print w "\t" d > wordsf
+}'
+# The join. Stdin: tagged lines, in this order: M (entry number of each token line), W (word, term), A
+# (route a: token line, word), B (route b: token line, topic), T (topics the terms name: token line,
+# topic), E (entry: key, text). Prints the matches, or exits 3 on a line that is not what the matcher
+# prints. -v cap (0 = all), ntok, ntt.
+LEARN_JOIN_AWK='
+function badn(v, max) { return (v !~ /^[0-9]+$/ || v + 0 < 1 || v + 0 > max) }
+BEGIN { FS = "\t" }
+$1 == "M" { M[++nm] = $2; next }
+$1 == "W" { WT[$2] = $3; next }
+$1 == "A" {
+  if (NF != 3 || badn($2, ntok) || $3 !~ /^[A-Za-z]+$/ || !(tolower($3) in WT)) { bad = 1; next }
+  e = M[$2 + 0]; if (!(e in WA)) WA[e] = tolower($3); next
+}
+$1 == "B" {
+  if (NF != 3 || badn($2, ntok) || $3 !~ /^[A-Za-z]+$/) { bad = 1; next }
+  e = M[$2 + 0]; w = tolower($3)
+  if (index(BL[e], "," w ",") == 0) BL[e] = (BL[e] == "" ? "," : BL[e]) w ","
+  next
+}
+$1 == "T" {
+  if (NF != 3 || badn($2, ntt) || $3 !~ /^[A-Za-z]+$/) { bad = 1; next }
+  TT[tolower($3)] = 1; next
+}
+$1 == "E" { K[++ne] = $2; next }
+END {
+  if (bad) exit 3
+  shown = 0; extra = 0
+  for (i = 1; i <= ne; i++) {
+    line = ""
+    if (i in WA) line = K[i] "\tterm\t" WT[WA[i]]
+    else if (i in BL) {
+      nb = split(BL[i], B, ","); 
+      for (j = 1; j <= nb; j++) if (B[j] != "" && (B[j] in TT)) { line = K[i] "\ttopic\t" B[j]; break }
+    }
+    if (line == "") continue
+    if (cap > 0 && shown >= cap) { extra++; continue }
+    print line; shown++
+  }
+  if (extra) print "(+" extra " more)"
+}'
+
+learn_match() {  # <terms file> <topics csv> <doc> traps|access [all]
+  local terms="${1-}" topics="${2-}" doc="${3-}" kind="${4-}" mode="${5-}" tmp rc=0
+  [ $# -ge 4 ] && [ $# -le 5 ] || return 2
+  case "$kind" in traps|access) ;; *) return 2 ;; esac
+  case "$mode" in ''|all) ;; *) return 2 ;; esac
+  [ -f "$terms" ] && [ ! -L "$terms" ] && [ -f "$doc" ] && [ ! -L "$doc" ] || return 0
+  [ -f "$LEARN_CORE" ] && [ -x "$LEARN_CORE" ] || return 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/learn.XXXXXX")" || return 1
+  learn__match_run "$terms" "$topics" "$doc" "$kind" "$mode" "$tmp" || rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
+  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t'
+  [ "$mode" = all ] || cap="$LEARN_SHOWN_MAX"
+  learn__awk text "$kind" "$doc" > "$t/entries"
+  : > "$t/raw"; : > "$t/cam"; : > "$t/map"; : > "$t/words"; : > "$t/tt"; : > "$t/ra"; : > "$t/rb"; : > "$t/rt"
+  LC_ALL=C awk -F'\t' -v rawf="$t/raw" -v camf="$t/cam" -v mapf="$t/map" "$LEARN_TOK_AWK" "$t/entries" || return 1
+  head -c 1048576 "$terms" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
+    LC_ALL=C awk -v wordsf="$t/words" -v ttf="$t/tt" "$LEARN_TERM_AWK" || return 1
+  csv="$(LC_ALL=C awk -F'\t' '{ printf "%s%s", (NR > 1 ? "," : ""), $1 }' "$t/words")"
+  if [ -n "$csv" ] && [ -s "$t/cam" ]; then
+    "$LEARN_CORE" --topic-hits "$csv" "$t/cam" > "$t/ra" 2>/dev/null || return 1
+  fi
+  if [ -n "$topics" ] && [ -s "$t/raw" ] && [ -s "$t/tt" ]; then
+    "$LEARN_CORE" --topic-hits "$topics" "$t/raw" > "$t/rb" 2>/dev/null || return 1
+    "$LEARN_CORE" --topic-hits "$topics" "$t/tt" > "$t/rt" 2>/dev/null || return 1
+  fi
+  ntok=$(( $(wc -l < "$t/map") )); ntt=$(( $(wc -l < "$t/tt") ))
+  {
+    sed "s/^/M$tab/" "$t/map"; sed "s/^/W$tab/" "$t/words"; sed "s/^/A$tab/" "$t/ra"
+    sed "s/^/B$tab/" "$t/rb"; sed "s/^/T$tab/" "$t/rt"; sed "s/^/E$tab/" "$t/entries"
+  } | LC_ALL=C awk -v cap="$cap" -v ntok="$ntok" -v ntt="$ntt" "$LEARN_JOIN_AWK" > "$t/out" || jrc="${PIPESTATUS[1]}"
+  [ "$jrc" -eq 0 ] || return 1
+  cat "$t/out"
+  return 0
+}

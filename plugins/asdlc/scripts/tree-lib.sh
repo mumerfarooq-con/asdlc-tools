@@ -50,6 +50,7 @@ if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! d
   echo "tree-lib.sh: source jira/scripts/lib.sh and plan-lib.sh first, and set PS to plan-state.sh" >&2
   return 2 2>/dev/null || exit 2
 fi
+. "${BASH_SOURCE[0]%/*}/learn-lib.sh"   # learn_path_ok, for wt_context_warn
 
 # ---- arguments and branches -------------------------------------------------------------------------
 # The plan argument: a path, or a bare id meaning ./plans/<id>.plan.md. Sets plan.
@@ -212,7 +213,7 @@ EOF
 wt_context_warn() {
   local f
   for f in CLAUDE.md "$ACCESS_RULES_PATH"; do
-    case "$f" in ''|/*|*..*) continue ;; esac
+    [ "$f" = CLAUDE.md ] || learn_path_ok "$f" "$MAIN" || continue   # the one path rule (learn-lib.sh)
     if { [ -e "$MAIN/$f" ] || [ -L "$MAIN/$f" ]; } && [ ! -e "$WT/$f" ] && [ ! -L "$WT/$f" ]; then
       echo "warn: $f is in the main checkout but not in the plan worktree $WT (untracked, or not on its branch): agents working there will not see it. Commit and push it, or add it to WORKTREE_LINKS" >&2
     fi

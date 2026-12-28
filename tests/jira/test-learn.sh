@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# learn-lib.sh: the path rule, the entry parsers and the match. Offline; no repo needed beyond a sandbox.
+. "$(dirname "$0")/helpers.sh"
+LIB="$ROOT/plugins/asdlc/scripts/learn-lib.sh"
+CORE="$ROOT/shared/scripts/impact-core.sh"
+TPL="$ROOT/plugins/asdlc/jira/templates/docs"
+FX="$FIXTURES/learn"
+TAB=$'\t'
+. "$LIB"
+D="$TEST_TMP/d"; mkdir -p "$D"
+
+yes_() { if learn_path_ok "$1" "$SB"; then ok; else nok "path '$1' was refused"; fi; }
+no_()  { if learn_path_ok "$1" "$SB"; then nok "path '$1' was accepted"; else ok; fi; }
+
+t "the path rule: plain relative .md paths pass"
+sandbox; mkdir docs
+yes_ docs/a.md; yes_ a.md; yes_ docs/sub/a.b-c_d.MD; yes_ not-plans/a.md; yes_ plans.md
+
+t "the path rule: bad shapes are refused"
+for p in /a.md ../a.md docs/../a.md ./a.md a//b.md -a.md "a b.md" docs/a.txt docs/a.md/ "" 'a;b.md' 'a$b.md'; do no_ "$p"; done
+no_ "$(printf 'a\nb.md')"
+
+t "the path rule: the deny list, case-insensitive"
+for p in plans/a.md PLANS/a.md Plans/x/a.md prds/a.md .git/a.md .GIT/a.md .worktrees/a.md .Claude/a.md .claude/x/a.md .asdlc/a.md .ASDLC/a.md claude.md CLAUDE.md Claude.MD; do no_ "$p"; done
+yes_ docs/CLAUDE.md
+
+t "the path rule: a symbolic link anywhere in the path is refused"
+sandbox; mkdir real; ln -s real docs
+no_ docs/a.md
+mkdir -p a/real; ln -s real a/b; : > a/real/c.md
+no_ a/b/c.md; yes_ a/real/c.md
+: > real/f.md; ln -s real/f.md link.md
+no_ link.md
+
+t "the path rule: the root is the git top level when none is given"
+sandbox; mkdir docs; ln -s docs lnk
+learn_path_ok docs/a.md && ok || nok "default root, plain"
+learn_path_ok lnk/a.md && nok "default root: a link was accepted" || ok
+
+t "the two keys: refused values and equal keys (also in another case)"
+sandbox
+learn_paths_ok docs/a.md docs/t.md "$SB"; assert_eq "$?" "0" "both fine"
+learn_paths_ok ../a.md docs/t.md "$SB"; assert_eq "$?" "1" "access refused"
+learn_paths_ok docs/a.md plans/t.md "$SB"; assert_eq "$?" "2" "traps refused"
+learn_paths_ok docs/a.md docs/a.md "$SB"; assert_eq "$?" "3" "equal"
+learn_paths_ok docs/a.md DOCS/A.md "$SB"; assert_eq "$?" "3" "equal in another case"
+
+t "the shipped templates parse to zero entries (marker and no marker)"
+for f in access-rules known-traps; do
+  kind=traps; [ "$f" = access-rules ] || kind=access
+  nm="$D/$f.nomarker.md"; grep -v 'Entries start below' "$TPL/$f.md" > "$nm"
+  for doc in "$TPL/$f.md" "$nm"; do
+    assert_eq "$(learn_traps "$doc"; learn_trap_ids "$doc"; learn_access "$doc"; learn_traps_check "$doc"; learn_access_check "$doc")" "" "$f: nothing parsed"
+    assert_eq "$(learn_count "$doc" "$kind")" "0" "$f: no entries"
+  done
+done
+
+t "learn_traps: valid entries only, a fenced heading is not read, the prose before the marker is skipped"
+assert_eq "$(learn_traps "$FX/known-traps.md")" "T-003${TAB}2026-02-10${TAB}PROJ-7${TAB}PROJ-3
+T-001${TAB}2026-01-05${TAB}PROJ-2${TAB}unknown" "valid entries"
+assert_eq "$(learn_count "$FX/known-traps.md" traps)" "3" "count: the near miss counts, the fenced one does not"
+assert_eq "$(learn_traps "$D/none.md")" "" "a missing file"
+ln -s "$FX/known-traps.md" "$D/link.md"; assert_eq "$(learn_traps "$D/link.md")" "" "a symbolic link is not read"
+assert_eq "$(learn_traps "$D")" "" "a directory"
+
+t "learn_traps: headings outside the format are not valid entries"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-12 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\n'            # two digits
+  printf '## T-012 | 2026-1-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\n'           # date
+  printf '## T-013 | 2026-01-01 | proj-1 (caused by PROJ-2)\nTrap: a\n'          # key
+  printf '## T-014 | 2026-01-01 | PROJ-1 (caused by who)\nTrap: a\n'             # cause
+  printf '## T-015 | 2026-01-01 | PROJ-1\nTrap: a\n'                             # no cause
+  printf '## T-016 | 2026-01-01 | PROJ-1 (caused by PROJ-2) | x\nTrap: a\n'      # extra part
+  printf '### T-017 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\n'         # level 3
+  printf '##T-018 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\n'
+  printf '## T-1000 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: ok\n'; } > "$D/bad.md"
+assert_eq "$(learn_traps "$D/bad.md")" "T-1000${TAB}2026-01-01${TAB}PROJ-1${TAB}unknown" "only the well-formed one"
+
+t "learn_trap_ids: every T-<digits> heading outside fences counts, valid or not"
+{ printf '```\n## T-999 | x\n```\n<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-4 near miss\n## T-012 | bad\n## t-7 lower\n## T-003 | 2026-02-10 | PROJ-7 (caused by PROJ-3)\n'
+  printf '## T-12345678901234 huge\n## Other\n## T-x\n'; } > "$D/ids.md"
+assert_eq "$(learn_trap_ids "$D/ids.md" | tr '\n' ' ')" "T-4 T-012 T-7 T-003 T-999999999 " "ids"
+assert_eq "$(learn_trap_ids "$FX/known-traps.md" | tr '\n' ' ')" "T-003 T-004 T-001 " "the fixture: the near miss counts"
+printf '## T-5 before the marker\n<!-- Entries start below this line, newest first. -->\n## T-6 after\n' > "$D/ids2.md"
+assert_eq "$(learn_trap_ids "$D/ids2.md" | tr '\n' ' ')" "T-6 " "with a marker, only after it"
+printf '## T-5 no marker\n```\n## T-8\n' > "$D/ids3.md"
+assert_eq "$(learn_trap_ids "$D/ids3.md" | tr '\n' ' ')" "T-5 " "no marker: anywhere; an unclosed fence hides the rest"
+printf '~~~\n## T-1 in tilde fence\n~~~\n## T-2 out\n```\n~~~\n## T-3 still fenced\n```\n## T-4 out\n' > "$D/ids4.md"
+assert_eq "$(learn_trap_ids "$D/ids4.md" | tr '\n' ' ')" "T-2 T-4 " "a fence closes only on its own kind"
+
+t "learn_access: headings and check files, the check file cut at its FIRST colon"
+assert_eq "$(learn_access "$FX/access-rules.md")" "HD downloads${TAB}downloads/permissions.py
+Live chat${TAB}chat/views.py,chat/mixins.py" "the fixture"
+{ printf '## A\nWhere the check lives: a/b.py::f\n## B\nWhere the check lives: views.py:CourseView.get\n'
+  printf '## C\nWhere the check lives: ../x.py:f\n## D\nWhere the check lives: the CourseView in views.py\n'
+  printf '## E\nWhere the check lives: `m/n.py`, /abs.py:f; -dash.py; a/../b.py; c/./d.py; plain; ok.py, ok.py\n'
+  printf '## F\nNo check line here\n## G\nWhere the check lives: https://x/y.py\n'; } > "$D/acc.md"
+assert_eq "$(learn_access "$D/acc.md")" "A${TAB}a/b.py
+B${TAB}views.py
+C${TAB}
+D${TAB}
+E${TAB}m/n.py,ok.py
+F${TAB}
+G${TAB}" "check files"
+assert_eq "$(learn_count "$D/acc.md" access)" "7" "count"
+assert_eq "$(learn_count "$D/acc.md" bogus)" "" "an unknown kind"
+
+t "the check functions: problems by id or heading and field"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-002 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\nHow to spot it: b\nTest: c\n'
+  printf '## T-002 | 2026-01-02 | PROJ-3 (caused by unknown)\nTrap: a\nHow to spot it:\nRule: r\nTest: t\n'
+  printf '## T-004 near miss\nTrap: a\nHow to spot it: b\nRule: r\nTest: t\n'
+  printf '## Not a trap\n'; } > "$D/tc.md"
+assert_eq "$(learn_traps_check "$D/tc.md")" 'T-002 lacks "Rule:"
+T-002 "How to spot it:" is empty
+T-002 id used twice
+T-004 heading is not "T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)"
+entry 4 heading is not "T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)"
+entry 4 lacks "Trap:"
+entry 4 lacks "How to spot it:"
+entry 4 lacks "Rule:"
+entry 4 lacks "Test:"' "traps check"
+assert_eq "$(learn_traps_check "$FX/known-traps.md")" 'T-004 heading is not "T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)"
+T-004 lacks "How to spot it:"
+T-004 lacks "Rule:"
+T-004 lacks "Test:"' "the fixture"
+{ printf '## HD downloads\nWho can access: m\nWhat grants it:\nLast checked: yesterday\n## hd DOWNLOADS\nWho can access: m\n'; } > "$D/ac.md"
+assert_eq "$(learn_access_check "$D/ac.md")" '"HD downloads" "What grants it:" is empty
+"HD downloads" lacks "Where the check lives:"
+"HD downloads" lacks "Also shown on screen as:"
+"HD downloads" "Last checked:" is not YYYY-MM-DD
+"hd DOWNLOADS" lacks "What grants it:"
+"hd DOWNLOADS" lacks "Where the check lives:"
+"hd DOWNLOADS" lacks "Also shown on screen as:"
+"hd DOWNLOADS" lacks "Last checked:"
+"hd DOWNLOADS" heading used twice' "access check"
+assert_eq "$(learn_access_check "$FX/access-rules.md")" "" "the fixture is clean"
+
+t "CRLF files parse like LF files"
+sed 's/$/\r/' "$FX/known-traps.md" > "$D/crlf.md"
+assert_eq "$(learn_traps "$D/crlf.md")" "$(learn_traps "$FX/known-traps.md")" "traps"
+sed 's/$/\r/' "$FX/access-rules.md" > "$D/crlf2.md"
+assert_eq "$(learn_access "$D/crlf2.md")" "$(learn_access "$FX/access-rules.md")" "access"
+
+# Hostile bytes: every entry carries an escape, a NUL or a byte that is not UTF-8.
+t "hostile-bytes docs: nothing but fixed text reaches any stream"
+ESC=$'\033'
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-021 | 2026-01-01 | PROJ-1 (caused by PROJ-2)%s[31m\nTrap: a\n' "$ESC"
+  printf '## T-022 | 2026-01-01 | PROJ-1 (caused by PRO\377J-2)\nTrap: a\n'
+  printf '## T-02\0 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\n'
+  printf '## T-024 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nTrap: a\377b\nHow to spot it: x%sy\nRule: r\nTest: t\n' "$ESC"; } > "$D/h1.md"
+{ printf '## A%s[2J\nWho can access: m\n' "$ESC"; printf '## B\377\n'; printf '## C\nWhere the check lives: a%sb.py\n' "$ESC"; } > "$D/h2.md"
+printf 'badge_level\n%s[2J\n\377\377\nbadge\0level\n' "$ESC" > "$D/hterms.txt"
+bytes() { LC_ALL=C grep -c '[^[:print:][:space:]]' || true; }
+OUTS="$( { learn_traps "$D/h1.md"; learn_trap_ids "$D/h1.md"; learn_access "$D/h2.md"; learn_traps_check "$D/h1.md"; learn_access_check "$D/h2.md"
+          learn_match "$D/hterms.txt" badge "$D/h1.md" traps all; learn_match "$D/hterms.txt" badge "$D/h2.md" access all; } 2>&1 )"
+assert_eq "$(printf '%s' "$OUTS" | bytes)" "0" "no control or non-ASCII byte"
+assert_eq "$(learn_traps "$D/h1.md")" "T-024${TAB}2026-01-01${TAB}PROJ-1${TAB}PROJ-2" "only the entry whose heading is printable (its text is cleaned before it is matched)"
+assert_eq "$(learn_access "$D/h2.md")" "C${TAB}" "only the printable heading (its hostile check file is dropped)"
+assert_eq "$(learn_traps_check "$D/h1.md")" "T-021 heading is not \"T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)\"
+T-021 text has a byte outside printable ASCII
+T-021 lacks \"How to spot it:\"
+T-021 lacks \"Rule:\"
+T-021 lacks \"Test:\"
+T-022 heading is not \"T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)\"
+T-022 text has a byte outside printable ASCII
+T-022 lacks \"How to spot it:\"
+T-022 lacks \"Rule:\"
+T-022 lacks \"Test:\"
+T-02 heading is not \"T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)\"
+T-02 lacks \"How to spot it:\"
+T-02 lacks \"Rule:\"
+T-02 lacks \"Test:\"
+T-024 text has a byte outside printable ASCII" "traps check, byte for byte"
+assert_eq "$(learn_access_check "$D/h2.md" | head -n 2)" 'entry 1 text has a byte outside printable ASCII
+entry 1 lacks "What grants it:"' "access check labels"
+assert_eq "$(learn_match "$D/hterms.txt" badge "$D/h2.md" access all)" "" "no match, nothing printed"
+
+# ---- learn_match -------------------------------------------------------------------------------
+TT="$D/terms.txt"
+m() {  # <terms, one per line, \n escapes allowed> <topics> <doc> [kind] [all]
+  printf "$1\n" > "$TT"
+  learn_match "$TT" "$2" "$3" "${4:-traps}" ${5:+"$5"}
+}
+entries() {  # <how to spot it text>... : a traps doc with one valid entry each (T-101, T-102...)
+  local n=100 x
+  printf '<!-- Entries start below this line, newest first. -->\n'
+  for x in "$@"; do n=$((n + 1)); printf '## T-%s | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: t\nHow to spot it: %s\nRule: r\nTest: x\n' "$n" "$x"; done
+}
+
+t "learn_match route (a): a term meets an identifier made of its parts"
+entries 'badge_level' 'BadgeLevel' 'badge_levels' 'badge_level_id' 'badgelevelx' 'BADGE_LEVEL' 'the badge level text' 'badge-level' 'a Badge, then Level' > "$D/m1.md"
+assert_eq "$(m 'badge_level' "" "$D/m1.md" traps all)" "T-101${TAB}term${TAB}badge_level
+T-102${TAB}term${TAB}badge_level
+T-103${TAB}term${TAB}badge_level
+T-104${TAB}term${TAB}badge_level
+T-106${TAB}term${TAB}badge_level
+T-108${TAB}term${TAB}badge_level" "badge_level: forms that match (not badgelevelx, not words apart)"
+assert_eq "$(m 'BadgeLevel' "" "$D/m1.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 T-103 T-104 T-106 T-108 " "the term in camel case"
+assert_eq "$(m 'badge level' "" "$D/m1.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 T-103 T-104 T-106 T-108 " "a term of two words: the same word"
+
+t "learn_match route (a): not a match"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-201 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: plain\nHow to spot it: nothing\nRule: refund_total must be checked, also level2\nTest: access\n'
+  printf '## T-202 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: x\nHow to spot it: level2 here\nRule: r\nTest: t\n'; } > "$D/m2.md"
+assert_eq "$(m 'refund_total' "" "$D/m2.md")" "" "a term only in Rule:"
+assert_eq "$(m 'access' "" "$D/m2.md")" "" "only in Test:"
+assert_eq "$(m 'spot' "" "$D/m2.md")" "" "a field key is never matched (How to spot it:)"
+assert_eq "$(m 'plain' "" "$D/m2.md")" "T-201${TAB}term${TAB}plain" "the value of Trap: is matched"
+assert_eq "$(m 'level2' "" "$D/m2.md")" "" "a term with a digit is skipped"
+assert_eq "$(m '# a comment\n\n   \na' "" "$D/m2.md")" "" "comments, blanks and one-letter terms"
+
+t "learn_match route (b): a shared topic, the term and the entry both name it"
+assert_eq "$(m 'badge_color' "access,badge" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "badge_color meets badge_level through badge"
+assert_eq "$(m 'badge_color' "access" "$FX/known-traps.md")" "" "the topic is not in the list"
+assert_eq "$(m 'payment_x' "badge,payment" "$FX/known-traps.md")" "" "the entry does not name payment"
+assert_eq "$(m 'badge_color' "" "$FX/known-traps.md")" "" "no topics: route (a) only"
+assert_eq "$(m 'badge_level\nbadge_color' "badge" "$FX/known-traps.md")" "T-003${TAB}term${TAB}badge_level" "an entry matched by route (a) is listed once, as a term"
+assert_eq "$(m 'x_badge' "badge, access" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "a topic in capitals and spaces in the list"
+assert_eq "$(m 'a_b_c_d_badge' "badge" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "a term of four parts matches through route (b)"
+assert_eq "$(m 'a_b_c_d_e' "" "$FX/known-traps.md")" "" "and not through route (a)"
+
+t "learn_match on the access rules: heading, grants, check and screen text, keys never"
+assert_eq "$(m 'badge_level' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}badge_level" "the grants text"
+assert_eq "$(m 'can_download_hd' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}can_download_hd" "the check text"
+assert_eq "$(m 'header' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}header" "the screen text"
+assert_eq "$(m 'live' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TAB}live" "the heading"
+assert_eq "$(m 'who_can_access\naccess\nlast_checked\nwhere' "" "$FX/access-rules.md" access)" "" "a field key (Who can access:) is not text"
+assert_eq "$(m 'badge_color' "badge" "$FX/access-rules.md" access)" "HD downloads${TAB}topic${TAB}badge" "route (b) on an access entry"
+assert_eq "$(m 'staff' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TAB}staff" "the Who-can-access value is not text, the grants value is"
+
+t "learn_match: at most 20 entries, then (+n more); all lists every one"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  for i in $(seq 101 125); do printf '## T-%s | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: t\nHow to spot it: badge_level\nRule: r\nTest: x\n' "$i"; done; } > "$D/m25.md"
+R="$(m 'badge_level' "" "$D/m25.md")"
+assert_eq "$(printf '%s\n' "$R" | wc -l | tr -d ' ')" "21" "20 and the last line"
+assert_eq "$(printf '%s\n' "$R" | tail -n 1)" "(+5 more)" "the rest"
+assert_eq "$(printf '%s\n' "$R" | sed -n 20p | cut -f1)" "T-120" "the twentieth"
+assert_eq "$(m 'badge_level' "" "$D/m25.md" traps all | wc -l | tr -d ' ')" "25" "all"
+assert_eq "$(m 'badge_level' "" "$D/m25.md" traps all | grep -c more || true)" "0" "no more-line with all"
+R="$(printf 'badge_level\n' > "$TT"; learn_match "$TT" "" "$D/m25.md" traps all; echo "rc=$?")"
+assert_eq "$(printf '%s\n' "$R" | tail -n 1)" "rc=0" "status"
+
+t "learn_match: a missing, linked or odd file is no match (status 0); wrong arguments are status 2"
+printf 'badge_level\n' > "$TT"
+learn_match "$TT" "" "$D/none.md" traps >/dev/null; assert_eq "$?" "0" "no doc"
+learn_match "$D/none.txt" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "0" "no terms"
+ln -s "$TT" "$D/tlink.txt"; assert_eq "$(learn_match "$D/tlink.txt" "" "$FX/known-traps.md" traps; echo "rc=$?")" "rc=0" "terms: a link"
+assert_eq "$(learn_match "$TT" "" "$D/link.md" traps; echo "rc=$?")" "rc=0" "doc: a link"
+learn_match "$TT" "" "$FX/known-traps.md" bogus >/dev/null; assert_eq "$?" "2" "kind"
+learn_match "$TT" "" "$FX/known-traps.md" traps few >/dev/null; assert_eq "$?" "2" "fifth argument"
+learn_match "$TT" "" "$FX/known-traps.md" >/dev/null; assert_eq "$?" "2" "too few"
+
+t "learn_match: the matcher missing, failing, or answering with a malformed line is status 1"
+SAVE="$LEARN_CORE"
+LEARN_CORE="$D/no-core"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "the link is missing"
+printf '#!/usr/bin/env bash\nexit 3\n' > "$D/core3"; chmod +x "$D/core3"
+LEARN_CORE="$D/core3"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "exit 3"
+printf '#!/usr/bin/env bash\necho "not a line"\n' > "$D/corebad"; chmod +x "$D/corebad"
+LEARN_CORE="$D/corebad"; assert_eq "$(learn_match "$TT" "" "$FX/known-traps.md" traps; echo "rc=$?")" "rc=1" "a malformed line, nothing printed"
+printf '#!/usr/bin/env bash\nprintf "99\\tbadgelevel\\n"\n' > "$D/coreoob"; chmod +x "$D/coreoob"
+LEARN_CORE="$D/coreoob"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a line number out of range"
+printf '#!/usr/bin/env bash\nprintf "1\\tzzz\\n"\n' > "$D/coreword"; chmod +x "$D/coreword"
+LEARN_CORE="$D/coreword"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a word that was not asked for"
+LEARN_CORE="$SAVE"
+learn_match "$TT" "two words" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a bad topic word is the matcher's refusal"
+assert_eq "$(learn_match "$TT" "two words" "$FX/known-traps.md" traps 2>&1 >/dev/null)" "" "and nothing on stderr"
+
+t "learn_match: no temp files are left behind"
+TMPDIR="$D/tmp" ; mkdir -p "$TMPDIR"
+learn_match "$TT" "badge" "$FX/known-traps.md" traps >/dev/null; LEARN_CORE="$D/core3" learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null
+assert_eq "$(ls "$TMPDIR" | wc -l | tr -d ' ')" "0" "temp dir removed"
+unset TMPDIR
+
+t "the library is a plain library: the matcher link is the shared one"
+assert_eq "$(readlink "$ROOT/plugins/asdlc/scripts/impact-core.sh")" "../../../shared/scripts/impact-core.sh" "the link"
+assert_eq "$(cmp "$LEARN_CORE" "$CORE" && echo same)" "same" "LEARN_CORE reaches impact-core.sh"
+
+# ---- jira-setup.sh docs and check, the cases that do not need to be in test-setup.sh ----------------
+SETUP="$S/jira-setup.sh"
+t "jira-setup docs: every refused value is a FAIL, nothing is written"
+OUTSIDE="$(mktemp -d)"; SANDBOXES+=("$OUTSIDE")
+for kv in 'ACCESS_RULES_PATH=/etc/x.md' 'ACCESS_RULES_PATH=docs/a.txt' 'ACCESS_RULES_PATH=.Claude/a.md' 'KNOWN_TRAPS_PATH=CLAUDE.md' 'KNOWN_TRAPS_PATH=a b.md' 'KNOWN_TRAPS_PATH=./t.md'; do
+  sandbox "$kv"; run "$SETUP" docs
+  assert_eq "$CODE" "1" "$kv: exit"; assert_contains "$OUT" "FAIL  ${kv%%=*}" "$kv: names the key"
+  assert_eq "$(find . -path ./.git -prune -o -path ./.asdlc -prune -o -type f -print | wc -l | tr -d ' ')" "0" "$kv: nothing written"
+done
+sandbox 'ACCESS_RULES_PATH=docs/x.md' 'KNOWN_TRAPS_PATH=Docs/X.md'; run "$SETUP" docs
+assert_eq "$CODE" "1" "equal keys in another case: exit"; assert_contains "$OUT" "FAIL  ACCESS_RULES_PATH and KNOWN_TRAPS_PATH name the same file"
+sandbox 'ACCESS_RULES_PATH=/a.md' 'KNOWN_TRAPS_PATH=/b.md'; run "$SETUP" docs
+assert_contains "$OUT" "FAIL  ACCESS_RULES_PATH" "both refused: the access key"; assert_contains "$OUT" "FAIL  KNOWN_TRAPS_PATH" "both refused: the traps key"
+sandbox 'KNOWN_TRAPS_PATH=notes/t.md'; mkdir notes; ln -s "$OUTSIDE" notes/sub; conf_set KNOWN_TRAPS_PATH notes/sub/t.md
+run "$SETUP" docs; assert_eq "$CODE" "1" "a link in the middle: exit"; assert_contains "$OUT" "FAIL  KNOWN_TRAPS_PATH"
+assert_eq "$(ls "$OUTSIDE" | wc -l | tr -d ' ')" "0" "nothing in the link's target"
+sandbox; mkdir -p docs/access-rules.md
+run "$SETUP" docs; assert_eq "$CODE" "1" "a directory in the way: exit"; assert_contains "$OUT" "FAIL  docs/access-rules.md exists and is not a plain file"
+
+t "jira-setup docs: a good path creates the files, a nested directory too"
+sandbox 'ACCESS_RULES_PATH=a/b/rules.md'; run "$SETUP" docs
+assert_eq "$CODE" "0" "exit"; assert_file a/b/rules.md; assert_file docs/known-traps.md
+
+t "jira-setup check: a refused docs path fails"
+sandbox 'ACCESS_RULES_PATH=../outside.md'; use_fixtures basic
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "1" "exit"; assert_contains "$OUT" "FAIL  ACCESS_RULES_PATH '../outside.md' is refused"
+
+t "jira-setup check: an empty file warns, a bad entry warns by id"
+sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check
+assert_contains "$OUT" "ok    docs/access-rules.md exists (0 entries)" "access count"
+assert_contains "$OUT" "warn  docs/known-traps.md has no entries yet: filling it is a human task" "empty traps"
+
+finish

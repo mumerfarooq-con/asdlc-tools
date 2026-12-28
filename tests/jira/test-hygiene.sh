@@ -11,6 +11,11 @@ words="develop"
 [ -n "${ASDLC_HYGIENE_WORDS:-}" ] && words="$words|$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')"
 hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)"   # the shipped ticket templates are checked too
 assert_eq "$hits" "" "project-specific words"
+# tests/ too, for the local words only (the built-in "develop" is a plain word in tests)
+if [ -n "${ASDLC_HYGIENE_WORDS:-}" ]; then
+  hits="$(grep -rnIiwE "$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')" "$ROOT/tests" || true)"
+  assert_eq "$hits" "" "project-specific words in tests/"
+fi
 hits="$( { grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates; grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P/jira/templates/tickets"; } | grep -vE 'your-team|example' || true)"
 assert_eq "$hits" "" "real Jira site URLs"
 
@@ -1970,10 +1975,11 @@ ident_hits() {  # <csv of words> <dir>...  -> "file:line" per hit
 }
 
 t "the word check also catches a word inside a name (user_<word>, <Word>Service, plurals), over both plugins and shared/ (one matcher)"
-IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared"
+IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared $ROOT/tests"
 assert_contains "$IDENT_DIRS" "$ROOT/shared" "shared/ is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/ovo" "Ovo is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/asdlc" "asdlc is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/tests" "tests/ is in the pass"
 IT="$(mktemp -d)"; SANDBOXES+=("$IT")
 printf 'let user_voucher = 1\n' > "$IT/a.txt"; printf 'new VoucherService()\n' > "$IT/b.txt"; printf 'prevoucher voucherx\n' > "$IT/c.txt"; printf 'vouchers\n' > "$IT/d.txt"
 mkdir -p "$IT/shared"; printf 'x_voucher_y\n' > "$IT/shared/f.txt"

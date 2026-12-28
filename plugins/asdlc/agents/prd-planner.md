@@ -40,7 +40,7 @@ If the caller gives a plan template, use this mode instead of "Output" above. Th
 Read the PRD (and `./plans/<ID>.plan.prev.md` and `./plans/<ID>/changes.md` if the caller passes them). Restate the goal in 1–3 sentences in chat. Write `./plans/<ID>/terms.txt`, one term per line: every field, model, function, property, serializer, URL name, setting or permission class the change touches, plus related names (for a serializer field, the model field or property it reads and any helper that computes it). Write no plan yet.
 
 ### Step `plan`
-1. Read the PRD, `./plans/<ID>/impact.md`, the access-rules and known-traps files (paths are in impact.md's header), root `CLAUDE.md`, and the code.
+1. Read the PRD, `./plans/<ID>/impact.md`, the access-rules and known-traps files (paths are in impact.md's header; skip a path marked `(refused)`), root `CLAUDE.md`, and the code.
 2. If reading the hits turns up new terms and impact.md says `Pass: 1`, append them to terms.txt, reply `RESCAN`, and stop.
 3. Otherwise write the plan at the exact path the caller gives, following the template's sections in order and the planner rules below. If a `.prev` plan was passed, reuse its answered questions.
    If `changes.md` was passed (the ticket changed since the previous plan):
