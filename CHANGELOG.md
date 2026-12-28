@@ -4,6 +4,16 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.22.2] - 2026-12-28
+
+The slowest test files are split, so a full parallel run is no longer held up by one file.
+
+### Changed
+
+- `test-context.sh` (about 680 s alone, the floor of every parallel run) is now five files, `test-ticket-check.sh` three and `test-test-env.sh` three, each about 140 s or less. Shared setup lives in `context-common.sh`, `ticket-check-common.sh` and `testenv-common.sh`. Every assertion is kept; the ticket-check decision-table coverage check now runs per file, and together the files' declared rows must cover the README table.
+- `run.sh --changed`: a changed shared part next to the tests (`x-common.sh`) selects the test files that source it.
+- The hygiene test checks that every `test-*.sh` the runners pick up is a test (it calls `finish`).
+
 ## [1.22.1] - 2026-12-28
 
 Faster tests, and a test suite that no longer depends on the developer's git setup.
