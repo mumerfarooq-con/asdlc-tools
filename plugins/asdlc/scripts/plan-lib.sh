@@ -789,7 +789,9 @@ EOT
     hits="$(printf '%s\n' "$changes" | PAIRS="$pairs" APATH="$apath" LC_ALL=C awk '
       BEGIN { np = split(ENVIRON["PAIRS"], P, "\n"); ap = ENVIRON["APATH"]; task = 0 }
       { s = $0
-        if (s ~ /^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+[0-9]/) { t = s; sub(/^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+/, "", t); match(t, /^[0-9]+/); task = substr(t, 1, RLENGTH) + 0 }
+        if (s ~ /^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+[0-9]/) { t = s; sub(/^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+/, "", t); match(t, /^[0-9]+/); task = substr(t, 1, RLENGTH) + 0; next }
+        # Only the files a task changes count: its "Files:" line, not a path named in passing ("x.py has no diff").
+        if (s !~ /^[ \t]*([-*+][ \t]*)?(\*\*)?[Ff][Ii][Ll][Ee][Ss](\*\*)?[ \t]*:/) next
         gsub(/[^A-Za-z0-9._\/-]/, " ", s); nt = split(s, T, " ")
         for (i = 1; i <= nt; i++) {
           sub(/[.,;:)]+$/, "", T[i]); if (T[i] == "") continue

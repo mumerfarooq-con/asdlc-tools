@@ -183,7 +183,7 @@ A human fills and confirms every entry. An agent may draft one, but nothing is w
 - **Known trap not cited:** a trap matches the terms in `plans/<ID>/terms.txt` and its id is not in Context used. The id must stand alone (`T-0031` does not cite `T-003`).
 - **Access-rules entry not cited:** an entry matches and its heading is not in Context used.
 - **No access question:** the plan's Topics names one of impact.md's `Access topics:`, Context used cites no heading of the access-rules file, and no open question says `access rules missing for <thing>`. An empty access-rules file still warns.
-- **Check file changed, rules file not:** a task's text names a file where an entry says the check lives (the whole path), and no task names the access-rules file.
+- **Check file changed, rules file not:** a task's `Files:` line names a file where an entry says the check lives (the whole path), and no task's `Files:` line names the access-rules file. A path named elsewhere in a task ("x.py has no diff") does not count.
 
 They run only for a plan whose impact.md has the `Known traps matched:` line, so a plan scanned before 1.23.0 stays quiet. They read only impact.md's header (down to `Sensitive topics:`), recompute the match over the current files, and print only ids, headings and the one topic word. If the match cannot run, one line says so.
 

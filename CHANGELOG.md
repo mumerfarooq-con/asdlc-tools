@@ -15,7 +15,7 @@ The planner and the plan critic now act on two per-project files, the access rul
   - W1: a known trap that matches the change's terms is not cited in Context used.
   - W2: an access-rules entry that matches the change's terms is not cited in Context used.
   - W3: the plan's Topics names an access topic, no access-rules entry is cited, and no `access rules missing for <thing>` open question is there.
-  - W4: a task changes a file where an access check lives, while no task updates the access-rules file.
+  - W4: a task's `Files:` line names a file where an access check lives, while no task's `Files:` line names the access-rules file.
 
   They run only for a plan whose impact.md has the new lines. They read impact.md's header for the gate and the topic words, and recompute the match from `terms.txt`, the config and the two docs files.
 - **Planner rules 16 and 17 and plan-critic check 15:** cite each known trap that applies and follow its Rule; cite the access-rules entry for each protected thing a change touches, or ask `access rules missing for <thing>`; a plan that changes an access rule updates its entry.

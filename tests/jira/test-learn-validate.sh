@@ -57,7 +57,7 @@ ${GOAL-Show the member level as a label.}
 
 ## Changes
 ### Task 1: label
-Goal: do it
+Goal: ${TGOAL-do it}
 Files: ${CHG-downloads/permissions.py}
 
 ## Tests
@@ -156,7 +156,12 @@ CHG="downloads/permissions.py:can_download_hd"; plan; v; assert_contains "$ERR" 
 CHG="Edit downloads/permissions.py."; plan; v; assert_contains "$ERR" "$W4" "W4 for a check file at the end of a sentence"
 CHG="Edit downloads/permissions.py and update docs/access-rules.md."; plan; v; assert_not_contains "$ERR" "where the access check" "silent for the rules file at the end of a sentence"
 CHG="Edit downloads/permissions.py. Then docs/access-rules.md,"; plan; v; assert_not_contains "$ERR" "where the access check" "silent for the rules file before a comma"
-unset CHG
+# Only a task's Files: line counts: a check file named in passing ("has no diff") is not a change.
+CHG="header/labels.py"; TGOAL="keep downloads/permissions.py as it is (no diff)"; plan; v
+assert_not_contains "$ERR" "where the access check" "silent for a check file named outside Files:"
+CHG="downloads/permissions.py"; TGOAL="see docs/access-rules.md"; plan; v
+assert_contains "$ERR" "$W4" "the rules file named outside Files: does not count as an update"
+unset CHG TGOAL
 
 t "W4 is an exact token: .pyc, a longer path and a prefix do not fire it"
 for c in downloads/permissions.pyc x/downloads/permissions.py downloads/permissions.py.bak downloads/permissions permissions.py xdownloads/permissions.py; do
