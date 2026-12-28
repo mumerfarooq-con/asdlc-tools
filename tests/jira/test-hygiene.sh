@@ -511,7 +511,7 @@ assert_not_contains "$ip" 'TESTER ' "implement-prd never calls a role TESTER"
 # jira-run pre-approves log (the skill it runs needs it), but its own steps never call it.
 assert_not_contains "$(awk 'f>=2; /^---$/{f++}' "$P/commands/jira-run.md")" 'plan-state.sh log' "jira-run's steps do not log: the implement-prd skill does"
 assert_contains "$jr" 'jira-context.sh meta <KEY>' "jira-run step 5 gets the type and labels from meta"
-assert_contains "$jr" 'review-mode.sh <TARGET_BRANCH> <BRANCH> "<issue_type>" "<labels_csv>"' "and passes them to review-mode.sh, with the branch (1.15.0: not HEAD, which is the main checkout's)"
+assert_contains "$jr" 'review-mode.sh --plan ./plans/<KEY>.plan.md <TARGET_BRANCH> <BRANCH> "<issue_type>" "<labels_csv>"' "and passes them to review-mode.sh, with the branch (1.15.0: not HEAD, which is the main checkout's)"
 assert_not_contains "$(grep -rn 'plan-state.sh log\|asdlc:progress' "$P/docs/plan-only-flow.md" | grep -v 'stamp')" 'plan-state.sh log' "the plan-only flow never logs"
 
 t "unstamped plans: the build loop never stamps and stops on one, and each agent says what it does there (PR #10 SF-1, P-2)"
@@ -2008,5 +2008,15 @@ assert_contains "$(cat "$P/agents/prd-planner.md")" "Sensitive topics:" "rule 14
 assert_contains "$(cat "$P/agents/plan-critic.md")" 'Risk'"'"'s `Topics:` line names every topic impact.md marks' "critic check 13"
 assert_eq "$(grep -rlE 'function (ishint|isph)\(' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||")" "scripts/plan-lib.sh" "ishint is the only hint definition"
 assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$P/scripts/plan-lib.sh" "$P/templates/plan.md" "$P/agents/prd-planner.md" "$P/agents/plan-critic.md" || true)" "" "no private plan ids"
+
+t "M5 S1-4: jira-run step 5 passes --plan before the refs, still always passes a depth flag, and reports the reason; review-pr never passes --plan; the README list is the constant"
+jr5="$(sed -n '/^5\. Decide review depth/,/^   - Unless `LEGACY`/p' "$P/commands/jira-run.md")"
+assert_eq "$(printf '%s\n' "$jr5" | grep -c 'review-mode.sh --plan \./plans/<KEY>\.plan\.md <TARGET_BRANCH> <BRANCH>' || true)" "1" "step 5: --plan ./plans/<KEY>.plan.md comes before the refs"
+assert_contains "$jr5" 'Depth: <mode> — <reason>' "step 5 reports the depth line"
+assert_contains "$jr5" 'always appending exactly one depth flag' "step 5 still always passes a depth flag"
+assert_not_contains "$(sed '1,/^---$/d' "$P/commands/review-pr.md")" '--plan' "review-pr's automatic depth passes no plan"
+rl="$(sed -n 's/^Sensitive topics: the built-in topics are `\([^`]*\)`.*/\1/p' "$ROOT/README.md")"
+assert_eq "$rl" "$(sed -n 's/^ASDLC_TOPICS_BUILTIN="\(.*\)"$/\1/p' "$P/jira/scripts/lib.sh")" "README's built-in topic list is the constant"
+assert_contains "$(cat "$P/jira/README.md")" '#### Topics' "the Jira guide has a topics section"
 
 finish

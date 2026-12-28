@@ -143,7 +143,7 @@ access to `plans/` beyond what the commands ask for, and read what a run asks yo
 (one fixed string per line, matched as whole words) and writes `./plans/<ID>/impact.md` (and
 copies the plan template to `./plans/<ID>/plan-template.md`, so the planner never reads the plugin
 dir): for each term its hits (capped at 50 per term), marking sensitive paths (`REVIEW_COUNCIL_PATHS`) and
-`SENSITIVE_TOPICS` words. It searches the repo plus `IMPACT_EXTRA_PATHS`, skips `IMPACT_EXCLUDE`
+topic words (the built-in list plus `SENSITIVE_TOPICS`, matched as described under *Review depth*, topics). It searches the repo plus `IMPACT_EXTRA_PATHS`, skips `IMPACT_EXCLUDE`
 dirs and always `plans`, `prds` and `.asdlc`, and uses ripgrep if installed, else grep. Those three
 are skipped only at the root being searched, so `src/plans/` is searched. Secret files (`.env*`,
 key and cert files such as `*.pem` and `*.key`, SSH keys, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `*.tfvars`; a directory with such a name is skipped too) are never
@@ -916,6 +916,30 @@ The security depth's verdict follows the solo rule (`REQUEST_CHANGES` on any BLO
 is stricter than the council's, which approves with ordinary MAJORs. Its report has the same format,
 so the queue, the brief, the tour and `review-report.sh` read it unchanged.
 
+#### Topics
+A topic is a single word of letters (2 to 40; no digits, spaces or punctuation). The list is the built-in
+words (`ASDLC_TOPICS_BUILTIN` in `jira/scripts/lib.sh`; the top-level README lists them) with the words of
+`SENSITIVE_TOPICS` added on top (a comma list; it ships empty; one word per entry, case-insensitive, duplicates dropped).
+`jira-setup.sh check` prints the merged list as `topics: …` and fails on a bad word.
+
+`review-mode.sh` runs the topic rule after the other council rules and before the content rule, whether
+or not `REVIEW_SECURITY_CONTENT` is empty. It reads the lines the diff adds and the lines it removes,
+including every line of a deleted file (under its old path), and skips test and doc files (the same
+paths the content rule skips). Matching is by identifier part and case-insensitive: every character
+outside letters and digits separates tokens, and a token splits into parts at a lower-to-upper change
+(`VoucherService` is `voucher`, `service`), at the last capital of a capital run (`OAuthClient` is `o`,
+`auth`, `client`) and between letters and digits. A word matches 1 to 3 consecutive parts of one token
+joined, with an optional plural `s` or `es` on the last: `user_voucher`, `VoucherService`, `vouchers`,
+`OAuthClient` (for `auth`, and for `oauth`) all hit; `author` is not `auth`, and `prevoucher` and
+`voucherx` are not `voucher`. `--plan ./plans/<KEY>.plan.md` (the form jira-run passes; `plans/<KEY>.plan.md`
+works too) also reads the plan's `Topics:` line under `## Risk` in the approved part; a placeholder line
+counts as empty. The result is `council`, and the stderr reason is `topic "<word>" in <path>:<line>`,
+`… (removed)` for a removed line, or `topic "<word>" in the plan's Topics line`: up to 3, then `(+<n> more)`,
+the configured word and the place, never the line. It fails closed: a matcher that cannot run is
+`topic check failed`, a bad `SENSITIVE_TOPICS` word names the word, and an unreadable plan names the path;
+all three are `council`. With `--cap security` the same hit prints `security`, `(capped from council: …)`.
+`/asdlc:review-pr` with no flag passes no plan, so only the diff counts there.
+
 Run by hand with no depth flag, `/asdlc:review-pr` picks the depth itself: it resolves the PR's head to
 a commit SHA and runs `review-mode.sh --cap security <base> <head-sha>`, so it picks solo or security,
 never the council. `--solo` gives the single reviewer, the old default.
@@ -1020,7 +1044,7 @@ confirm a merge or empty the review queue.
 - `review-brief.sh` — `diff | check` for the reviewer brief. `review-report.sh` (shared `scripts/`) —
   `must-read` reads a report's Human must read section.
 - `review-mode.sh` — `council`, `security` or `solo` from the PR diff: council on files/lines/sensitive
-  paths (and Epic/Story or `large`); otherwise `security` when an added line matches
+  paths (and Epic/Story or `large`) or a sensitive topic (built-ins plus `SENSITIVE_TOPICS`, in the diff or the plan's `Topics:` line); otherwise `security` when an added line matches
   `REVIEW_SECURITY_CONTENT`; otherwise `solo`. `--cap security`, before the refs, prints `security`
   instead of any `council`, fail-closed included.
 - `jira-transition.sh` — move a ticket by status name, or `:todo :in-progress :testing :needs-info`.
@@ -1079,7 +1103,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
-| `review-mode.sh [--cap security] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` misused |
+| `review-mode.sh [--cap security] [--plan <plan>] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` or `--plan` misused (no value, twice, after the refs), or a bad `--plan` path form; an unreadable plan or a bad `SENSITIVE_TOPICS` word is `council`, not an error |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
 | `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` nothing written: a missing argument, bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, or a symlink |
 | `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id (as `add`) |

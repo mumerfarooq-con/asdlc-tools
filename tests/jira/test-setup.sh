@@ -237,4 +237,16 @@ sandbox 'STATUS_NEEDS_INFO=Waiting' 'JIRA_PROJECT_NAME=Widgets'; use_fixtures ba
 run "$SETUP" check; assert_contains "$OUT" 'warn  status STATUS_NEEDS_INFO: "Waiting"' "warn mode: still a warning"
 
 
+t "check: the topic list is shown (built-ins plus the project's words); a bad word fails and says why"
+sandbox 'SENSITIVE_TOPICS=Voucher, access ,loyalty'; use_fixtures basic; "$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "ok    topics: auth,access,permission,payment,billing,pii,secret,migration,voucher,loyalty" "built-ins first, then the project's words, no duplicate"
+sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check
+assert_contains "$OUT" "ok    topics: auth,access,permission,payment,billing,pii,secret,migration" "no project words: the built-ins"
+sandbox 'SENSITIVE_TOPICS=voucher,two words,v0ucher'; use_fixtures basic; "$SETUP" docs >/dev/null
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "1" "a bad word fails the check"
+assert_contains "$OUT" "FAIL  SENSITIVE_TOPICS: 'two words' is not a single word of letters: every review is council until it is fixed" "the bad word is named"
+
 finish

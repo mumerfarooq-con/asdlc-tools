@@ -252,14 +252,14 @@ if [ "$PLAN_SET" -eq 1 ]; then
   plan_ok=0
   if re_ok "$PLAN" '^(\./)?plans/[A-Za-z0-9][A-Za-z0-9._-]*\.plan\.md$' && [ -f "$PLAN" ] && [ ! -L "$PLAN" ] && [ -r "$PLAN" ]; then plan_ok=1; fi
   [ "$plan_ok" -eq 1 ] || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
-  { body_of "$PLAN" | approved_part | tr '\000\r' '  ' | awk '
+  { body_of "$PLAN" | approved_part | tr '\000\r' '  ' | awk "$ISHINT_AWK"'
       function trim(s) { gsub(/^[ \t]+/, "", s); gsub(/[ \t]+$/, "", s); return s }
       incom { if (index($0, "-->")) incom = 0; next }
       /^[ \t]*<!--/ { if (!index($0, "-->")) incom = 1; next }
       /^##[ \t]+[^#]/ { sec = tolower(trim(substr($0, 3))); next }
       sec == "risk" && !done && $0 ~ /^[ \t]*([-*][ \t]+)?Topics:/ {
         v = $0; sub(/^[ \t]*([-*][ \t]+)?Topics:/, "", v); v = trim(v)
-        if (v == "" || v ~ /^<.*>$/) next
+        if (v == "" || ishint($0)) next
         print v; done = 1
       }'; } > "$TMPD/ptext" 2>/dev/null || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
   topic_scan "$TMPD/ptext" "$TMPD/th-plan" || council_because "topic check failed"
