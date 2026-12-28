@@ -29,17 +29,17 @@
 
 ## Must still work
 <One checkable example per affected user type, plus one per needs-change or unsure row.>
-- <As a <user type>, when <situation>, <expected result>.>
+- <As a user type, when situation, expected result.>
 
 ## Changes
-<Executor-ready tasks, in order. One "### Task <n>: <title>" block per task.>
+<Executor-ready tasks, in order. One "### Task n: title" block per task.>
 
 ### Task <n>: <title>
-- <Goal: <what this task achieves>>
-- <Files: <files to change>>
-- <Acceptance: <how to tell it is done>>
-- <Tests: <tests to add or run>>
-- <Risk: <what could break>>
+- <Goal: what this task achieves>
+- <Files: files to change>
+- <Acceptance: how to tell it is done>
+- <Tests: tests to add or run>
+- <Risk: what could break>
 
 ## PR slices
 <OPTIONAL: delete this whole section for a small change (no section = one PR). Otherwise at most 3 rows, one PR each, merged one after the other: migrations first, behaviour next, follow-ups last. The Tasks cell lists task numbers from Changes: "1, 2", a range "1-2", or both "1-2, 4". Every task is in exactly one slice, and slice 2's tasks come after slice 1's.>
@@ -51,10 +51,11 @@
 <Tests to add or run for the whole plan; they must cover every "Must still work" item.>
 
 ## Risk
+Topics: <the sensitive topics this change itself edits, or "none">
 <What could go wrong. If a value grants or denies access, say so here and keep display separate from access.>
 
 ## Open questions
-<One "- [ ] <question>" per unknown, never a guess. Answer in the file: "- [x] <question> -> Answer: <answer>". Write "None" if there are none.>
+<One "- [ ] question" per unknown, never a guess. Answer in the file: "- [x] question -> Answer: answer". Write "None" if there are none.>
 
 ## Critic notes
 | # | Severity (blocker / should-fix / note) | Finding | Evidence | Planner response |

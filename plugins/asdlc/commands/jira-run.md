@@ -232,10 +232,12 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
 5. Decide review depth from the DIFF, not a guess. First get the ticket's type and labels:
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh meta <KEY>` prints `<issue_type>`, a tab, then `<labels_csv>` (an empty line
    = nothing saved: use empty strings). Use them as they are; it prints no other ticket text. Then:
-   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh <TARGET_BRANCH> <BRANCH> "<issue_type>" "<labels_csv>"` (the branch, never `HEAD`: `HEAD` is the main checkout's)
+   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh --plan ./plans/<KEY>.plan.md <TARGET_BRANCH> <BRANCH> "<issue_type>" "<labels_csv>"` (the branch, never `HEAD`: `HEAD` is the main checkout's)
    → prints `council`, `security` or `solo` (council when many files/lines changed, a sensitive path is
-   touched, or the ticket is Epic/Story/large; security when a line the diff adds matches `REVIEW_SECURITY_CONTENT`).
-   A non-zero exit, or any other output, means `council`. Run `/asdlc:review-pr <BRANCH> <TARGET_BRANCH> --id <ID> --contract plans/<KEY>/context.md --tree <WT>`,
+   touched, the ticket is Epic/Story/large, or a sensitive topic word is in a line the diff adds or removes or in the
+   plan's `Topics:` line; security when a line the diff adds matches `REVIEW_SECURITY_CONTENT`) and, on stderr,
+   `review-mode: <mode> — <reason>`. A non-zero exit, or any other output, means `council`. Report
+   `Depth: <mode> — <reason>` in the run report (the reason from that stderr line; it names a word and a place, never line text). Run `/asdlc:review-pr <BRANCH> <TARGET_BRANCH> --id <ID> --contract plans/<KEY>/context.md --tree <WT>`,
    always appending exactly one depth flag: ` --solo` when the mode is `solo`, ` --security` when it is `security`,
    ` --council` when it is `council` or anything else. Never run review-pr without a depth flag: its automatic
    depth would run `review-mode.sh` again without the ticket's type and labels. (`--id` names the report `plans/pr-review-<ID>.md`.)

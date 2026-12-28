@@ -4,6 +4,35 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.21.0] - 2026-12-28
+
+Review depth now looks at topics: a sensitive word in a diff or in the plan's Risk line gets the council review, and the reason says which word and where.
+
+### Added
+
+- **A built-in topic list** (`access,permission,payment,billing,pii,secret,migration`; `auth` is left out on purpose: on 30 merged PRs every `auth` hit was a framework user-model label, and real auth changes are caught by the path and content rules) in `jira/scripts/lib.sh`, merged with `SENSITIVE_TOPICS` by `asdlc_topics`, which is the only reader of both. `jira-setup.sh check` prints the merged list (`topics: …`) and fails on a bad word.
+- **`impact-core.sh --topic-hits <csv> <file>`**: prints `<line>\t<topic>` for each line with a hit. It is the one matcher.
+- **A topic rule in `review-mode.sh`**: council on a topic in an added or removed line (outside tests and docs) or in the plan's Topics line, with the reason `topic "<word>" in <path>:<line>`. `--plan <plan>` (before the refs; `plans/…` or `./plans/…`) reads the Topics line.
+- **`ishint` in `plan-lib.sh`**: the one rule for placeholder lines (a single `<…>`, or `Key: <…>`). The plan template gets a `Topics:` line under Risk; planner rule 14 fills it, critic check 13 checks it, and `plan-state.sh validate` warns when it is missing.
+- jira-run reports `Depth: <mode> — <reason>`.
+
+### Changed
+
+- **Impact marks match identifier parts and plurals** (`user_<word>`, `<Word>Service`, `payments`) through the same matcher, not whole words only.
+- **`SENSITIVE_TOPICS` adds to the built-ins**; the template value is now empty. A topic is a single word of letters.
+- **`review-mode.sh` reads a deleted file's lines**, runs the topic rule even with an empty `REVIEW_SECURITY_CONTENT`, and fails closed (`council`) on a matcher failure, a bad topic word or an unreadable plan.
+- jira-run passes `--plan ./plans/<KEY>.plan.md`; `/asdlc:review-pr`'s automatic depth never runs the council, and a topic hit gives `security`. Because the built-in words now match inside names and plurals, more automatic reviews come out `security` than before.
+- **The hint rule is one `<…>` pair** (`^<[^<>]*>$`), so `<a> and <b>` is content. **One Topics reader** (`plan_topics_value` in `plan-lib.sh`) serves `validate` and `review-mode.sh`: the key is read in any case, only the template's own placeholder is unfilled, and any other value (`<payment, voucher>` included) has one outer `<>` stripped and is scanned. Planner rule 14 and critic check 13 show the words without brackets and say the line lists only the topics the change itself edits.
+- **`review-mode.sh` reads at most 20 MB of diff**; a larger one is `council` ("diff too large to scan").
+- `asdlc_topics` reads words in the C locale.
+
+### Upgrading
+
+- Plans approved before 1.21.0 have no Topics line and stay runnable (validate only warns).
+- The stricter hint rule reads only a single `<…>` as a placeholder. A plan drafted from an older template that still holds a nested placeholder line such as `- <As a <user type>, …>` now counts that line as content, so an unfilled section can pass the empty-section check: fill or delete such lines before approving.
+- More PRs may get the council. A project whose `SENSITIVE_TOPICS` has a word that is not a single word of letters gets the council on every review until it is fixed; `jira-setup.sh check` names the word.
+- `impact.md`'s header lists the built-in topics, and more lines carry `[topic: …]`. Ovo 0.2.0 ships the shared matcher.
+
 ## [1.20.1] - 2026-12-24
 
 Follow-ups from the 1.20.0 review: the strict ticket check is driven by one decision table, the questions tag can no longer be forged by a plain comment, and stale moves back to To Do stay dropped.

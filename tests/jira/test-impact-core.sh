@@ -46,4 +46,39 @@ for mode in grep rg; do
   assert_not_contains "$M" "API_SECRET=abc" "no secret value quoted"
 done
 
+# --topic-hits: the one topic matcher (identifier parts, case-insensitive). Prints "<line>\t<word>"
+# and nothing else; read-only.
+th() { run "$L" --topic-hits "$@"; }
+t "topic-hits: whole words, identifier parts, plurals and case all match"
+sandbox
+printf '%s\n' 'let user_voucher = 1' 'VoucherService()' 'vouchers' 'voucher-id' 'VOUCHER' 'x.voucher.y' > hits.txt
+th voucher hits.txt
+assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "$(printf '1\tvoucher\n2\tvoucher\n3\tvoucher\n4\tvoucher\n5\tvoucher\n6\tvoucher')" "every shape hits, one line each"
+assert_eq "$ERR" "" "stderr"
+t "topic-hits: a topic inside a longer word is no hit"
+printf '%s\n' 'prevoucher' 'voucherx' 'vouche' 'a voucher_ b' > miss.txt
+th voucher miss.txt
+assert_eq "$OUT" "$(printf '4\tvoucher')" "only the last line (a word with a separator) hits"
+t "topic-hits: acronyms, digits and multi-part words"
+printf '%s\n' 'getPII(x)' 'OAuthClient' 'oauth_client' 'OAuth2' 'HTTPAuth' 'a_b' > parts.txt
+th pii,oauth parts.txt; assert_eq "$OUT" "$(printf '1\tpii\n2\toauth\n3\toauth\n4\toauth')" "getPII hits pii; OAuthClient and oauth_client hit oauth; OAuth2 hits oauth"
+th auth parts.txt; assert_eq "$OUT" "$(printf '2\tauth\n4\tauth\n5\tauth')" "OAuthClient, OAuth2 and HTTPAuth hit auth (a capital run splits before its last capital); oauth_client does not"
+t "topic-hits: the first word in list order, topics given with spaces and in any case"
+printf 'payment and voucher\n' > two.txt
+th "Voucher, payment" two.txt; assert_eq "$OUT" "$(printf '1\tVoucher')" "first in list order, as given"
+t "topic-hits: NUL, non-UTF-8, CRLF and an empty file"
+printf 'a\0voucher\nb\377 user_voucher\r\nplain\n' > odd.txt
+th voucher odd.txt; assert_eq "$CODE" "0" "exit"; assert_eq "$OUT" "$(printf '1\tvoucher\n2\tvoucher')" "NUL and CRLF lines"
+: > empty.txt; th voucher empty.txt; assert_eq "$CODE" "0" "empty: exit"; assert_eq "$OUT" "" "empty: no output"
+t "topic-hits: a line's text is never printed"
+printf 'user_voucher FAKE-TOKEN-0000-not-real\n' > secret.txt
+th voucher secret.txt; assert_not_contains "$OUT$ERR" "FAKE-TOKEN" "no line text"
+t "topic-hits: bad usage, a bad word, a missing or symlinked file are exit 2 with nothing on stdout"
+ln -s hits.txt link.txt
+for args in "voucher" "voucher hits.txt extra" "v0ucher hits.txt" "two\ words hits.txt" "a hits.txt" "voucher missing.txt" "voucher link.txt" "voucher ." ",, hits.txt" "x_y hits.txt"; do
+  eval "th $args"; assert_eq "$CODE" "2" "exit for: $args"; assert_eq "$OUT" "" "stdout for: $args"
+done
+th "" hits.txt; assert_eq "$CODE" "2" "an empty list"
+
 finish

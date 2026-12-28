@@ -52,11 +52,14 @@ tpl_out="$dir/plan-template.md"
 [ -f "$tpl_src" ] || { echo "impact-scan.sh: plan template $tpl_src not found (broken plugin install?)" >&2; exit 2; }
 [ -f "$terms_file" ] || { echo "impact-scan.sh: $terms_file not found (the planner writes it first)" >&2; exit 2; }
 
+# The built-in topics plus the project's own; a bad project word is warned about and left out, and never
+# stops the scan.
+topics="$(asdlc_topics)" || true
 present() { if [ -f "$1" ]; then echo present; else echo missing; fi; }
 core=("$HERE/scripts/impact-core.sh" --prog impact-scan.sh --id "$id" --terms "$terms_file" --out "$out" --top "$top"
   --hint "an unreadable file or directory? add it to IMPACT_EXCLUDE, keeping the defaults"
   --label also=IMPACT_EXTRA_PATHS --label sensitive-paths=REVIEW_COUNCIL_PATHS --label sensitive-words=SENSITIVE_TOPICS
-  --sensitive-paths "$REVIEW_COUNCIL_PATHS" --sensitive-words "$SENSITIVE_TOPICS"
+  --sensitive-paths "$REVIEW_COUNCIL_PATHS" --sensitive-words "$topics"
   --header-line "$(printf 'Access rules: %s (%s) | Known traps: %s (%s)' \
     "$ACCESS_RULES_PATH" "$(present "$top/$ACCESS_RULES_PATH")" "$KNOWN_TRAPS_PATH" "$(present "$top/$KNOWN_TRAPS_PATH")")")
 for x in $ALWAYS_EXCLUDE; do core+=(--always-exclude "$x"); done

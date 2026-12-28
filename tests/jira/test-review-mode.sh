@@ -174,9 +174,9 @@ repo; commit_file app.py "$(printf 'jwt.a()\njwt.b()\njwt.c()\njwt.d()\njwt.e()'
 run "$S/review-mode.sh"; mode_is security "5 hits"
 assert_contains "$ERR" "5 added line(s) match REVIEW_SECURITY_CONTENT: app.py:1 [jwt.], app.py:2 [jwt.], app.py:3 [jwt.]"
 assert_not_contains "$ERR" "app.py:4" "fourth hit"
-repo; commit_file app.py '    resp.set_cookie("sid", "FAKE-SECRET-0000-not-real")'
-run "$S/review-mode.sh"; mode_is security "fake secret"
-assert_contains "$ERR" "app.py:1 [.set_cookie(]"; assert_not_contains "$ERR" "FAKE-SECRET" "the rest of the line"
+repo; commit_file app.py '    resp.set_cookie("sid", "FAKE-TOKEN-0000-not-real")'
+run "$S/review-mode.sh"; mode_is security "fake token"
+assert_contains "$ERR" "app.py:1 [.set_cookie(]"; assert_not_contains "$ERR" "FAKE-TOKEN" "the rest of the line"
 repo 'REVIEW_SECURITY_CONTENT=zz[a-z]*'; commit_file app.py "zz$(printf 'a%.0s' $(seq 1 60)) tail"
 run "$S/review-mode.sh"; mode_is security "long match"
 assert_contains "$ERR" "app.py:1 [zz$(printf 'a%.0s' $(seq 1 38))]" "cut at 40 bytes"
@@ -305,5 +305,120 @@ t "the default pattern is portable: bracket classes, never \\b, \\< or \\|"
 repo; pat="$("$S/jira-conf.sh" REVIEW_SECURITY_CONTENT)"
 assert_contains "$pat" '(^|[^[:alnum:]_])(set_cookie|'
 for bad in '\b' '\<' '\>' '\|'; do assert_not_contains "$pat" "$bad" "default pattern"; done
+
+# --- The topic rule: sensitive words in added or removed lines, or in the plan's Topics line ---
+topic_is() {  # <what> <exact stderr>: council from the topic rule
+  assert_eq "$CODE/$OUT" "0/council" "$1"; assert_eq "$ERR" "$2" "$1: reason"
+}
+
+t "topic: a project word in an added line -> council, naming the word and path:line, never the line"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app/views.py 'user_voucher = x'
+run "$S/review-mode.sh"; topic_is "user_voucher" 'review-mode: council — topic "voucher" in app/views.py:1'
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app/views.py "$(printf 'a = 1\nclass VoucherService: pass')"
+run "$S/review-mode.sh"; topic_is "VoucherService" 'review-mode: council — topic "voucher" in app/views.py:2'
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app/views.py 'prevoucher = 1; voucherx = 2'
+run "$S/review-mode.sh"; mode_is solo "prevoucher and voucherx are not the word"
+
+t "topic: a built-in word needs no config"
+repo; commit_file app/views.py 'payment_status = 1'
+run "$S/review-mode.sh"; topic_is "payment_status" 'review-mode: council — topic "payment" in app/views.py:1'
+
+t "topic: a removed line, and a deleted file, are read (old path, old line)"
+repo 'SENSITIVE_TOPICS=voucher'; git checkout -q main; commit_file app/a.py "$(printf 'x = 1\nvoucher_check()\ny = 2')"
+commit_file app/guard.py 'if voucher: deny()'; git checkout -q feature; git merge -q main
+printf 'x = 1\nok()\ny = 2\n' > app/a.py; git add -A; git commit -qm rm
+run "$S/review-mode.sh" main; topic_is "removed line" 'review-mode: council — topic "voucher" in app/a.py:2 (removed)'
+repo 'SENSITIVE_TOPICS=voucher'; git checkout -q main; commit_file app/guard.py 'if voucher: deny()'; git checkout -q feature; git merge -q main
+git rm -q app/guard.py; git commit -qm del
+run "$S/review-mode.sh" main; topic_is "deleted file" 'review-mode: council — topic "voucher" in app/guard.py:1 (removed)'
+
+t "topic: tests and docs are not scanned"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file tests/test_a.py 'voucher = 1'; commit_file README.md 'the voucher flow'
+run "$S/review-mode.sh"; mode_is solo "only tests and docs"
+
+t "topic: the council rules come first; a topic beats a content hit"
+repo 'SENSITIVE_TOPICS=voucher'; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do commit_file "m$i.py" "voucher = $i"; done
+run "$S/review-mode.sh"; assert_eq "$ERR" "review-mode: council — 12 files changed (>= 10)" "files reason, unchanged"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app.py 'resp.set_cookie(user_voucher)'
+run "$S/review-mode.sh"; topic_is "topic and content" 'review-mode: council — topic "voucher" in app.py:1'
+
+t "topic: it runs with an empty REVIEW_SECURITY_CONTENT; no hit keeps the solo reason"
+repo 'SENSITIVE_TOPICS=voucher' 'REVIEW_SECURITY_CONTENT='; commit_file app.py 'voucher = 1'
+run "$S/review-mode.sh"; topic_is "empty content regex" 'review-mode: council — topic "voucher" in app.py:1'
+repo 'SENSITIVE_TOPICS=voucher' 'REVIEW_SECURITY_CONTENT='; commit_file app.py 'x = 1'
+run "$S/review-mode.sh"; mode_is solo "no hit"; assert_eq "$ERR" "review-mode: solo — 1 files / 1 lines — within thresholds" "solo reason byte-identical"
+
+t "topic: --cap security; 3 hits named then (+n more); a long path cut; no line text on stderr"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app.py 'voucher = 1'
+run "$S/review-mode.sh" --cap security; assert_eq "$CODE/$OUT" "0/security" "capped"
+assert_eq "$ERR" 'review-mode: security — (capped from council: topic "voucher" in app.py:1)' "capped reason"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app.py "$(printf 'voucher=1\nvoucher=2\nvoucher=3\nvoucher=4\nvoucher=5')"
+run "$S/review-mode.sh"
+assert_eq "$ERR" 'review-mode: council — topic "voucher" in app.py:1; topic "voucher" in app.py:2; topic "voucher" in app.py:3 (+2 more)' "3 and (+2 more)"
+long="$(printf 'd%.0s' $(seq 1 99))/$(printf 'f%.0s' $(seq 1 97)).py"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file "$long" 'voucher = 1'
+run "$S/review-mode.sh"; assert_contains "$ERR" "in $(printf 'd%.0s' $(seq 1 77))...:1" "path cut to 80"; assert_not_contains "$ERR" "fffff" "rest of the path"
+repo 'SENSITIVE_TOPICS=voucher'; printf 'voucher \033[31m \377 \000 FAKE-TOKEN-0000\n' > app.py; git add -A; git commit -qm esc
+run "$S/review-mode.sh"; topic_is "odd bytes" 'review-mode: council — topic "voucher" in app.py:1'
+assert_not_contains "$ERR" "FAKE-TOKEN" "no line text"
+
+t "topic: a diff over the byte cap is council (capped: security), whatever git's pipe status; a diff under it is read"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file big.dat "$(awk 'BEGIN { for (i = 0; i < 100; i++) print "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }')"
+ASDLC_DIFF_CAP_BYTES=5000 run "$S/review-mode.sh"; assert_eq "$CODE/$OUT" "0/council" "over the cap"
+assert_eq "$ERR" "review-mode: council — diff too large to scan (> 5000 bytes)" "over the cap: reason"
+ASDLC_DIFF_CAP_BYTES=5000 run "$S/review-mode.sh" --cap security; assert_eq "$CODE/$OUT" "0/security" "over the cap, capped"
+ASDLC_DIFF_CAP_BYTES=50000 run "$S/review-mode.sh"; mode_is solo "under the cap"
+ASDLC_DIFF_CAP_BYTES=999999999 run "$S/review-mode.sh"; mode_is solo "a cap above 20 MB is ignored"
+
+t "topic: a bad project word is council (named); capped it is security"
+repo 'SENSITIVE_TOPICS=v0ucher'; commit_file app.py 'x = 1'
+run "$S/review-mode.sh"; topic_is "bad word" "review-mode: council — SENSITIVE_TOPICS: 'v0ucher' is not a single word of letters"
+run "$S/review-mode.sh" --cap security; assert_eq "$CODE/$OUT" "0/security" "bad word, capped"
+
+t "topic: a matcher that is missing, fails or prints oddly is council, never solo"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app.py 'x = 1'
+FP="$SB/fp"; cp -RP "$ROOT/plugins/asdlc" "$FP"; rm "$FP/scripts/impact-core.sh"
+run "$FP/jira/scripts/review-mode.sh"; assert_eq "$CODE/$OUT" "0/council" "link removed"
+assert_eq "$ERR" "review-mode: council — topic check failed" "link removed: reason"
+printf '#!/bin/sh\nexit 3\n' > "$FP/scripts/impact-core.sh"; chmod +x "$FP/scripts/impact-core.sh"
+run "$FP/jira/scripts/review-mode.sh"; assert_eq "$CODE/$OUT" "0/council" "exit 3"; assert_contains "$ERR" "topic check failed"
+printf '#!/bin/sh\necho "1 voucher"\n' > "$FP/scripts/impact-core.sh"
+run "$FP/jira/scripts/review-mode.sh"; assert_eq "$CODE/$OUT" "0/council" "malformed output"; assert_contains "$ERR" "topic check failed"
+printf '#!/bin/sh\nexit 0\n' > "$FP/scripts/impact-core.sh"
+run "$FP/jira/scripts/review-mode.sh"; assert_eq "$CODE/$OUT" "0/solo" "a matcher that finds nothing is no hit"
+
+t "topic: --plan reads the approved Topics line, both path forms"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file app.py 'x = 1'; mkdir -p plans
+printf '# P\n\n## Risk\nTopics: voucher\n\n<!-- asdlc:progress -->\n' > plans/PROJ-1.plan.md
+for pp in ./plans/PROJ-1.plan.md plans/PROJ-1.plan.md; do
+  run "$S/review-mode.sh" --plan "$pp"; topic_is "plan $pp" "review-mode: council — topic \"voucher\" in the plan's Topics line"
+done
+run "$S/review-mode.sh" --plan=plans/PROJ-1.plan.md main; assert_eq "$OUT" "council" "--plan=..."
+printf '# P\n\n## Risk\nTopics: none\n\n<!-- asdlc:progress -->\n## Risk\nTopics: voucher\n' > plans/PROJ-2.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-2.plan.md; mode_is solo "below the progress line"
+printf '# P\n\n## Risk\nsome text\n' > plans/PROJ-3.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-3.plan.md; mode_is solo "no Topics line"
+printf '# P\n\n## Risk\nTopics: <the topics, or none>\n' > plans/PROJ-4.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-4.plan.md; mode_is solo "a bracketed Topics line is scanned; no topic word in it: solo"
+for v in 'Topics: <payment, auth>' 'Topics: <voucher>, <pii>' '- Topics: <voucher> and <pii>' 'topics: voucher' '- TOPICS: <voucher>'; do
+  printf '# P\n\n## Risk\n%s\n' "$v" > plans/PROJ-6.plan.md
+  run "$S/review-mode.sh" --plan plans/PROJ-6.plan.md
+  assert_eq "$CODE/$OUT" "0/council" "filled Topics line: $v"; assert_contains "$ERR" "in the plan's Topics line" "reason: $v"
+done
+printf '# P\n\n## Risk\nTopics: <the sensitive topics this change itself edits, or "none">\n' > plans/PROJ-7.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-7.plan.md; mode_is solo "the template's own placeholder"
+printf '# P\n\n## Goal\nTopics: voucher\n' > plans/PROJ-5.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-5.plan.md; mode_is solo "Topics outside Risk"
+ln -s PROJ-1.plan.md plans/link.plan.md
+for pp in plans/link.plan.md ../x.plan.md /abs/plans/x.plan.md plans/missing.plan.md; do
+  run "$S/review-mode.sh" --plan "$pp"; assert_eq "$CODE/$OUT" "0/council" "plan $pp"; assert_contains "$ERR" "not readable"
+done
+
+t "--plan: misuse is refused (exit 2), nothing on stdout"
+repo; commit_file a.py
+run "$S/review-mode.sh" main HEAD --plan plans/PROJ-1.plan.md; assert_eq "$CODE/$OUT" "2/" "after the refs"
+run "$S/review-mode.sh" --plan a.plan.md --plan b.plan.md; assert_eq "$CODE/$OUT" "2/" "twice"
+run "$S/review-mode.sh" --plan ""; assert_eq "$CODE/$OUT" "2/" "empty"
+run "$S/review-mode.sh" --plan; assert_eq "$CODE/$OUT" "2/" "no value"
 
 finish

@@ -248,7 +248,7 @@ Check the result (works in all three shells):
 cat .asdlc/jira.conf
 ```
 
-The statuses (`STATUS_*`), `SENSITIVE_TOPICS` and the review council thresholds (`REVIEW_COUNCIL_FILES`, `REVIEW_COUNCIL_LINES`, `REVIEW_COUNCIL_PATHS`) can be edited there later. Tokens never go in this file: they stay in your shell. The [Jira leg guide](../plugins/asdlc/jira/README.md) covers every setting.
+The statuses (`STATUS_*`), `SENSITIVE_TOPICS` (your own words, added to the plugin's built-in list of topics that force a council review) and the review council thresholds (`REVIEW_COUNCIL_FILES`, `REVIEW_COUNCIL_LINES`, `REVIEW_COUNCIL_PATHS`) can be edited there later. Tokens never go in this file: they stay in your shell. The [Jira leg guide](../plugins/asdlc/jira/README.md) covers every setting.
 
 ## Troubleshooting
 

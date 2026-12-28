@@ -201,6 +201,10 @@ do_check() {
   else
     warn "no test settings read .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT: each build uses the project's usual test database and port (recipes: the Jira guide, Per-run test settings)"
   fi
+  # Sensitive topics: the built-ins plus SENSITIVE_TOPICS (asdlc_topics is the only reader of both).
+  local topics
+  if why="$(asdlc_topics 2>&1 >/dev/null)"; then topics="$(asdlc_topics 2>/dev/null)"; ok "topics: $topics"
+  else fail "$(printf '%s' "$why" | head -n 1 | tr -cd '[:print:]' | cut -c1-200): every review is council until it is fixed"; fi
   do_check_templates
   do_check_worktrees
   # Where the tokens would go: refuse before any call. The checks exit on a bad
