@@ -399,7 +399,7 @@ run "$S/review-mode.sh" --plan plans/PROJ-2.plan.md; mode_is solo "below the pro
 printf '# P\n\n## Risk\nsome text\n' > plans/PROJ-3.plan.md
 run "$S/review-mode.sh" --plan plans/PROJ-3.plan.md; mode_is solo "no Topics line"
 printf '# P\n\n## Risk\nTopics: <the topics, or none>\n' > plans/PROJ-4.plan.md
-run "$S/review-mode.sh" --plan plans/PROJ-4.plan.md; mode_is solo "a hint Topics line"
+run "$S/review-mode.sh" --plan plans/PROJ-4.plan.md; mode_is solo "a bracketed Topics line is scanned; no topic word in it: solo"
 for v in 'Topics: <payment, auth>' 'Topics: <voucher>, <pii>' '- Topics: <voucher> and <pii>' 'topics: voucher' '- TOPICS: <voucher>'; do
   printf '# P\n\n## Risk\n%s\n' "$v" > plans/PROJ-6.plan.md
   run "$S/review-mode.sh" --plan plans/PROJ-6.plan.md
