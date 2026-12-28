@@ -11,7 +11,13 @@ The planner and the plan critic now act on two per-project files, the access rul
 ### Added
 
 - **Three impact.md header lines.** `Known traps matched:` and `Access rules matched:` list the entries that share a term with the change, or a sensitive topic that both the entry and a term name (the term `badge_level` meets `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`). At most 20 are listed, then `(+<n> more)`. `Access topics:` lists the topics that count as access: `access`, `permission` and your `SENSITIVE_TOPICS` words. `asdlc_topics project` prints only the project's words. A missing file, a refused path or a failed match is said in the line, and the scan still finishes.
-- **Four validate warnings**, warn only (a plan never becomes INVALID): a matched known trap or access-rules entry that Context used does not cite; a plan whose Topics names an access topic with no access-rules entry cited and no `access rules missing for <thing>` open question; a task that changes a file where an access check lives while no task updates the access-rules file. They run only for a plan whose impact.md has the new lines, and read only impact.md's header.
+- **Four validate warnings**, warn only (a plan never becomes INVALID):
+  - W1: a known trap that matches the change's terms is not cited in Context used.
+  - W2: an access-rules entry that matches the change's terms is not cited in Context used.
+  - W3: the plan's Topics names an access topic, no access-rules entry is cited, and no `access rules missing for <thing>` open question is there.
+  - W4: a task changes a file where an access check lives, while no task updates the access-rules file.
+
+  They run only for a plan whose impact.md has the new lines. They read impact.md's header for the gate and the topic words, and recompute the match from `terms.txt`, the config and the two docs files.
 - **Planner rules 16 and 17 and plan-critic check 15:** cite each known trap that applies and follow its Rule; cite the access-rules entry for each protected thing a change touches, or ask `access rules missing for <thing>`; a plan that changes an access rule updates its entry.
 - **`jira-setup.sh check` counts the entries** of both files and warns about a missing or empty field, a bad heading or date, and a repeated heading or id.
 - `learn-lib.sh`, the one library for the path rule, the entry parsers and the match.
@@ -25,7 +31,7 @@ The planner and the plan critic now act on two per-project files, the access rul
 ### Upgrading
 
 - Plans scanned before 1.23.0 add no warning. Re-run the impact scan (`--reset`) to get the new lines.
-- A config value for either path that is not a plain relative `.md` path (no `..`, no symbolic link, not under `.git`, `.worktrees`, `plans`, `prds`, `.asdlc` or `.claude`, not `CLAUDE.md`, and the two different) is now refused: `jira-setup.sh` fails, the scan shows `(refused)`, and the default is not used in its place.
+- A config value for either path that is not a plain relative `.md` path (no `..`, no symbolic link, not under `.worktrees`, `plans`, `prds`, `.asdlc` or `.github`, with no `.git` or `.claude` part at any depth, not named `CLAUDE.md` or `AGENTS.md` at any depth, and the two different) is now refused: `jira-setup.sh` fails, the scan shows `(refused)`, and the default is not used in its place.
 - Both files ship empty. The planner cites nothing until a human fills them.
 
 ## [1.22.2] - 2026-12-28
