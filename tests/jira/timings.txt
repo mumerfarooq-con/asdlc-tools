@@ -12,13 +12,16 @@
 165 test-must-still-work.sh
 155 test-review-mode.sh
 150 test-slices.sh
-129 test-ticket-check-run.sh
 129 test-mcp-capture.sh
+129 test-ticket-check-run.sh
 122 test-ticket-check-strict.sh
 119 test-gc.sh
 114 test-test-env-tree.sh
 101 test-jira-writes.sh
 99 test-setup.sh
+96 test-test-env-write.sh
+86 test-test-env-port.sh
+82 test-ticket-check-resume.sh
 68 test-run-state.sh
 67 test-hygiene.sh
 63 test-pr-description.sh
