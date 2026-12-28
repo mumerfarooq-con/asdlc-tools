@@ -6,6 +6,9 @@
 #   ticket-check.sh run <KEY>        one verdict line (below)
 #   ticket-check.sh sections <KEY>   one "<canonical name|other|Preamble> filled|empty" line per section,
 #                                    then "missing: <names>|none" (for setup and the eval); read-only
+#   ticket-check.sh examples <KEY>   "EXAMPLES <n>": how many examples the ticket lists (ticket_examples_count in
+#                                    ticket-lib.sh: the list items of its Examples or Acceptance criteria section,
+#                                    1 for a paragraph, 0 for none; a bug has none); a count only, read-only
 #   ticket-check.sh pending          one "<KEY> :todo" line per ticket whose move back to STATUS_TODO is not done
 #                                    (a cleared or answered ticket whose move failed) and whose plan is still
 #                                    before the build: no plan yet, or PENDING, RUNNABLE or STALE per plan-state.sh
@@ -75,7 +78,7 @@
 # and counts. Never a heading the reporter typed and never section text. Nothing is fetched or written to
 # Jira: the check reads what jira-context.sh fetch saved, REST or MCP (fetch.json names which).
 # Run it from the main checkout; from a plan worktree it works in the main checkout.
-# Exit codes: 0 a verdict (or the sections list, or pending/moved output) was printed; 2 refused, nothing
+# Exit codes: 0 a verdict (or the sections list, the examples count, or pending/moved output) was printed; 2 refused, nothing
 # printed on stdout (a bad key, no plans/<KEY>/raw/, a symbolic link, an unknown source, malformed saved
 # data, a bad override ticket template in .asdlc/ticket-templates/, TICKET_CHECK_MODE not strict or warn,
 # an unknown subcommand, a stub that plan-state.sh refused to write, or run from a plan worktree whose main
@@ -101,11 +104,11 @@ cleanup() {
 trap cleanup EXIT
 
 die2() { echo "ticket-check: $*" >&2; DONE=1; exit 2; }
-usage() { die2 "usage: ticket-check.sh run <KEY> | sections <KEY> | pending | moved <KEY> <:todo|:needs-info>"; }
+usage() { die2 "usage: ticket-check.sh run <KEY> | sections <KEY> | examples <KEY> | pending | moved <KEY> <:todo|:needs-info>"; }
 
 SUB="${1:-}"; KEY=""; TARGET=""
 case "$SUB" in
-  run|sections) [ $# -eq 2 ] || usage; KEY="$2" ;;
+  run|sections|examples) [ $# -eq 2 ] || usage; KEY="$2" ;;
   pending)      [ $# -eq 1 ] || usage ;;
   moved)        [ $# -eq 3 ] || usage; KEY="$2"; TARGET="$3" ;;
   *)            usage ;;
@@ -466,5 +469,8 @@ EOF2
     jq -r '.sections[] | "\(if .canonical != null then .canonical elif .known then "Preamble" else "other" end) \(if .empty then "empty" else "filled" end)"' "$D/ticket.json" |
       tr -d '\000-\011\013-\037'
     echo "missing: $([ "$N" -eq 0 ] && echo none || echo "$NAMES")" ;;
+  examples)
+    EXN="$(ticket_examples_count "$ISSUE" "$TFILE" "$MARKUP")" || die2 "could not count the examples of the description in $RAW (malformed data)"
+    echo "EXAMPLES $EXN" ;;
 esac
 DONE=1

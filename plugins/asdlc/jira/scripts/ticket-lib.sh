@@ -327,3 +327,31 @@ ticket_parse() {  # <issue.json> <template.md> <out.json>
     rm -f "$tmp"; echo "ticket_parse: could not parse $issue" >&2; return 1
   fi
 }
+
+# The number of examples a ticket lists, as ticket_parse reads it: in the "Examples" section (or its "Acceptance
+# criteria" alias, one section) the top-level list items that are not hint lines of the template (a wiki "*", "#" or
+# "-", a Markdown "-", "*", "+", "<n>." or "<n>)", after at most one space; a nested item does not count); with no list,
+# 1 when the section holds any other non-hint text, else 0. A template with no such section (a bug) counts 0.
+# Prints the number; never ticket text. Returns 2 for unreadable input, 1 when jq failed.
+ticket_examples_count() {  # <issue.json> <template.md> <wiki|md>
+  local issue="$1" tmpl="$2" src="$3" kind spec bold ns
+  [ -f "$issue" ] && [ -f "$tmpl" ] || { echo "ticket_examples_count: unreadable input" >&2; return 2; }
+  case "$src" in wiki|md) ;; *) echo "ticket_examples_count: unknown markup '$src' (wiki or md)" >&2; return 2 ;; esac
+  kind="$(ticket_kind_of "$issue")" || { echo "ticket_examples_count: $issue is not valid JSON" >&2; return 2; }
+  spec="$(ticket_spec "$kind")" || return 2
+  bold=true; [ "${TICKET_BOLD_HEADINGS:-1}" != 0 ] || bold=false
+  ns="$(jq -r '.fields.description | if . == null or type == "string" then "false" else "true" end' "$issue")" || return 2
+  jq -n --rawfile tmpl "$tmpl" --arg kind "$kind" --argjson spec "$spec" --arg src "$src" --argjson bold "$bold" --argjson nonstring "$ns" \
+      --slurpfile issue "$issue" \
+      "$TICKET_JQ_DEFS"'
+      def topitem($src): if $src == "wiki" then test("^ ?[-*#]\\s+\\S") else test("^ ?([-*+]|[0-9]+[.)])\\s+\\S") end;
+      ($issue[0].fields.description | if type == "string" then . else "" end) as $desc
+      | tmpl_model($tmpl; $spec) as $m
+      | parse_sections($desc; $m; $bold; $src) as $secs
+      | ([$secs[] | select(.n == "examples")] | .[0]) as $e
+      | if $e == null then 0 else
+          ([$e.bl[] | select((. | trim) != "") | select(ishint($e.hs) | not)]) as $c
+          | ([$c[] | select(topitem($src))] | length) as $li
+          | if $li > 0 then $li elif ($c | length) > 0 then 1 else 0 end
+        end' 2>/dev/null || { echo "ticket_examples_count: could not parse $issue" >&2; return 1; }
+}
