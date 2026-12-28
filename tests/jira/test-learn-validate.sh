@@ -153,6 +153,9 @@ assert_not_contains "$ERR" "where the access check" "inside brackets"
 CHG="downloads/permissions.py"; plan; v; assert_contains "$ERR" "$W4" "W4"
 CHG="downloads/permissions.py, then x"; plan; v; assert_contains "$ERR" "$W4" "W4 after a comma"
 CHG="downloads/permissions.py:can_download_hd"; plan; v; assert_contains "$ERR" "$W4" "W4 for a path:function token"
+CHG="Edit downloads/permissions.py."; plan; v; assert_contains "$ERR" "$W4" "W4 for a check file at the end of a sentence"
+CHG="Edit downloads/permissions.py and update docs/access-rules.md."; plan; v; assert_not_contains "$ERR" "where the access check" "silent for the rules file at the end of a sentence"
+CHG="Edit downloads/permissions.py. Then docs/access-rules.md,"; plan; v; assert_not_contains "$ERR" "where the access check" "silent for the rules file before a comma"
 unset CHG
 
 t "W4 is an exact token: .pyc, a longer path and a prefix do not fire it"

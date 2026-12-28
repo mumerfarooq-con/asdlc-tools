@@ -792,6 +792,7 @@ EOT
         if (s ~ /^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+[0-9]/) { t = s; sub(/^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+/, "", t); match(t, /^[0-9]+/); task = substr(t, 1, RLENGTH) + 0 }
         gsub(/[^A-Za-z0-9._\/-]/, " ", s); nt = split(s, T, " ")
         for (i = 1; i <= nt; i++) {
+          sub(/[.,;:)]+$/, "", T[i]); if (T[i] == "") continue
           if (T[i] == ap) upd = 1
           if (task == 0) continue
           for (j = 1; j <= np; j++) {
