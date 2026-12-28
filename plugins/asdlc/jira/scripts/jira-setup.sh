@@ -105,12 +105,12 @@ docs_paths_check() {
   # rc 1: the access path is refused, and the traps path may be too; rc 2: only the traps path
   if [ "$rc" -eq 1 ]; then
     shown="$(printf '%s' "$ACCESS_RULES_PATH" | LC_ALL=C tr -cd '[:print:]' | cut -c1-60)"
-    fail "ACCESS_RULES_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .git, .worktrees, plans, prds, .asdlc or .claude, and with no symbolic link in it"
+    fail "ACCESS_RULES_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .worktrees, plans, prds, .asdlc or .github, with no .git or .claude part and no CLAUDE.md or AGENTS.md name, and with no symbolic link in it"
     learn_path_ok "$KNOWN_TRAPS_PATH" "$TOP" || rc=2
   fi
   if [ "$rc" -eq 2 ]; then
     shown="$(printf '%s' "$KNOWN_TRAPS_PATH" | LC_ALL=C tr -cd '[:print:]' | cut -c1-60)"
-    fail "KNOWN_TRAPS_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .git, .worktrees, plans, prds, .asdlc or .claude, and with no symbolic link in it"
+    fail "KNOWN_TRAPS_PATH '$shown' is refused: it must be a relative path of letters, digits, . _ - and /, ending in .md, not under .worktrees, plans, prds, .asdlc or .github, with no .git or .claude part and no CLAUDE.md or AGENTS.md name, and with no symbolic link in it"
   fi
   return 1
 }
@@ -123,7 +123,9 @@ do_docs() {
     if [ -f "$dst" ]; then echo "exists: ${pair#*:}"; continue; fi
     if [ -e "$dst" ]; then fail "${pair#*:} exists and is not a plain file"; return 1; fi
     mkdir -p "$(dirname "$dst")"
-    tmp="$dst.tmp.$$"; cp "$src" "$tmp" && mv "$tmp" "$dst"; echo "created: ${pair#*:}"
+    tmp="$(mktemp "$dst.XXXXXX" 2>/dev/null)" || { fail "cannot create ${pair#*:}"; return 1; }
+    cp "$src" "$tmp" && chmod 644 "$tmp" && mv "$tmp" "$dst" || { rm -f "$tmp"; fail "cannot create ${pair#*:}"; return 1; }
+    echo "created: ${pair#*:}"
   done
 }
 
