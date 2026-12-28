@@ -49,6 +49,7 @@
 
 ## Tests
 <Tests to add or run for the whole plan; they must cover every "Must still work" item.>
+- Example: <one per ticket example: user type does action, gets result>
 
 ## Risk
 Topics: <the sensitive topics this change itself edits, or "none">
