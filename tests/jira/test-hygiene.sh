@@ -2220,4 +2220,38 @@ echo 'x=2' > 'plugins/p/scripts/c(1)[2]+.sh'
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\nZ\n---\n2 test file(s), 0 failed/0' "the test naming c(1)[2]+.sh runs; c1.sh does not match it"
 
+t "run.sh keeps this machine's times: files not run keep theirs, a deleted file's line drops out"
+sandbox; mkdir -p tests/fake
+printf 'echo A\n' > tests/fake/test-a.sh; printf 'echo B\n' > tests/fake/test-b.sh
+printf '7 test-b.sh\n9 test-gone.sh\n' > .git/asdlc-test-times-fake
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake -j 1 a
+tm="$(<.git/asdlc-test-times-fake)"
+assert_contains "$tm" "test-a.sh" "the file run gets a time"
+assert_contains "$tm" "7 test-b.sh" "a file not run keeps its time"
+assert_not_contains "$tm" "test-gone.sh" "a deleted file's time drops out"
+
+t "every test-*.sh the runners pick up is a test (it calls finish); a shared part is named x-common.sh, never test-*"
+for f in "$ROOT"/tests/jira/test-*.sh "$ROOT"/tests/ovo/test-*.sh; do
+  grep -q '^finish' "$f" && ok || nok "${f#"$ROOT"/} never calls finish: a shared part named like a test file?"
+done
+
+t "run.sh --changed: a changed shared part next to the tests (x-common.sh) runs the test files that source it"
+sandbox; mkdir -p tests/fake
+printf 'v=1\n' > tests/fake/x-common.sh
+printf '. "$(dirname "$0")/x-common.sh"\necho U\n' > tests/fake/test-u.sh; printf 'echo V\n' > tests/fake/test-v.sh
+printf 'echo H\n' > tests/fake/test-hygiene.sh
+git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+echo 'v=2' > tests/fake/x-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "test-u (sources x-common.sh) and test-hygiene, not test-v"
+mkdir -p plugins/p/scripts tests/fake/fixtures/q; printf 'y=1\n' > plugins/p/scripts/only-in-common.sh
+printf 'v=1\nS9="$S/only-in-common.sh"\n' > tests/fake/x-common.sh; printf 'z=1\n' > tests/fake/fixtures/q/x-common.sh
+git add -A; git commit -qm more; git update-ref refs/remotes/origin/main HEAD
+echo 'y=2' > plugins/p/scripts/only-in-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "a script named only in x-common.sh selects the test files that source x-common.sh"
+git checkout -q plugins/p/scripts/only-in-common.sh; echo 'z=2' > tests/fake/fixtures/q/x-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/q/x-common.sh is a fixture of q, not the shared part"
+
 finish

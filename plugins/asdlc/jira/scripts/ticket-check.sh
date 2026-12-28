@@ -59,7 +59,7 @@
 # blocker counts, the saved verdict, the plan, the new human comments, the pending move and the fetched status to one
 # row (D_ID), and the row gives the stub action, the state patch, the verdict line and the NEXT lines. One builder
 # (tc_patch) writes every state patch. The README's strict re-run table names its rows by D_ID, and
-# test-ticket-check.sh checks that each of them is produced (TICKET_CHECK_TRACE=<file> appends the D_ID of a run).
+# test-ticket-check-*.sh check that each of them is produced (TICKET_CHECK_TRACE=<file> appends the D_ID of a run).
 # Warn mode (TICKET_CHECK_MODE=warn, the default): every gap goes to the planner, which turns it into an
 # open question (context.md's "Ticket check"). No needs-info stub, no Jira write.
 # Strict mode (a ticket that fails the template): incomplete tickets get a needs-info stub, and the questions

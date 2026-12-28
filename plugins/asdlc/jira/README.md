@@ -345,7 +345,7 @@ planned. The check itself only prints a verdict and `NEXT` lines; the orchestrat
 
 The re-run table (strict, a stub exists or not; the blocker check runs on every `PLAN` row and a block turns it into `BLOCKED`).
 `Row` is the row's name in `tc_decide`, the one table in `ticket-check.sh` that decides a run (stub, state, verdict and `NEXT`
-lines come from it); `test-ticket-check.sh` fails when a row listed here is produced by no test:
+lines come from it); the `test-ticket-check-*.sh` tests fail when a row listed here is produced by none of them:
 
 | Row | Now | Verdict | Writes | NEXT lines |
 |---|---|---|---|---|

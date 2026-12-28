@@ -8,7 +8,8 @@
 #   --changed   only the test files that cover what changed since `git merge-base HEAD origin/main`
 #               (commits, staged, unstaged and untracked files), plus test-hygiene.sh. A test file
 #               covers a file when it names it, or names a script that sources it (followed through).
-#               A change to the suite's helpers.sh selects every file.
+#               A change to the suite's helpers.sh selects every file; to another script next to the
+#               tests (a shared x-common.sh), the test files that name it.
 #   name-substring  only the test files whose name contains it.
 #
 # With -j above 1 the slowest files start first (this machine's last times, kept in the git dir, else
@@ -21,7 +22,7 @@
 # with ok or FAIL) is in <git dir>/asdlc-test-status-<suite>.
 set -u
 
-usage() { sed -n '5,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//'; }
 
 SUITE_DIR="$(cd "$(dirname "$0")" && pwd -P)" || exit 1
 JOBS=""; CHANGED=0; FILTER=""
@@ -77,6 +78,8 @@ changed_tests() {
       "tests/$SUITE/helpers.sh"|tests/jira/helpers.sh) all_tests=1 ;;
       "tests/$SUITE"/test-*.sh) [ -f "${p##*/}" ] && echo "${p##*/}" ;;
       "tests/$SUITE"/fixtures/*) p="${p#tests/"$SUITE"/fixtures/}"; add "${p%%/*}" ;;
+      "tests/$SUITE"/*/*) ;;
+      "tests/$SUITE"/*.sh) add "${p##*/}" ;;  # a shared part (x-common.sh): the test files that source it
       tests/*) ;;
       *) add "${p##*/}" ;;
     esac
@@ -87,7 +90,9 @@ changed_tests() {
           printf '(^|[^[:alnum:]_.-])(%s)($|[^[:alnum:]_-])' "$a"; }
   while [ -n "$new" ]; do
     set -- $new; new=""
-    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" 2>/dev/null); do add "${p##*/}"; done
+    # The suite's shared parts count too: a script named only in context-common.sh reaches every part.
+    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" 2>/dev/null
+               grep -lE "$(pat "$@")" ./*-common.sh 2>/dev/null); do add "${p##*/}"; done
   done
   set -- $names
   [ $# -gt 0 ] && [ ${#ALL[@]} -gt 0 ] && grep -lE "$(pat "$@")" "${ALL[@]}" 2>/dev/null
@@ -213,10 +218,12 @@ for f in ${SEL[@]+"${SEL[@]}"}; do
   if [ "$rc" != 0 ]; then failed=$((failed + 1)); [ "$JOBS" = 1 ] || echo "FAILED: $f"; fi
   [ -n "$secs" ] && echo "$secs $f" >> "$RUNDIR/times"
 done
-# This machine's times, for the next run's order (files not run this time keep theirs).
+# This machine's times, for the next run's order (files not run this time keep theirs; a file that no
+# longer exists drops out).
 if [ -s "$RUNDIR/times" ]; then
-  { awk -v mine="$TIMES" '{ n[$2] = 1; print }
-      END { while ((getline l < mine) > 0) if (split(l, a, " ") == 2 && !(a[2] in n)) print l }' "$RUNDIR/times" \
+  { awk -v mine="$TIMES" -v all=" ${ALL[*]} " '{ n[$2] = 1; print }
+      END { while ((getline l < mine) > 0)
+              if (split(l, a, " ") == 2 && !(a[2] in n) && index(all, " " a[2] " ")) print l }' "$RUNDIR/times" \
       > "$RUNDIR/times.new" && mv "$RUNDIR/times.new" "$TIMES"; } 2>/dev/null
 fi
 echo "finished: $ran test file(s), $failed failed" >> "$STATUS"
