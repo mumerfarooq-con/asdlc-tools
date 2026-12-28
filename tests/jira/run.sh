@@ -52,7 +52,8 @@ TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || TOP=""
 GDIR="$(git rev-parse --absolute-git-dir 2>/dev/null)" || GDIR=""
 COMMON=""; [ -n "$GDIR" ] && COMMON="$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)"
 # Outside a checkout: a private per-user dir, so another user on a shared host cannot hold the lock.
-[ -n "$GDIR" ] || { GDIR="${TMPDIR:-/tmp}/asdlc-test-$(id -u)"; (umask 077; mkdir -p "$GDIR") || exit 1; }
+[ -n "$GDIR" ] || { GDIR="${TMPDIR:-/tmp}/asdlc-test-$(id -u)"; (umask 077; mkdir -p "$GDIR") || exit 1
+  [ -O "$GDIR" ] && [ -w "$GDIR" ] || { echo "run.sh: $GDIR is not yours; remove it or run from a git checkout" >&2; exit 1; }; }
 [ -n "$COMMON" ] || COMMON="$GDIR"
 LOCK="$COMMON/asdlc-test.lock"
 STATUS="$GDIR/asdlc-test-status-$SUITE"

@@ -19,6 +19,7 @@ Faster tests, and a test suite that no longer depends on the developer's git set
 
 - **The tests used the developer's global git config**, so every sandbox commit was signed with their key and depended on their ssh-agent. The tests now use a test-only git config (no signing, no system config, no hooks, no auto gc) and, on macOS, call git directly instead of through Apple's wrapper.
 - A "dead" PID reused across long or parallel runs could clash with a live process; the tests now use a PID the system never assigns.
+- `run.sh --changed` matches file names with regex characters (`(`, `[`, `+` …) literally, so it no longer picks too few tests; outside a git checkout the lock lives in a private per-user directory.
 
 ## [1.22.0] - 2026-12-28
 
