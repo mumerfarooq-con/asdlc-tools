@@ -3,10 +3,10 @@
 # jira-setup.sh check): who may write and clear a build's file, the file itself and its exclude
 # entry, and the refusals (links, a bad config, a tracked file, a tree outside the repository). The
 # claims come from plan-state.sh. The sessions, the probe stub and the cleanup are in
-# test-env-common.sh; the port cases are in test-test-env-port.sh, the recorded tree and the
+# testenv-common.sh; the port cases are in test-test-env-port.sh, the recorded tree and the
 # warning in test-test-env-tree.sh.
 . "$(dirname "$0")/helpers.sh"
-. "$(dirname "$0")/test-env-common.sh"
+. "$(dirname "$0")/testenv-common.sh"
 
 # ---- the grammar ---------------------------------------------------------------------------------
 t "TEST_ENV: allowed names, placeholders and literal text"

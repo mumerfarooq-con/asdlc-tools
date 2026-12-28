@@ -2,9 +2,9 @@
 # scripts/test-env.sh write: the port it picks (another build's port in a plan-state.sh claim
 # record, a busy port, all 800 taken, a malformed port line) and the port probe seam (not an
 # executable file, the ASDLC_TEST_FIXTURE_CHECK=1 gate). The sessions, the probe stub and the
-# cleanup are in test-env-common.sh.
+# cleanup are in testenv-common.sh.
 . "$(dirname "$0")/helpers.sh"
-. "$(dirname "$0")/test-env-common.sh"
+. "$(dirname "$0")/testenv-common.sh"
 
 # ---- ports and the probe -------------------------------------------------------------------------
 sandbox 'TEST_ENV=DB_NAME=app_test{suffix} URL=http://localhost:{port}/x RUN={key} LIT=a;b|c&d>e<f(g)~h*i#j!k%s%% OUT=a>pwned'

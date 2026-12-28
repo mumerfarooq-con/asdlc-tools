@@ -2220,6 +2220,11 @@ echo 'x=2' > 'plugins/p/scripts/c(1)[2]+.sh'
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\nZ\n---\n2 test file(s), 0 failed/0' "the test naming c(1)[2]+.sh runs; c1.sh does not match it"
 
+t "every test-*.sh the runners pick up is a test (it calls finish); a shared part is named x-common.sh, never test-*"
+for f in "$ROOT"/tests/jira/test-*.sh "$ROOT"/tests/ovo/test-*.sh; do
+  grep -q '^finish' "$f" && ok || nok "${f#"$ROOT"/} never calls finish: a shared part named like a test file?"
+done
+
 t "run.sh --changed: a changed shared part next to the tests (x-common.sh) runs the test files that source it"
 sandbox; mkdir -p tests/fake
 printf 'v=1\n' > tests/fake/x-common.sh

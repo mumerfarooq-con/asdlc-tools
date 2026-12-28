@@ -3,9 +3,9 @@
 # recorded tree; the test database suffix; the port race; the warning when another plan-state.sh
 # build claim is held and nothing keeps the tests apart (asdlc_test_env_refs in jira/scripts/lib.sh,
 # and jira-setup.sh check); usage. The sessions, the probe stub and the cleanup are in
-# test-env-common.sh.
+# testenv-common.sh.
 . "$(dirname "$0")/helpers.sh"
-. "$(dirname "$0")/test-env-common.sh"
+. "$(dirname "$0")/testenv-common.sh"
 
 # ---- 1.15.0: the claim records key and tree; clear and show follow the recorded tree -----------
 sandbox; mkdir plans; git commit -q --allow-empty -m init
