@@ -13,7 +13,7 @@
 - Comments followed: <comment ids, and what each changed or confirmed>
 - Parent and linked tickets: <keys, and what they told you; earlier plans of linked tickets>
 - Images: <the images you opened>
-- Access rules and traps: <the access rules and known traps that apply>
+- Access rules and traps: <the access-rules entries (by heading) and known-trap ids (T-001) that apply, or "none apply">
 - Changed since the previous plan: <what changed in the ticket and how this plan handles it, or "first plan">
 
 ## Visual reference

@@ -21,7 +21,7 @@ The caller gives you paths only: the plan, the PRD (ticket, usually its `context
 3. "Must still work" covers every user type the change affects, not only the one in the ticket.
 4. No section of the ticket, and no comment on it, is ignored, especially where a comment changes the ask.
 5. Display and access are not coupled: a value that decides what a user sees must not also decide what they may do, unless the plan separates them.
-6. Every known trap that applies is cited.
+6. Every known trap that applies is cited, and the plan does what its Rule says.
 7. "Tests" covers every "Must still work" item.
 8. A suggested approach is not followed without a verdict checked against the code.
 9. Access tracing: if a value grants or denies access, find every check that reads it, in any module (services, views, permission classes, proxies, serializers). Search the code yourself with Grep; do not trust the plan's table. Any reader the plan does not handle is a finding.
@@ -30,6 +30,7 @@ The caller gives you paths only: the plan, the PRD (ticket, usually its `context
 12. Every missing section and every "Not sure" in context.md's Ticket check is an open question or is answered by a cited comment.
 13. Risk's `Topics:` line shows the words bare (`Topics: payment, voucher` or `Topics: none`, no angle brackets) and lists the topics the change itself edits; a topic the change edits that is missing is a should-fix, and so is a bracketed or unfilled line. Do not ask for every topic impact.md marks on a usage.
 14. Tests has one `- Example: <user type> does <action>, gets <result>` line per ticket example (no angle brackets, not the template hint). A ticket example with no Example line, or an Example line that does not match any ticket example, is a should-fix.
+15. Access rules: each protected thing whose access the change touches has its entry cited, or the open question `access rules missing for <thing>`; a plan that changes an access rule has a task updating that entry. A missing one is a should-fix.
 
 ## Severity
 - `blocker`: following the plan would break something that must still work, or leave an access path unhandled.
