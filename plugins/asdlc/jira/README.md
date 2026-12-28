@@ -932,8 +932,13 @@ outside letters and digits separates tokens, and a token splits into parts at a 
 joined, with an optional plural `s` or `es` on the last: `user_voucher`, `VoucherService`, `vouchers`,
 `OAuthClient` (for `auth`, and for `oauth`) all hit; `author` is not `auth`, and `prevoucher` and
 `voucherx` are not `voucher`. `--plan ./plans/<KEY>.plan.md` (the form jira-run passes; `plans/<KEY>.plan.md`
-works too) also reads the plan's `Topics:` line under `## Risk` in the approved part; a placeholder line
-counts as empty. The result is `council`, and the stderr reason is `topic "<word>" in <path>:<line>`,
+works too) also reads the plan's `Topics:` line under `## Risk` in the approved part (the key in any case,
+an optional bullet). One reader, in `plan-lib.sh`, serves both `plan-state.sh validate` and this rule: only
+the template's own placeholder, an empty value or `<>` counts as unfilled; any other value, even one in
+angle brackets such as `<payment, voucher>`, has one outer pair of `<>` stripped and is scanned, so a
+planner that keeps the brackets still gets its topics read. The line lists the topics the change itself
+edits. The topic rule is a tripwire, not a gate: a word glued into a longer one (`userpayment`) or split
+is missed. A diff over 20 MB is not scanned: `diff too large to scan` and `council`. The result is `council`, and the stderr reason is `topic "<word>" in <path>:<line>`,
 `… (removed)` for a removed line, or `topic "<word>" in the plan's Topics line`: up to 3, then `(+<n> more)`,
 the configured word and the place, never the line. It fails closed: a matcher that cannot run is
 `topic check failed`, a bad `SENSITIVE_TOPICS` word names the word, and an unreadable plan names the path;
@@ -1103,7 +1108,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `ticket-check.sh moved <KEY> <:todo\|:needs-info>` | `0` recorded (no state or another target: nothing changes); `2` bad key or target, or a symlink at the state file |
 | `ticket-check.sh sections <KEY>` | `0` printed one `<name> filled\|empty` line per section, then `missing: <names>\|none`; `1`, `2` as `run` |
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
-| `review-mode.sh [--cap security] [--plan <plan>] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` or `--plan` misused (no value, twice, after the refs), or a bad `--plan` path form; an unreadable plan or a bad `SENSITIVE_TOPICS` word is `council`, not an error |
+| `review-mode.sh [--cap security] [--plan <plan>] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` or `--plan` misused (no value, an empty or `-` value, twice, after the refs); a `--plan` path of the wrong form, an unreadable plan, a diff over the 20 MB scan cap or a bad `SENSITIVE_TOPICS` word is `council` (exit 0), not an error |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
 | `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` nothing written: a missing argument, bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, or a symlink |
 | `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id (as `add`) |

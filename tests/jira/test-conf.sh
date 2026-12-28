@@ -94,12 +94,12 @@ topics() {  # <SENSITIVE_TOPICS value>
   ( . "$S/lib.sh"; SENSITIVE_TOPICS="$1"; asdlc_topics ) 2>"$TD_ERR"
 }
 TD_ERR="$(mktemp)"; SANDBOXES+=("$TD_ERR")
-BUILTIN="auth,access,permission,payment,billing,pii,secret,migration"
+BUILTIN="access,permission,payment,billing,pii,secret,migration"
 t "asdlc_topics: the built-in list alone, and the project's words after it"
 out="$(topics "")"; assert_eq "$out" "$BUILTIN" "built-ins only"
 out="$(topics "Voucher, refund")"; assert_eq "$out" "$BUILTIN,voucher,refund" "built-in first, then project words in config order, lower-cased"
 t "asdlc_topics: a repeated word (any case, also a built-in) is listed once"
-out="$(topics "Payment, voucher, VOUCHER, Auth")"; assert_eq "$out" "$BUILTIN,voucher" "de-duplicated"
+out="$(topics "Payment, voucher, VOUCHER, Access")"; assert_eq "$out" "$BUILTIN,voucher" "de-duplicated"
 t "asdlc_topics: a bad word is named and left out, status 2, the rest still printed"
 for bad in v0ucher "two words" user_x x "$(printf 'a%.0s' $(seq 1 41))"; do
   out="$(topics "voucher,$bad,refund")"; rc=0; ( . "$S/lib.sh"; SENSITIVE_TOPICS="voucher,$bad,refund"; asdlc_topics >/dev/null 2>&1 ) || rc=$?

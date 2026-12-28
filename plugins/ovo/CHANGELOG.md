@@ -4,7 +4,7 @@ All notable changes to the `ovo` plugin are documented here. The format follows 
 
 Every change to Ovo's content bumps `plugins/ovo/.claude-plugin/plugin.json` and adds an entry here. A change in `shared/` changes both plugins: bump both.
 
-## [0.2.0] - 2026-12-24
+## [0.2.0] - 2026-12-28
 
 ### Changed
 

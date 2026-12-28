@@ -26,7 +26,8 @@
 # up to 3, then "(+<n> more)"; the path printable, at most 80 bytes.
 # --plan <plan> (before the refs): plans/<name>.plan.md or ./plans/<name>.plan.md in the main
 # checkout, a regular file and no symlink. Only the approved part is read (above the progress
-# line), and in it the first Topics: line under "## Risk" that is not a placeholder hint.
+# line), and in it the first filled Topics line under "## Risk" (key in any case; only the template's
+# own placeholder is unfilled; any other value, even in <...>, is scanned).
 # The content rule's reason for "security" names up to 3 hits as "path:line [match]": the match
 # only, at most 40 printable bytes, never the whole line; the path printable, at most 80 bytes.
 # What the content rule never scans: removed lines (deleting a guard adds none),
@@ -165,9 +166,21 @@ TMPD="$(mktemp -d 2>/dev/null)" || council_because "no temp dir for the diff rul
 # can't turn added lines into "Binary files differ". --no-renames: a moved file is all
 # added lines, whatever the user's diff.renames says. tr: a NUL becomes a space, because
 # some awks (BSD) end a line at a NUL and would drop the rest of it.
+# head -c: a binary or minified file counts as 0 lines in numstat, so the diff is capped in bytes
+# (DIFF_CAP_BYTES, 20 MB); past it the answer is council, checked before the pipeline status
+# (git's SIGPIPE on a cut-off read is not "git diff failed").
+DIFF_CAP_BYTES=20971520
+# A lower cap can be set for tests (ASDLC_DIFF_CAP_BYTES, digits only, never above 20 MB).
+case "${ASDLC_DIFF_CAP_BYTES:-}" in
+  ''|*[!0-9]*) ;;
+  *) [ "${#ASDLC_DIFF_CAP_BYTES}" -le 8 ] && [ "$ASDLC_DIFF_CAP_BYTES" -ge 1 ] && [ "$ASDLC_DIFF_CAP_BYTES" -le "$DIFF_CAP_BYTES" ] && DIFF_CAP_BYTES="$ASDLC_DIFF_CAP_BYTES" ;;
+esac
+drc=0
 git diff --no-ext-diff --no-textconv --no-color --text --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
-  2>/dev/null | tr '\000' ' ' > "$TMPD/diff" \
-  || council_because "git diff failed"
+  2>/dev/null | head -c $((DIFF_CAP_BYTES + 1)) | tr '\000' ' ' > "$TMPD/diff" || drc=$?
+[ "$(wc -c < "$TMPD/diff" | tr -d ' ')" -le "$DIFF_CAP_BYTES" ] \
+  || council_because "diff too large to scan (> $DIFF_CAP_BYTES bytes)"
+[ "$drc" -eq 0 ] || council_because "git diff failed"
 META="$TMPD/meta" TEXT="$TMPD/text" RMETA="$TMPD/rmeta" RTEXT="$TMPD/rtext" awk '
   function excluded(p,  q) {
     q = "/" p
@@ -247,21 +260,12 @@ topic_scan "$TMPD/text" "$TMPD/th-add" && topic_lines "$TMPD/th-add" "$TMPD/meta
 topic_scan "$TMPD/rtext" "$TMPD/th-del" && topic_lines "$TMPD/th-del" "$TMPD/rmeta" " (removed)" \
   || council_because "topic check failed"
 
-# The plan's Topics line (approved part, first non-placeholder "Topics:" line under "## Risk").
+# The plan's Topics line (approved part): plan_topics_value in plan-lib.sh, the reader validate uses too.
 if [ "$PLAN_SET" -eq 1 ]; then
   plan_ok=0
   if re_ok "$PLAN" '^(\./)?plans/[A-Za-z0-9][A-Za-z0-9._-]*\.plan\.md$' && [ -f "$PLAN" ] && [ ! -L "$PLAN" ] && [ -r "$PLAN" ]; then plan_ok=1; fi
   [ "$plan_ok" -eq 1 ] || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
-  { body_of "$PLAN" | approved_part | tr '\000\r' '  ' | awk "$ISHINT_AWK"'
-      function trim(s) { gsub(/^[ \t]+/, "", s); gsub(/[ \t]+$/, "", s); return s }
-      incom { if (index($0, "-->")) incom = 0; next }
-      /^[ \t]*<!--/ { if (!index($0, "-->")) incom = 1; next }
-      /^##[ \t]+[^#]/ { sec = tolower(trim(substr($0, 3))); next }
-      sec == "risk" && !done && $0 ~ /^[ \t]*([-*][ \t]+)?Topics:/ {
-        v = $0; sub(/^[ \t]*([-*][ \t]+)?Topics:/, "", v); v = trim(v)
-        if (v == "" || ishint($0)) next
-        print v; done = 1
-      }'; } > "$TMPD/ptext" 2>/dev/null || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
+  { body_of "$PLAN" | approved_part | tr '\000\r' '  ' | plan_topics_value; } > "$TMPD/ptext" 2>/dev/null || council_because "plan '$(printable "$PLAN" | cut -c1-80)' not readable"
   topic_scan "$TMPD/ptext" "$TMPD/th-plan" || council_because "topic check failed"
   while IFS=$'\t' read -r n w; do
     printf 'topic "%s" in the plan'"'"'s Topics line\n' "$w" >> "$FOUND"

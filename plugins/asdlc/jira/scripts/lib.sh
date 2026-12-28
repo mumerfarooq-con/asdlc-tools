@@ -36,7 +36,7 @@ EDIT_GUARD"
 
 # The built-in sensitive topics: generic words, always on. A project adds its own in SENSITIVE_TOPICS;
 # asdlc_topics merges the two and is the only reader of either.
-ASDLC_TOPICS_BUILTIN="auth,access,permission,payment,billing,pii,secret,migration"
+ASDLC_TOPICS_BUILTIN="access,permission,payment,billing,pii,secret,migration"
 
 # Defaults: generic values only. Project values (site, keys, branch) have none.
 asdlc_conf_defaults() {
@@ -496,7 +496,7 @@ asdlc_split_csv() { printf '%s' "$1" | tr ',' '\n' | while IFS= read -r i || [ -
 # de-duplicated. A word must be 2 to 40 letters; each bad project word gets one stderr line and is left out
 # (status 2, the good words still printed). More than 100 words: the first 100 printed, status 2.
 asdlc_topics() {
-  local out="" seen="," w lw rc=0 n=0 shown
+  local LC_ALL=C out="" seen="," w lw rc=0 n=0 shown
   while IFS= read -r w; do
     [ -n "$w" ] || continue
     lw="$(printf '%s' "$w" | LC_ALL=C tr 'A-Z' 'a-z')"

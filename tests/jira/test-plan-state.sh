@@ -1233,7 +1233,7 @@ t "one hint rule: a line that is wholly <...>, or Key: <...>, is a hint; other l
 for h in '<x>' '- <x>' '  * <x>' 'Topics: <x>' '- Example: <x>' 'Topics: <the topics, or "none">'; do
   if ishint "$h"; then ok; else nok "should be a hint: $h"; fi
 done
-for h in 'Topics: none' 'Note: see <x> below' '<x> and text' 'plain' 'Topics:' 'a_b: <x>' '- Topics: voucher <x>'; do
+for h in 'Topics: none' 'Note: see <x> below' '<x> and text' 'plain' 'Topics:' 'a_b: <x>' '- Topics: voucher <x>' '<a> and <b>' '<a>, <b>' 'Topics: <a> and <b>'; do
   if ishint "$h"; then nok "should not be a hint: $h"; else ok; fi
 done
 assert_eq "$(grep -rlE 'function (ishint|isph)\(' "$ROOT/plugins/asdlc/scripts" "$ROOT/plugins/asdlc/jira/scripts" | sed "s|^$ROOT/plugins/asdlc/||" | tr '\n' ' ')" "scripts/plan-lib.sh " "one hint definition"
@@ -1243,12 +1243,27 @@ sandbox; mkdir plans
 vbody None | sed '/^Topics: none$/d' > plans/V.plan.md
 run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "no Topics line: valid"
 assert_contains "$ERR" 'warn: Risk has no "Topics:" line' "warns"
-vbody None | sed 's/^Topics: none$/Topics: <fill me>/' > plans/V.plan.md
+. "$SHARED/plan-lib.sh"
+vbody None | sed "s/^Topics: none\$/Topics: $PLAN_TOPICS_HINT/" > plans/V.plan.md
 run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "hint Topics line: valid"; assert_contains "$ERR" 'Risk has no "Topics:" line' "hint line warns"
 vbody None | sed 's/^Topics: none$/- Topics: payment, access/' > plans/V.plan.md
 run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "filled: valid"; assert_eq "$ERR" "" "filled: no warning"
-vbody None | sed '/^Topics: none$/d' | sed 's/^- low$/Topics: <x>/' > plans/V.plan.md
+vbody None | sed '/^Topics: none$/d' | sed "s/^- low\$/Topics: $PLAN_TOPICS_HINT/" > plans/V.plan.md
 run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "Risk with only a hint: valid"; assert_contains "$ERR" 'Risk has no "Topics:" line' "only a hint warns"
+
+t "validate and the shared Topics reader: a bracketed, bulleted or lower-case filled line counts as filled (no warning); only the template's own placeholder is unfilled"
+sandbox; mkdir plans
+for v in 'Topics: <payment, voucher>' 'Topics: <voucher>, <pii>' '- Topics: <voucher> and <pii>' 'topics: voucher' '- TOPICS: voucher'; do
+  vbody None | sed "s/^Topics: none\$/$v/" > plans/V.plan.md
+  run "$PS" validate V; assert_eq "$OUT/$CODE" "VALID/0" "valid: $v"; assert_eq "$ERR" "" "no warning: $v"
+  got="$(printf '## Risk\n%s\n' "$v" | plan_topics_value)"; if [ -n "$got" ]; then ok; else nok "reader found nothing: $v"; fi
+done
+assert_eq "$(printf '## Risk\nTopics: <payment, voucher>\n' | plan_topics_value)" "payment, voucher" "one outer <> stripped"
+assert_eq "$(printf '## Risk\n<!--\nTopics: voucher\n-->\nTopics: none\n' | plan_topics_value)" "none" "comments skipped"
+assert_eq "$(printf '## Risk\nTopics: %s\n' "$PLAN_TOPICS_HINT" | plan_topics_value)" "" "the template placeholder is unfilled"
+assert_eq "$(printf '## Goal\nTopics: voucher\n' | plan_topics_value)" "" "only under Risk"
+vbody None | sed "s/^Topics: none\$/Topics: $PLAN_TOPICS_HINT/" > plans/V.plan.md
+run "$PS" validate V; assert_contains "$ERR" 'Risk has no "Topics:" line' "the template's own line warns"
 
 t "a plan approved before the Topics line stays RUNNABLE and VALID (the warning changes no hash)"
 sandbox; mkdir plans

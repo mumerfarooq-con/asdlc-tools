@@ -48,7 +48,7 @@ run "$SCAN" PROJ-1
 assert_eq "$CODE" "0" "exit"
 M="$(cat plans/PROJ-1/impact.md)"
 assert_contains "$M" "Access rules: docs/access-rules.md (missing) | Known traps: docs/known-traps.md (missing)" "missing"
-assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration | " "no config: the built-in topics"
+assert_contains "$M" "Sensitive topics: access, permission, payment, billing, pii, secret, migration | " "no config: the built-in topics"
 t "access rules present"
 echo x > docs/access-rules.md
 run "$SCAN" PROJ-1 --reset
@@ -87,7 +87,7 @@ printf 'term\n' > plans/PROJ-1/terms.txt
 printf 'term REFUND flow\nterm tokens only\nterm token and refund\n' > src/t.py
 run "$SCAN" PROJ-1
 M="$(cat plans/PROJ-1/impact.md)"
-assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration, refund, token | " "topics header: built-ins first, then the project's words, lower-cased"
+assert_contains "$M" "Sensitive topics: access, permission, payment, billing, pii, secret, migration, refund, token | " "topics header: built-ins first, then the project's words, lower-cased"
 assert_contains "$M" "- src/t.py:1: term REFUND flow [topic: refund]" "topic case-insensitive"
 assert_contains "$M" "- src/t.py:2: term tokens only [topic: token]" "a plural matches (edited on purpose: it did not)"
 assert_contains "$M" "- src/t.py:3: term token and refund [topic: refund] [topic: token]" "two topics, list order"
@@ -121,7 +121,7 @@ assert_eq "$CODE" "0" "exit"
 assert_contains "$ERR" "SENSITIVE_TOPICS: 'v0ucher' is not a single word of letters" "warns on the first bad word"
 assert_contains "$ERR" "SENSITIVE_TOPICS: 'two words' is not a single word of letters" "warns on the second"
 M="$(cat plans/PROJ-1/impact.md)"
-assert_contains "$M" "Sensitive topics: auth, access, permission, payment, billing, pii, secret, migration, voucher | " "the good words stay"
+assert_contains "$M" "Sensitive topics: access, permission, payment, billing, pii, secret, migration, voucher | " "the good words stay"
 assert_file plans/PROJ-1/plan-template.md
 
 t "extra paths: included, missing one warned and skipped"

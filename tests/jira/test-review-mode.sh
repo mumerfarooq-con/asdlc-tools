@@ -362,6 +362,14 @@ repo 'SENSITIVE_TOPICS=voucher'; printf 'voucher \033[31m \377 \000 FAKE-TOKEN-0
 run "$S/review-mode.sh"; topic_is "odd bytes" 'review-mode: council — topic "voucher" in app.py:1'
 assert_not_contains "$ERR" "FAKE-TOKEN" "no line text"
 
+t "topic: a diff over the byte cap is council (capped: security), whatever git's pipe status; a diff under it is read"
+repo 'SENSITIVE_TOPICS=voucher'; commit_file big.dat "$(awk 'BEGIN { for (i = 0; i < 100; i++) print "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }')"
+ASDLC_DIFF_CAP_BYTES=5000 run "$S/review-mode.sh"; assert_eq "$CODE/$OUT" "0/council" "over the cap"
+assert_eq "$ERR" "review-mode: council — diff too large to scan (> 5000 bytes)" "over the cap: reason"
+ASDLC_DIFF_CAP_BYTES=5000 run "$S/review-mode.sh" --cap security; assert_eq "$CODE/$OUT" "0/security" "over the cap, capped"
+ASDLC_DIFF_CAP_BYTES=50000 run "$S/review-mode.sh"; mode_is solo "under the cap"
+ASDLC_DIFF_CAP_BYTES=999999999 run "$S/review-mode.sh"; mode_is solo "a cap above 20 MB is ignored"
+
 t "topic: a bad project word is council (named); capped it is security"
 repo 'SENSITIVE_TOPICS=v0ucher'; commit_file app.py 'x = 1'
 run "$S/review-mode.sh"; topic_is "bad word" "review-mode: council — SENSITIVE_TOPICS: 'v0ucher' is not a single word of letters"
@@ -392,6 +400,13 @@ printf '# P\n\n## Risk\nsome text\n' > plans/PROJ-3.plan.md
 run "$S/review-mode.sh" --plan plans/PROJ-3.plan.md; mode_is solo "no Topics line"
 printf '# P\n\n## Risk\nTopics: <the topics, or none>\n' > plans/PROJ-4.plan.md
 run "$S/review-mode.sh" --plan plans/PROJ-4.plan.md; mode_is solo "a hint Topics line"
+for v in 'Topics: <payment, auth>' 'Topics: <voucher>, <pii>' '- Topics: <voucher> and <pii>' 'topics: voucher' '- TOPICS: <voucher>'; do
+  printf '# P\n\n## Risk\n%s\n' "$v" > plans/PROJ-6.plan.md
+  run "$S/review-mode.sh" --plan plans/PROJ-6.plan.md
+  assert_eq "$CODE/$OUT" "0/council" "filled Topics line: $v"; assert_contains "$ERR" "in the plan's Topics line" "reason: $v"
+done
+printf '# P\n\n## Risk\nTopics: <the sensitive topics this change itself edits, or "none">\n' > plans/PROJ-7.plan.md
+run "$S/review-mode.sh" --plan plans/PROJ-7.plan.md; mode_is solo "the template's own placeholder"
 printf '# P\n\n## Goal\nTopics: voucher\n' > plans/PROJ-5.plan.md
 run "$S/review-mode.sh" --plan plans/PROJ-5.plan.md; mode_is solo "Topics outside Risk"
 ln -s PROJ-1.plan.md plans/link.plan.md

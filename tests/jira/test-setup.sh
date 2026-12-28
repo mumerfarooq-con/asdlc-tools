@@ -240,10 +240,10 @@ run "$SETUP" check; assert_contains "$OUT" 'warn  status STATUS_NEEDS_INFO: "Wai
 t "check: the topic list is shown (built-ins plus the project's words); a bad word fails and says why"
 sandbox 'SENSITIVE_TOPICS=Voucher, access ,loyalty'; use_fixtures basic; "$SETUP" docs >/dev/null
 JIRA_TOKEN=x run "$SETUP" check
-assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "ok    topics: auth,access,permission,payment,billing,pii,secret,migration,voucher,loyalty" "built-ins first, then the project's words, no duplicate"
+assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "ok    topics: access,permission,payment,billing,pii,secret,migration,voucher,loyalty" "built-ins first, then the project's words, no duplicate"
 sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
 JIRA_TOKEN=x run "$SETUP" check
-assert_contains "$OUT" "ok    topics: auth,access,permission,payment,billing,pii,secret,migration" "no project words: the built-ins"
+assert_contains "$OUT" "ok    topics: access,permission,payment,billing,pii,secret,migration" "no project words: the built-ins"
 sandbox 'SENSITIVE_TOPICS=voucher,two words,v0ucher'; use_fixtures basic; "$SETUP" docs >/dev/null
 JIRA_TOKEN=x run "$SETUP" check
 assert_eq "$CODE" "1" "a bad word fails the check"
