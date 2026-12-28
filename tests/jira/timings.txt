@@ -2,7 +2,6 @@
 # yet (CI and a fresh clone). Only the order matters. These are from a 12-way parallel run on a Mac.
 # run.sh keeps each machine's own times in the git dir; refresh this file from one of those
 # (<git common dir>/asdlc-test-times-jira) when the order drifts far.
-449 test-context.sh
 272 test-worktree.sh
 228 test-plan-state.sh
 216 test-run-claims.sh
@@ -12,16 +11,21 @@
 165 test-must-still-work.sh
 155 test-review-mode.sh
 150 test-slices.sh
+138 test-context-mcp.sh
 129 test-mcp-capture.sh
 129 test-ticket-check-run.sh
 122 test-ticket-check-strict.sh
+121 test-context-fingerprint.sh
 119 test-gc.sh
 114 test-test-env-tree.sh
 101 test-jira-writes.sh
+100 test-context-stale.sh
 99 test-setup.sh
 96 test-test-env-write.sh
 86 test-test-env-port.sh
+82 test-context-fetch.sh
 82 test-ticket-check-resume.sh
+75 test-context-ticket.sh
 68 test-run-state.sh
 67 test-hygiene.sh
 63 test-pr-description.sh
