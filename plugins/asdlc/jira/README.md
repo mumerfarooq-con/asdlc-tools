@@ -30,7 +30,7 @@ Run `/asdlc:jira-setup` from the repo's main checkout (not a git worktree). Comm
   checked instead (the tool is present, you are signed in, the project returns tickets);
 - creates `docs/access-rules.md` and `docs/known-traps.md` from templates if missing. A path the config gives for either
   that is not a plain relative `.md` path (no `..`, no symbolic link, not under `.git`, `plans`, `.claude` and the like) is
-  refused with a `FAIL`, and nothing is written; `check` also counts each file's entries and warns about a missing field.
+  refused with a `FAIL`, and nothing is written; `check` also counts each file's entries and warns about a missing field. See [Access rules and known traps](#access-rules-and-known-traps-since-1230).
 
 Tokens never go in the config. The Jira token is optional when the Atlassian MCP connector is
 connected (see [Transport](#transport)); the Bitbucket token is needed unless you use a Bitbucket
@@ -163,6 +163,37 @@ The header of impact.md also tells the planner which entries of the two per-proj
   and cut to 80 bytes. With nothing to list the value is `none`, `(file missing)`, `(path refused)` or
   `(could not be read)` (the match failed); none of these stops the scan.
 - `Access topics: access, permission, <SENSITIVE_TOPICS words>`: the topics that count as access.
+
+## Access rules and known traps (since 1.23.0)
+
+Two per-project files hold what the code cannot say. Both are plain Markdown, committed, and made from templates by `jira-setup.sh docs`.
+
+- `docs/access-rules.md` (`ACCESS_RULES_PATH`): one entry per protected thing. Fields: who can access it, what grants it, where the check lives (`file:function`), what the screen shows it as, and when it was last checked. A change made for display should not quietly change who gets in.
+- `docs/known-traps.md` (`KNOWN_TRAPS_PATH`): one entry per escaped bug or near miss, newest first, ids never reused (`## T-003 | 2026-01-15 | PROJ-7 (caused by PROJ-3)`). Fields: Trap, How to spot it, Rule, Test.
+
+A human fills and confirms every entry. An agent may draft one, but nothing is written without a human. Both files ship empty: filling them is your job, and the first entry is worth more than a perfect file. Entries are the `## ` headings after the marker line in the template, outside code fences.
+
+### What the planner and critic do
+- The scan matches the change's terms against the entries (see *Impact scan*, the three header lines). A term meets an entry when the entry names it as an identifier made of the term's parts (`badge_level` matches `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`), or when a sensitive topic (your `SENSITIVE_TOPICS` words and the built-in ones) is named by both the entry and a term. Only the entry's `Trap:` and `How to spot it:` values (traps), or its heading and the `What grants it:`, `Where the check lives:` and `Also shown on screen as:` values (access rules), are matched, never the field names or the `Rule:`.
+- The planner cites each known trap that applies by id, and follows its Rule. For a change that touches who can access something it cites the access-rules entry by heading. With no entry, it adds the open question `access rules missing for <thing>`. A plan that changes an access rule has a task that updates the entry.
+- The plan critic checks both (a missing citation is a should-fix).
+
+### The validate warnings
+`/asdlc:plan validate <ID>` prints four warnings. They never make a plan INVALID.
+- **Known trap not cited:** a trap matches the terms in `plans/<ID>/terms.txt` and its id is not in Context used. The id must stand alone (`T-0031` does not cite `T-003`).
+- **Access-rules entry not cited:** an entry matches and its heading is not in Context used.
+- **No access question:** the plan's Topics names one of impact.md's `Access topics:`, Context used cites no heading of the access-rules file, and no open question says `access rules missing for <thing>`. An empty access-rules file still warns.
+- **Check file changed, rules file not:** a task's text names a file where an entry says the check lives (the whole path), and no task names the access-rules file.
+
+They run only for a plan whose impact.md has the `Known traps matched:` line, so a plan scanned before 1.23.0 stays quiet. They read only impact.md's header (down to `Sensitive topics:`), recompute the match over the current files, and print only ids, headings and the one topic word. If the match cannot run, one line says so.
+
+### The setup check
+`jira-setup.sh check` counts each file's entries (`docs/access-rules.md exists (2 entries)`) and warns about an entry with a missing or empty field, a bad heading or date, or a repeated heading or id. A file with no entries warns `no entries yet: filling it is a human task`.
+
+### The path rule
+Every script that reads or writes either file asks one function, `learn_path_ok` in `learn-lib.sh`. A path must be relative, made of letters, digits, `.`, `_`, `-` and `/`, and end in `.md`. No `..`, no `.` or empty part, no symbolic link in any part, and not under `.git`, `.worktrees`, `plans`, `prds`, `.asdlc` or `.claude` (compared without regard to case, for case-folding file systems), and not `CLAUDE.md`. The two keys must name different files. A refused value is shown `(refused)`, never read, and the default is not used in its place. `jira-setup.sh` fails on it and writes nothing.
+
+The planner prompts take the path only from impact.md's header, which is already checked. The reviewer prompts keep their own prose copy of the allowed characters: they read `.asdlc/jira.conf` at the merge base with `git show`, and a script on the working tree cannot vouch for that content. Their rule is a looser base of the script's: a reviewer may read a path the scripts refuse, never the reverse. A test keeps the two character rules equal.
 
 ## The ticket context
 Planning a Jira ticket starts with `jira-context.sh fetch <KEY>` (over MCP or REST, see

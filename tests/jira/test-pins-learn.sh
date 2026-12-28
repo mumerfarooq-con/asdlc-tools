@@ -51,4 +51,13 @@ hits="$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' $files || true)"
 assert_eq "$hits" "" "private ids"
 assert_eq "$(sed -n '/learn-lib.sh/p' "$P/jira/README.md" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "README line"
 
+t "the release files say the same thing"
+assert_eq "$(grep -c '^## \[1.23.0\] - 2026-12-28$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.23.0 entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.23.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.23.0\]/,/^## \[1.22.2\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.23.0 has $h"; done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the CHANGELOG entry"
+assert_eq "$(grep -c '^## Access rules and known traps' "$P/jira/README.md")" "1" "README section"
+assert_eq "$(sed -n '/^## Access rules and known traps/,/^## The ticket context/p' "$P/jira/README.md" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the README section"
+
 finish
