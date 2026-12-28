@@ -2220,4 +2220,14 @@ echo 'x=2' > 'plugins/p/scripts/c(1)[2]+.sh'
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\nZ\n---\n2 test file(s), 0 failed/0' "the test naming c(1)[2]+.sh runs; c1.sh does not match it"
 
+t "run.sh --changed: a changed shared part next to the tests (x-common.sh) runs the test files that source it"
+sandbox; mkdir -p tests/fake
+printf 'v=1\n' > tests/fake/x-common.sh
+printf '. "$(dirname "$0")/x-common.sh"\necho U\n' > tests/fake/test-u.sh; printf 'echo V\n' > tests/fake/test-v.sh
+printf 'echo H\n' > tests/fake/test-hygiene.sh
+git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+echo 'v=2' > tests/fake/x-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "test-u (sources x-common.sh) and test-hygiene, not test-v"
+
 finish
