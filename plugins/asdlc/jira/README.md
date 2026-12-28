@@ -840,6 +840,94 @@ if (fs.existsSync('.asdlc/test.env')) {
 The UI check starts the dev server itself, passing `ASDLC_TEST_PORT` as its port argument (for
 example `npm run dev -- --port <port>`), so nothing in the project needs to read the port for that.
 
+## Must still work (since 1.22.0)
+Every approved plan has a `## Must still work` section: what the change must not break. Before a build
+is staged, a script checks that each item names a test that exists, or a manual check with steps. The
+tester fills in the names; the script, never the tester's word, decides whether they count.
+
+### The table
+`must-still-work.sh init <plan>` writes `plans/<ID>/must-still-work.md`. One row per item of the approved
+plan's Must still work section (`MSW-<n>`; bullets, numbered lines, other prose lines, and the data rows
+of a table all count), and, on the last slice, one per `- Example:` bullet under Tests (`EX-<n>`; a plan
+with no slices counts as its last slice; Pipeline mode builds every slice, so it passes `--all-slices`):
+
+```
+<!-- asdlc must-still-work v1 | plan PROJ-142 | slice 2/2 | items sha256:<hex> -->
+| # | Item | Test | Result |
+|---|---|---|---|
+| MSW-1 | Existing invoices still total correctly | <test MSW-1> | <result MSW-1> |
+| EX-1 | Admin sets a rate of 0, gets a validation error | <test EX-1> | <result EX-1> |
+```
+
+Who writes which cells: the script writes the header comment, the `#` cells and the Item cells (a byte-exact
+copy of the plan's text, `|` written `\|`). The tester writes only each row's Test and Result cells, each
+found by its unique hint (`<test MSW-1>`, `<result MSW-1>`); it never edits the header, the `#` or Item cells,
+and never adds or removes a row. The Test cell is `<path>::<name>` (several joined by `; `) or
+`manual: <steps>`; Result is `pass`, `fail` or `manual`. The orchestrator never reads the table.
+
+### The check
+`must-still-work.sh check <plan>` prints one line, ids and counts only (exit 0 for either line):
+
+- `MSW PASS <n> items: <t> tested, <m> manual`
+- `MSW FAIL <k> of <n>: no test <ids>; failing <ids>; bad row <ids>; examples <m> of <x>` (empty groups are left out; at most 20 ids per group, then `+<n>`; `no table` when `init` has not run).
+
+A row is **tested** when its Test cell has at least one `<path>::<name>` where the path is relative, has no `..`
+segment, and is a regular file (not a symbolic link) in the build tree, and the name is on a **definition line**
+of that file (a line with `def `, `func `, `fn `, `function `, `void `, `sub `, or `test`/`it`/`specify`/`scenario`/`describe`
+followed by `(` or a quoted name), with Result `pass`. A name that appears only in a comment or a string does not count. A row is **manual** with a
+`manual:` cell of at least 10 bytes of steps and Result `manual`. An empty, hint, `none` or invalid cell is **no test**;
+Result `fail` is **failing**; a missing, duplicate or extra row, an edited `#` or Item cell, a header of another plan or
+slice, or an unknown Result word is a **bad row**. On the last slice, for a plan with `ticket:` and `plans/<KEY>/raw/`,
+the plan must list at least as many `Example:` lines as the ticket has examples (`ticket-check.sh examples <KEY>`
+prints the count), else `examples <m> of <x>`; `plan-state.sh validate` warns about the same.
+
+### When it runs and what happens on a failure
+`/asdlc:implement-prd` (Execute and Pipeline modes) and so `/asdlc:jira-run` run it once per build run, after the
+last task has `TEST PASS` and before the Wrap-up: `init`, the tester in must-still-work mode, `check`. It is routed
+on the line's first two words. `MSW FAIL` with a `failing` group goes to the executor in **must-still-work fix mode**
+(fixes the application code within the plan's Changes; never edits or deletes a test the tester wrote; replies
+`EXECUTOR DONE` or `EXECUTOR BLOCKED`), then the tester and the check again: at most 2 fix cycles. A `MSW FAIL` with
+only other groups goes back to the tester once. Still failing: the run escalates to you and keeps the claim.
+An `init` refusal (no items, more than 50, another session's claim) resets an executing plan to approved,
+releases the claim and stops. Nothing of this is logged in the Progress section; the table and the line are the record.
+
+### The stage gate
+`run-state.sh stage` runs the same check (`msw_check`, in `msw-lib.sh`) after the claim check and before any
+`git add`: anything but `MSW PASS` is exit 23 with the check's line on stderr and nothing staged. jira-run stages
+the executor's files, the tests they touch, every path `must-still-work.sh files <plan>` prints and the tester's
+`Files:` list, so the tester's new tests land in the PR's commit. On exit 23 it reports
+`<KEY>: not staged — <line>`, keeps the claim and waits for you. A plan that was executing when you upgraded has no
+table: run `/asdlc:jira-run` again, which resumes it and runs the mapping first.
+
+### Manual checks in the review brief
+The `review-brief` agent gets the table's path. Under `## Check on dev` it lists the first 10 manual rows
+(`<#>: <steps>`), then `<n> more manual checks: see the build's must-still-work table`; `## Tests first`
+uses the table's `path::name`.
+
+### Examples, on the last slice
+A plan for a ticket with three examples, built in two slices. Slice 1 maps `MSW-` rows only:
+
+```
+$ must-still-work.sh init ./plans/PROJ-142.plan.md
+ITEMS 2: 2 must still work, 0 examples
+```
+
+On slice 2 the same call also writes the `EX-` rows. A plan that lists only two
+`- Example: <user type> does <action>, gets <result>` lines fails there, even when every row passes:
+
+```
+$ must-still-work.sh init ./plans/PROJ-142.plan.md
+ITEMS 4: 2 must still work, 2 examples
+$ must-still-work.sh check ./plans/PROJ-142.plan.md
+MSW FAIL 0 of 4: examples 2 of 3
+```
+
+Add the missing line and re-approve the plan (`/asdlc:plan approve`): the check then reads the new line.
+
+### The Wrap-up rule
+The Wrap-up's suite run breaks the run on any failing test that is not listed as failing in the baseline file,
+new tests (the tester's included) among them; before 1.22.0 it broke only on a test that had passed at baseline.
+
 ## Human review
 AI review is not a human review, and with tickets running in parallel it is easy to skim the PR
 description and the review summary and skip the code. These pieces make the human read the code, or
@@ -1160,6 +1248,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `plan-state.sh release <plan>` | `0` released, or not claimed; `2` refused; `10` another session holds it |
 | `plan-state.sh force-release <plan>` (human only) | `0` released, or not claimed; `2` refused |
 | `plan-state.sh claimed <plan>` / `holds-build` | `0` printed; `2` refused (bad path, symlinked `plans`) |
+| `must-still-work.sh init <plan> [--all-slices]` / `check <plan>` / `files <plan>` | `0` a line was printed (`ITEMS`, `MSW PASS`, `MSW FAIL`) or the `files` list (possibly empty): route on the words, not the status; `2` refused: usage, no such plan, a symbolic-link plan or table, no header block, no Must still work items, more than 50, a recorded tree that does not exist, a plan worktree whose main checkout it cannot enter; `10` `init` while another session holds the plan's claim, nothing written; `1` unexpected |
 | `review-brief.sh diff <KEY> <base> <head> [--since <sha>]` | `0` `review.diff` written, prints a summary line; `1` git diff failed; `2` refused: usage, bad key, ref not found, no merge base, a symlink |
 | `review-brief.sh check <KEY> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), usage, a bad key, or a symbolic link in `plans/<KEY>` |
 | `review-report.sh must-read <report> [--diff <base> <head>]` | `0` prints the JSON; `3` fails closed, prints tier `high`: report or section missing, more than 5 rows, unknown reason, bad hunk, a tier the rows contradict; `2` usage, a ref starting with `-`, or jq missing |
