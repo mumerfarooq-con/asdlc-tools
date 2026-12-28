@@ -119,7 +119,7 @@ $TICKET_SECTIONS_FEATURE
 EOF2
 
 # One fixed question per required section (and the either-or pair, under its joined name), "name|question". The
-# either-or key comes from the section list; test-ticket-check.sh pins every key to TICKET_SECTIONS_* so a new
+# either-or key comes from the section list; test-ticket-check-run.sh pins every key to TICKET_SECTIONS_* so a new
 # required section cannot lack a question.
 TC_QUESTIONS="What's wrong|what is going wrong, and where do you see it?
 What should happen|what should the user see instead?
