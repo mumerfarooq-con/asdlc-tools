@@ -201,6 +201,8 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
      (allowed because the status is `executing`), report; *Release the plan*, next plan.
    - Must still work escalated (its last `must-still-work.sh check` line starts `MSW FAIL`, after the tester's retry or two fix cycles) →
      report `<KEY>: must still work: <that line>`, keep the claim and wait for me, as for an escalated review. Never stage or commit.
+     A line with an `examples` group escalates at once, with no tester retry: tell me "re-plan: add `Example:` lines under Tests to match the ticket,
+     then re-approve".
    - Must still work could not start (it reports a `must-still-work.sh init` refusal, exit 10 or 2, and STOPs; it put the plan back to
      approved itself) → report "<KEY>: must still work: <what it says>"; *Release the plan*, next plan. The plan is approved again.
      Keep the tester's `Files:` list it reports, for step 4.

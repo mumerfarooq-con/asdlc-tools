@@ -873,8 +873,11 @@ and never adds or removes a row. The Test cell is `<path>::<name>` (several join
 
 A row is **tested** when its Test cell has at least one `<path>::<name>` where the path is relative, has no `..`
 segment, and is a regular file (not a symbolic link) in the build tree, and the name is on a **definition line**
-of that file (a line with `def `, `func `, `fn `, `function `, `void `, `sub `, or `test`/`it`/`specify`/`scenario`/`describe`
-followed by `(` or a quoted name), with Result `pass`. A name that appears only in a comment or a string does not count. A row is **manual** with a
+of that file: the name is the identifier after `def `, `func ` (and a Go receiver), `fn `, `function `, `void ` or `sub `, or the exact quoted
+text after `test`/`it`/`specify`/`scenario`/`describe` (`(` or a space, then a quote); on a line that does not start with a comment marker
+(`#`, `//`, `/*`, `*`, `--`, `;`), with the keyword outside a string literal; with Result `pass`. A name in a comment, a string or a parameter
+list does not count, nor does a path `run-state.sh stage` refuses (`.` segment; under `plans/`, `prds/`, `.asdlc/`, `.git/`, `.worktrees/`; a `.env*` name).
+"Tested" means a test with that name exists, not that it checks the item: `pass` is the tester's word and the check never runs the test. A row is **manual** with a
 `manual:` cell of at least 10 bytes of steps and Result `manual`. An empty, hint, `none` or invalid cell is **no test**;
 Result `fail` is **failing**; a missing, duplicate or extra row, an edited `#` or Item cell, a header of another plan or
 slice, or an unknown Result word is a **bad row**. On the last slice, for a plan with `ticket:` and `plans/<KEY>/raw/`,
@@ -887,7 +890,8 @@ last task has `TEST PASS` and before the Wrap-up: `init`, the tester in must-sti
 on the line's first two words. `MSW FAIL` with a `failing` group goes to the executor in **must-still-work fix mode**
 (fixes the application code within the plan's Changes; never edits or deletes a test the tester wrote; replies
 `EXECUTOR DONE` or `EXECUTOR BLOCKED`), then the tester and the check again: at most 2 fix cycles. A `MSW FAIL` with
-only other groups goes back to the tester once. Still failing: the run escalates to you and keeps the claim.
+only the groups `no test`, `bad row` or `no table` goes back to the tester once. A line with an `examples` group escalates at once
+(re-plan: add `Example:` lines under Tests to match the ticket, then re-approve; the tester cannot edit the plan). Still failing: the run escalates to you and keeps the claim.
 An `init` refusal (no items, more than 50, another session's claim) resets an executing plan to approved,
 releases the claim and stops. Nothing of this is logged in the Progress section; the table and the line are the record.
 

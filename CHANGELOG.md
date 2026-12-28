@@ -26,6 +26,7 @@ A build now fails when a "Must still work" item has no test or a failing one, an
 ### Upgrading
 
 - A plan approved earlier with ticket examples but no `Example:` lines needs the lines added and a re-approval (`/asdlc:plan approve`): the last slice's check fails on `examples <m> of <x>` until then.
+- A plan already executing at upgrade whose ticket has examples and no `Example:` lines: adding the lines changes the approved plan, so `reset-executing` refuses (exit 11) and the re-approval restarts the build from task 1.
 - A plan already executing at upgrade has no table, so `stage` refuses it (exit 23): run `/asdlc:jira-run` again; it resumes the plan and runs the mapping first.
 
 ## [1.21.0] - 2026-12-28

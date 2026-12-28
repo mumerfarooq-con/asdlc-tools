@@ -214,6 +214,44 @@ bad_one "tests/prefix.py::test_keeps_x" pass; assert_eq "$OUT" "MSW FAIL 1 of 8:
 # a result with a name that has regex characters
 printf 'def test_a(b):\n  it("keeps (x) [y] .* $1", 1)\n' > tests/odd.py
 bad_one "tests/odd.py::keeps (x) [y] .* \$1" pass; assert_eq "$OUT" "MSW PASS 8 items: 8 tested, 0 manual" "a name with regex characters is matched as text"
+# the name must be the identifier the keyword defines, on a line that is not a comment, outside a string
+cat > tests/neg.py <<'EOF'
+# TODO def test_x
+x = "function test_b"
+/* func TestFoo */
+def helper(self, test_p):
+    pass
+// it('test_y', 1)
+  -- sub test_z
+; fn test_w
+EOF
+for n in test_x test_b TestFoo self test_p test_y test_z test_w; do
+  bad_one "tests/neg.py::$n" pass; assert_eq "$OUT" "MSW FAIL 1 of 8: no test MSW-1" "a name in a comment, a string or a parameter list is no test [$n]"
+done
+cat > tests/pos.txt <<'EOF'
+async def test_async_ok(self):
+    pass
+func (s *Suite) TestRecv(t *testing.T) {}
+  pub fn test_rust_ok() {}
+function test_js_ok() {}
+sub test_perl_ok {
+public void testJavaOk() {
+    scenario "feature works" do
+    test('the quoted one', () => {})
+EOF
+for n in test_async_ok TestRecv test_rust_ok test_js_ok test_perl_ok testJavaOk "feature works" "the quoted one"; do
+  bad_one "tests/pos.txt::$n" pass; assert_eq "$OUT" "MSW PASS 8 items: 8 tested, 0 manual" "a definition line counts [$n]"
+done
+for n in "the quoted" "quoted one" "feature"; do
+  bad_one "tests/pos.txt::$n" pass; assert_eq "$OUT" "MSW FAIL 1 of 8: no test MSW-1" "the quoted text must be exactly the name [$n]"
+done
+# paths that run-state.sh stage refuses are no test, so check and stage agree
+mkdir -p plans/sub .asdlc .worktrees/w Plans; cp tests/test_a.py plans/t.py; cp tests/test_a.py .asdlc/t.py; cp tests/test_a.py .worktrees/w/t.py
+cp tests/test_a.py Plans/t.py; cp tests/test_a.py tests/.env.local; cp tests/test_a.py tests/.ENV
+for c in "./tests/test_a.py" "tests/./test_a.py" "plans/t.py" "Plans/t.py" ".asdlc/t.py" ".worktrees/w/t.py" "tests/.env.local" "tests/.ENV"; do
+  bad_one "$c::test_keeps_x" pass; assert_eq "$OUT" "MSW FAIL 1 of 8: no test MSW-1" "a path stage refuses is no test [$c]"
+  assert_eq "$("$BASH" -c '. "$1"; . "$2"; stage_path_ok "$3" >/dev/null && echo ok || echo refused' _ "$SHARED/plan-lib.sh" "$SHARED/tree-lib.sh" "$c" 2>/dev/null)" "refused" "stage_path_ok refuses [$c] too"
+done
 
 t "bad rows: edited, swapped, missing, extra, duplicated rows, another header, no table"
 sandbox; setup_tests

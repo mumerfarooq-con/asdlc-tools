@@ -229,7 +229,9 @@ Never Read or edit the table, `plans/<ID>/must-still-work.md`, yourself (its cel
      `must-still-work fix`, the `MSW FAIL …` line and the table path (with `--tree`, the tree rule too). `EXECUTOR BLOCKED` → treat it as a
      task's BLOCKED: surface to the user and pause (under `--claimed`, report BLOCKED, so the caller marks the plan `failed`). Run the
      *Drift check* after it, then steps 2 and 3 again. At most 2 fix cycles in all.
-   - `MSW FAIL` with only the groups `no test`, `bad row`, `no table` or `examples` → step 2 once more with the line, then step 3.
+   - `MSW FAIL` with an `examples` group (alone or with others) → escalate at once, no tester retry (the tester cannot edit the plan's
+     `Example:` lines): keep the claim as below and tell the user "re-plan: add `Example:` lines under Tests to match the ticket, then re-approve".
+   - `MSW FAIL` with only the groups `no test`, `bad row` or `no table` → step 2 once more with the line, then step 3.
    - Still `MSW FAIL` after that, a non-zero exit, or any other output → it counts as `MSW FAIL`: escalate to the user with the line, keeping
      the claim (run *Release* only if the run ends there, without `--claimed`).
    `check` exits 0 for both lines: read the words, not the exit status.

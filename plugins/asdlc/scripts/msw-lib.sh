@@ -20,14 +20,16 @@
 #
 # What the check decides (msw_check), per row:
 #   Test cell    "manual: <steps>" (at least 10 bytes of steps), or one or more "<path>::<name>" joined by "; ".
-#                <path>: relative, [A-Za-z0-9._/@+-], no ".." segment, no leading "-" or "/", a regular file that
+#                <path>: relative, [A-Za-z0-9._/@+-], no ".." or "." segment, no leading "-" or "/", a regular file that
 #                is not a symbolic link (nor reached through one) inside the build tree: the tree the plan's
 #                build claim records (test-env.sh's "tree"), else the repository root. <name>, after the last
-#                "::": 3 to 200 bytes, no control character or backtick, on a definition line of that file: a
-#                line that has the name (as a whole identifier where it begins or ends with an identifier
-#                character) and one of "def ", "func ", "fn ", "function ", "void ", "sub ", or test, it, specify,
-#                scenario or describe followed by "(" or a space and a quote. Any other line holding the name
-#                (a comment, a string) does not count.
+#                "::": 3 to 200 bytes, no control character or backtick, the identifier that a definition line of that file
+#                defines: after "def ", "func " (and a Go receiver), "fn ", "function ", "void " or "sub ", the name
+#                as a whole identifier; or after test, it, specify, scenario or describe, then "(" or a space and a
+#                quote, the quoted text is exactly the name. The line's first non-blank characters are not a comment
+#                marker (#, //, /*, *, --, ;), and the keyword is not inside a string literal. A name in a comment,
+#                a string or a parameter list does not count. The path also is not one "run-state.sh stage" refuses
+#                (no "." segment; not under plans/, prds/, .asdlc/, .git/, .worktrees/; no .env* name, any case).
 #   Result cell  pass or fail (needs at least one reference, all valid) or manual (needs a manual: cell).
 #                An empty cell, the row's own hint, or "none" is unfilled.
 #   no test      the Test cell is empty, a hint, "none", an invalid reference, a manual: cell that is too short,
@@ -101,22 +103,71 @@ msw_tree() {
   return 0
 }
 
-# msw_defined <file> <name>: 0 when a definition line of the file holds the name (see the header).
+# msw_defined <file> <name>: 0 when a definition line of the file defines the name (see the header).
 msw_defined() {
   tr '\000' ' ' < "$1" | NAME="$2" LC_ALL=C awk '
     function idc(c) { return (c ~ /^[A-Za-z0-9_]$/) }
-    BEGIN { nm = ENVIRON["NAME"]; ln = length(nm); fc = substr(nm, 1, 1); lc_ = substr(nm, ln, 1) }
-    found { next }
-    $0 !~ /(^|[^A-Za-z0-9_])(def|func|fn|function|void|sub)[ \t]/ && \
-    $0 !~ /(^|[^A-Za-z0-9_])(test|it|specify|scenario|describe)([ \t]*\([ \t]*|[ \t]+)["\047`]/ { next }
-    {
+    function blank(c) { return (c == " " || c == "\t") }
+    function skipb(s) { sub(/^[ \t]+/, "", s); return s }
+    # in_str(s, pos): 1 when position pos of s is inside a string literal (quotes opened before it)
+    function in_str(s, pos,    i, c, q) {
+      q = ""
+      for (i = 1; i < pos; i++) {
+        c = substr(s, i, 1)
+        if (q != "") { if (c == "\\") i++; else if (c == q) q = "" }
+        else if (c == "\"" || c == "\047" || c == "`") q = c
+      }
+      return (q != "")
+    }
+    # starts_name(r): r begins with the name as a whole identifier
+    function starts_name(r) {
+      if (substr(r, 1, ln) != nm) return 0
+      if (idc(lc_) && idc(substr(r, ln + 1, 1))) return 0
+      return 1
+    }
+    function try_def(k,    p, q, r, c) {
       p = 1
-      while ((q = index(substr($0, p), nm)) > 0) {
+      while ((q = index(substr($0, p), k)) > 0) {
         q += p - 1
-        b = (q > 1) ? substr($0, q - 1, 1) : ""; a = substr($0, q + ln, 1)
-        if (!(idc(fc) && idc(b)) && !(idc(lc_) && idc(a))) { found = 1; break }
+        c = (q > 1) ? substr($0, q - 1, 1) : ""
+        if (!idc(c) && blank(substr($0, q + length(k), 1)) && !in_str($0, q)) {
+          r = skipb(substr($0, q + length(k)))
+          if (k == "func" && substr(r, 1, 1) == "(") { sub(/^\([^)]*\)/, "", r); r = skipb(r) }
+          if (starts_name(r)) return 1
+        }
         p = q + 1
       }
+      return 0
+    }
+    function try_q(k,    p, q, r, c, qc) {
+      p = 1
+      while ((q = index(substr($0, p), k)) > 0) {
+        q += p - 1
+        c = (q > 1) ? substr($0, q - 1, 1) : ""
+        c2 = substr($0, q + length(k), 1)
+        if (!idc(c) && (c2 == "(" || blank(c2)) && !in_str($0, q)) {
+          r = skipb(substr($0, q + length(k)))
+          if (substr(r, 1, 1) == "(") r = skipb(substr(r, 2))
+          qc = substr(r, 1, 1)
+          if (qc == "\"" || qc == "\047" || qc == "`") {
+            r = substr(r, 2)
+            if (substr(r, 1, ln) == nm && substr(r, ln + 1, 1) == qc) return 1
+          }
+        }
+        p = q + 1
+      }
+      return 0
+    }
+    BEGIN {
+      nm = ENVIRON["NAME"]; ln = length(nm); lc_ = substr(nm, ln, 1)
+      nd = split("def func fn function void sub", D, " "); nq = split("test it specify scenario describe", Q, " ")
+    }
+    found { next }
+    {
+      t = skipb($0)
+      if (t ~ /^(#|\/\/|\/\*|\*|--|;)/) next
+      for (i = 1; i <= nd; i++) if (try_def(D[i])) { found = 1; next }
+      for (i = 1; i <= nq; i++) if (try_q(Q[i])) { found = 1; next }
     }
     END { exit (found ? 0 : 1) }'
 }
@@ -130,7 +181,10 @@ msw_ref_ok() {
   p="${ref%%::*}"; n="${ref##*::}"
   re_ok "$p" '^[A-Za-z0-9._/@+-]+$' || return 1
   case "$p" in -*|/*|*/) return 1 ;; esac
-  case "/$p/" in */../*|*//*) return 1 ;; esac
+  case "/$p/" in */../*|*/./*|*//*) return 1 ;; esac
+  # the paths "run-state.sh stage" refuses (stage_path_ok): check and stage must agree
+  case "$(printf '%s' "${p%%/*}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in plans|prds|.asdlc|.git|.worktrees) return 1 ;; esac
+  case "$(printf '%s' "${p##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in .env*) return 1 ;; esac
   re_ok "$n" '^[^[:cntrl:]`]{3,200}$' || return 1
   cur="$MSW_TREE"; rest="$p"
   while [ -n "$rest" ]; do
