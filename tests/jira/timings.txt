@@ -3,7 +3,6 @@
 # run.sh keeps each machine's own times in the git dir; refresh this file from one of those
 # (<git common dir>/asdlc-test-times-jira) when the order drifts far.
 449 test-context.sh
-333 test-test-env.sh
 272 test-worktree.sh
 228 test-plan-state.sh
 216 test-run-claims.sh
@@ -17,9 +16,9 @@
 129 test-mcp-capture.sh
 122 test-ticket-check-strict.sh
 119 test-gc.sh
+114 test-test-env-tree.sh
 101 test-jira-writes.sh
 99 test-setup.sh
-82 test-ticket-check-resume.sh
 68 test-run-state.sh
 67 test-hygiene.sh
 63 test-pr-description.sh

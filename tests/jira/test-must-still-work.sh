@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # must-still-work.sh (init, check, files) and msw-lib.sh: the table a script writes from a plan's "Must still work"
 # items (and its "Example:" lines on the last slice), the check that decides it, the item reader in plan-lib.sh,
-# and the ticket example count (ticket-check.sh examples). Offline. Synthetic sessions only, as in test-test-env.sh:
+# and the ticket example count (ticket-check.sh examples). Offline. Synthetic sessions only, as in test-env-common.sh:
 # session A is this test shell, session B a holder process.
 . "$(dirname "$0")/helpers.sh"
 MSW="$SHARED/must-still-work.sh"; PS="$SHARED/plan-state.sh"; TC="$S/ticket-check.sh"; TE="$SHARED/test-env.sh"
