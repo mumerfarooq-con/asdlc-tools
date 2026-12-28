@@ -1,0 +1,5 @@
+# Seconds per test file, for run.sh's slowest-first order (see tests/jira/timings.txt).
+8 test-base.sh
+6 test-impact.sh
+4 test-ovo-dir.sh
+3 test-hygiene.sh

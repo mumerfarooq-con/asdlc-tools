@@ -1,0 +1,41 @@
+# Seconds per test file, for run.sh's slowest-first order when this machine has no times of its own
+# yet (CI and a fresh clone). Only the order matters. These are from a 12-way parallel run on a Mac.
+# run.sh keeps each machine's own times in the git dir; refresh this file from one of those
+# (<git common dir>/asdlc-test-times-jira) when the order drifts far.
+449 test-context.sh
+341 test-ticket-check.sh
+333 test-test-env.sh
+272 test-worktree.sh
+228 test-plan-state.sh
+216 test-run-claims.sh
+203 test-review-queue.sh
+196 test-cleanup.sh
+179 test-claims.sh
+165 test-must-still-work.sh
+155 test-review-mode.sh
+150 test-slices.sh
+129 test-mcp-capture.sh
+119 test-gc.sh
+101 test-jira-writes.sh
+99 test-setup.sh
+68 test-run-state.sh
+67 test-hygiene.sh
+63 test-pr-description.sh
+62 test-edit-guard.sh
+54 test-ids-urls.sh
+50 test-mcp-contract.sh
+48 test-bitbucket-seam.sh
+45 test-ticket-sections.sh
+44 test-http.sh
+36 test-impact-scan.sh
+26 test-mine.sh
+18 test-large-input.sh
+14 test-review-record.sh
+12 test-review-brief.sh
+11 test-review-report.sh
+8 test-conf.sh
+6 test-lookups.sh
+4 test-tour-git.sh
+3 test-ticket-to-prd.sh
+2 test-impact-core.sh
+1 test-shared.sh

@@ -13,7 +13,8 @@ MARKER='<!-- asdlc'
 # drop that alternation once those plans are retired.
 MARKER_RE='^<!-- (asdlc|jira-run:approval)[ \t]*$'
 PROGRESS='<!-- asdlc:progress -->'
-. "$(dirname "${BASH_SOURCE[0]}")/fp-sources.sh"   # FP_SOURCES, fp_source_ok
+_pld="${BASH_SOURCE[0]%/*}"; [ "$_pld" != "${BASH_SOURCE[0]}" ] || _pld=.   # dirname without a process
+. "$_pld/fp-sources.sh"   # FP_SOURCES, fp_source_ok
 
 die() { echo "$2" >&2; exit "$1"; }
 
@@ -29,7 +30,14 @@ trap cleanup EXIT
 # the plan is then a rename inside one directory (atomic, never a copy across file systems), and no
 # write depends on TMPDIR. The name starts with a dot and does not end .plan.md, so no plans/*.plan.md
 # glob ever sees it; the EXIT trap above removes it on every exit path.
-plan_tmp() { mktemp "$(dirname "$plan")/.$(basename "$plan").tmp.XXXXXX"; }
+plan_tmp() {  # dirname and basename of $plan without a process
+  local d="${plan%/*}" b="${plan##*/}"
+  [ "$d" != "$plan" ] || d=.
+  [ -n "$d" ] || d=/
+  mktemp "$d/.$b.tmp.XXXXXX"
+}
+# plan_base: the plan's file name without .plan.md, in PLAN_BASE (basename "$plan" .plan.md, no process).
+plan_base() { PLAN_BASE="${plan##*/}"; [ "$PLAN_BASE" = .plan.md ] || PLAN_BASE="${PLAN_BASE%.plan.md}"; }
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}';
         else shasum -a 256 | awk '{print $1}'; fi; }
@@ -195,7 +203,7 @@ compute_state() {
   case "$st" in
     approved) if [ -n "$STORED_HASH" ] && [ "$CUR_HASH" = "$STORED_HASH" ]; then STATE=RUNNABLE; STATE_CODE=0
               elif [ "$HASH_KIND" = stamped ]; then STATE=PENDING; STATE_CODE=10
-                   STATE_MSG="$never — run /asdlc:plan approve $(basename "$plan" .plan.md)"
+                   plan_base; STATE_MSG="$never — run /asdlc:plan approve $PLAN_BASE"
               else STATE=EDITED; STATE_CODE=11
                    STATE_MSG="  plan body changed since it was approved — 'plan-state.sh diff-approved' shows the change; re-approve it (/asdlc:plan approve), or re-plan"
               fi ;;
@@ -644,7 +652,7 @@ plan_ticket_examples() {
   key="$(hdr_get "$plan" ticket)"
   if has_eol "$key" || ! re_ok "$key" '^[A-Z][A-Z0-9_]*-[0-9]+$'; then return 3; fi
   [ -d "$(dirname "$plan")/$key/raw" ] && [ ! -L "$(dirname "$plan")/$key" ] || return 3
-  out="$("$BASH" "$(dirname "${BASH_SOURCE[0]}")/../jira/scripts/ticket-check.sh" examples "$key" 2>/dev/null)" || rc=$?
+  out="$("$BASH" "$_pld/../jira/scripts/ticket-check.sh" examples "$key" 2>/dev/null)" || rc=$?
   [ "$rc" -eq 0 ] || return 1
   re_ok "$out" '^EXAMPLES [0-9]{1,6}$' || return 1
   printf '%s\n' "${out#EXAMPLES }"
@@ -654,7 +662,7 @@ plan_ticket_examples() {
 do_validate() {
   local id="" has=0 rc=0
   if has_block "$plan"; then id="$(hdr_get "$plan" ticket)"; fi
-  [ -n "$id" ] || id="$(basename "$plan" .plan.md)"
+  if [ -z "$id" ]; then plan_base; id="$PLAN_BASE"; fi
   if ! has_eol "$id" && re_ok "$id" '^[A-Za-z0-9][A-Za-z0-9._-]*$' && [ -f "plans/$id/impact.md" ]; then has=1; fi
   body_of "$plan" | approved_part | validate_part "$has" || rc=$?
   body_of "$plan" | approved_part | slices_part >/dev/null || rc=$?

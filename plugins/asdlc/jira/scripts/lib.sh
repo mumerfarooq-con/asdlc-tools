@@ -13,8 +13,9 @@
 # Bitbucket MCP setup that is not usable). A token unset (asdlc_need_jira, asdlc_need_bb) is 1 too,
 # from bash's ${VAR:?}. Every other function returns a status, described where it is defined.
 
-ASDLC_JIRA_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ASDLC_JIRA_HOME="$(dirname "$ASDLC_JIRA_SCRIPTS")"
+_ld="${BASH_SOURCE[0]%/*}"; [ "$_ld" != "${BASH_SOURCE[0]}" ] || _ld=.   # dirname without a process
+ASDLC_JIRA_SCRIPTS="$(cd "$_ld" && pwd)"
+ASDLC_JIRA_HOME="${ASDLC_JIRA_SCRIPTS%/*}"; [ -n "$ASDLC_JIRA_HOME" ] || ASDLC_JIRA_HOME=/
 # The plugin's shared scripts (plan-state.sh): absolute, so no caller keeps a ../ path in use.
 ASDLC_SHARED_SCRIPTS="$(cd "$ASDLC_JIRA_HOME/../scripts" && pwd)"
 . "$ASDLC_SHARED_SCRIPTS/worktree-lib.sh"   # asdlc_linked_worktree
@@ -71,7 +72,7 @@ asdlc_trim() {  # <string> -> string without leading/trailing whitespace
 }
 
 asdlc_is_conf_key() {
-  case " $(printf '%s' "$ASDLC_CONF_KEYS" | tr '\n' ' ') " in *" $1 "*) return 0 ;; esac
+  case " ${ASDLC_CONF_KEYS//$'\n'/ } " in *" $1 "*) return 0 ;; esac
   return 1
 }
 
@@ -385,7 +386,7 @@ asdlc_download() {
   ASDLC_CURL_ACCEPT='*/*' asdlc_http jira GET "$path" "$tmp" \
     -L --max-redirs 3 --proto =https --proto-redir =https \
     --max-filesize "$max" --max-time 60 >"$codef"
-  code="$(cat "$codef")"; rm -f "$codef"
+  code="$(<"$codef")"; rm -f "$codef"
   if [ "$ASDLC_CURL_RC" = "63" ]; then rm -f "$tmp"; printf 'size'; return 1; fi  # curl: file too large
   if ! asdlc_http_ok "$code"; then rm -f "$tmp"; printf '%s' "$code"; return 1; fi
   size="$(wc -c < "$tmp" | tr -d ' ')"
@@ -496,10 +497,15 @@ asdlc_split_csv() { printf '%s' "$1" | tr ',' '\n' | while IFS= read -r i || [ -
 # de-duplicated. A word must be 2 to 40 letters; each bad project word gets one stderr line and is left out
 # (status 2, the good words still printed). More than 100 words: the first 100 printed, status 2.
 asdlc_topics() {
-  local LC_ALL=C out="" seen="," w lw rc=0 n=0 shown
-  while IFS= read -r w; do
+  local LC_ALL=C out="" seen="," w lw rc=0 n=0 shown raw lowered nl=$'\n'
+  # One list for the built-in words and the project's, split on commas; one tr lowers all of it
+  # (it keeps the line structure, so the words and their lower-case forms pair up line by line).
+  raw="${ASDLC_TOPICS_BUILTIN}${nl}${SENSITIVE_TOPICS:-}"; raw="${raw//,/$nl}"
+  lowered="$(printf '%s' "$raw" | tr 'A-Z' 'a-z')"
+  while IFS= read -r w <&3 && IFS= read -r lw <&4; do
+    w="${w#"${w%%[![:space:]]*}"}"; w="${w%"${w##*[![:space:]]}"}"
+    lw="${lw#"${lw%%[![:space:]]*}"}"; lw="${lw%"${lw##*[![:space:]]}"}"
     [ -n "$w" ] || continue
-    lw="$(printf '%s' "$w" | LC_ALL=C tr 'A-Z' 'a-z')"
     if ! [[ $lw =~ ^[a-z]{2,40}$ ]]; then
       shown="$(printf '%s' "$w" | LC_ALL=C tr -cd '[:print:]' | cut -c1-40)"
       echo "SENSITIVE_TOPICS: '$shown' is not a single word of letters" >&2; rc=2; continue
@@ -507,7 +513,7 @@ asdlc_topics() {
     case "$seen" in *",$lw,"*) continue ;; esac
     if [ "$n" -ge 100 ]; then echo "SENSITIVE_TOPICS: more than 100 words, the rest are ignored" >&2; rc=2; break; fi
     seen="$seen$lw,"; n=$((n + 1)); out="$out${out:+,}$lw"
-  done < <({ printf '%s' "$ASDLC_TOPICS_BUILTIN" | tr ',' '\n'; printf '\n'; printf '%s' "${SENSITIVE_TOPICS:-}" | tr ',' '\n' | while IFS= read -r w || [ -n "$w" ]; do asdlc_trim "$w"; printf '\n'; done; })
+  done 3<<<"$raw" 4<<<"$lowered"
   printf '%s\n' "$out"
   return "$rc"
 }

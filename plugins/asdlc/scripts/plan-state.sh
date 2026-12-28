@@ -163,9 +163,10 @@
 # another session holds the plan's claim live (nothing written).
 set -euo pipefail
 # plan-lib.sh holds the shared helpers (hash, state, validate); approve is in plan-approve.sh.
-. "$(dirname "${BASH_SOURCE[0]}")/plan-lib.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/claim-lib.sh"     # sources session-lib.sh
+_psd="${BASH_SOURCE[0]%/*}"; [ "$_psd" != "${BASH_SOURCE[0]}" ] || _psd=.   # dirname without a process
+. "$_psd/plan-lib.sh"
+. "$_psd/worktree-lib.sh"
+. "$_psd/claim-lib.sh"     # sources session-lib.sh
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
@@ -364,7 +365,7 @@ esac
 case "$cmd" in
   claim|release|force-release|claimed) ;;
   stamp)
-    ticket="${3:-$(basename "$plan" .plan.md)}"
+    if [ -n "${3:-}" ]; then ticket="$3"; else plan_base; ticket="$PLAN_BASE"; fi
     # The ticket lands in the header, so it must not carry a newline or anything odd.
     if has_eol "$ticket" || ! re_ok "$ticket" '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
       die 2 "refusing: ticket must match [A-Za-z0-9][A-Za-z0-9._-]* (a key like PROJ-142 or a PRD basename)"
@@ -586,7 +587,7 @@ case "$cmd" in
     [ -f "$plan" ] || die 2 "no such plan: $plan"
     has_block "$plan" || die 16 "no header block in $plan — run 'plan-state.sh stamp' first"
     slice_hdr_ok || die 2 "the slice header is not a whole number from 1 to 999"
-    rid_key="$(hdr_get "$plan" ticket)"; [ -n "$rid_key" ] || rid_key="$(basename "$plan" .plan.md)"
+    rid_key="$(hdr_get "$plan" ticket)"; if [ -z "$rid_key" ]; then plan_base; rid_key="$PLAN_BASE"; fi
     rid_k="$(hdr_get "$plan" slice)"; [ -n "$rid_k" ] || rid_k=1
     if [ "$((10#$rid_k))" -gt 1 ]; then echo "$rid_key-s$((10#$rid_k))"; else echo "$rid_key"; fi
     ;;
@@ -636,7 +637,7 @@ case "$cmd" in
     stub_kind="$3"; stub_reason="$4"
     case "$stub_kind" in needs-info|blocked) ;; *) die 2 "refusing: a stub is needs-info or blocked" ;; esac
     case "$plan" in *.plan.md) ;; *) die 2 "refusing: $plan is not a *.plan.md file" ;; esac
-    stub_ticket="$(basename "$plan" .plan.md)"
+    plan_base; stub_ticket="$PLAN_BASE"
     if has_eol "$stub_ticket" || ! re_ok "$stub_ticket" '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
       die 2 "refusing: the ticket must match [A-Za-z0-9][A-Za-z0-9._-]*"
     fi

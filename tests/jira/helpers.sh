@@ -18,11 +18,55 @@ unset JIRA_EMAIL JIRA_TOKEN BITBUCKET_TOKEN BITBUCKET_EMAIL JIRA_URL JIRA_PROJEC
       FAKECURL_LOG FAKECURL_BODY FAKECURL_CODE FAKECURL_EXIT
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
        GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+# Nor on the git state of whatever started them (a git hook running the suite exports GIT_DIR and
+# GIT_INDEX_FILE, an alias exports GIT_CONFIG_PARAMETERS): every sandbox is a repo of its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+      GIT_COMMON_DIR GIT_NAMESPACE GIT_PREFIX GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS \
+      GIT_CONFIG_COUNT GIT_TEMPLATE_DIR GIT_EXEC_PATH
 
 PASS=0; FAIL=0; CURRENT=""
 SANDBOXES=()
 cleanup() { local d; for d in ${SANDBOXES[@]+"${SANDBOXES[@]}"}; do rm -rf "$d"; done; }
 trap cleanup EXIT
+
+# This file's scratch dir (removed by cleanup): run()'s capture files and the test-only git setup.
+TEST_TMP="$(mktemp -d)" || exit 1; SANDBOXES+=("$TEST_TMP")
+
+# Test-only git config. Tests never read the developer's global or system config, so they never sign
+# a commit with the developer's key (or need their ssh-agent), never run their hooks, and see the same
+# defaults on every machine. A test's own `git config` (repo-local) still applies on top. The template
+# dir holds only info/exclude (git's default text; tests and scripts append to it): no sample hooks.
+mkdir -p "$TEST_TMP/git-template/info"
+printf '%s\n' '# git ls-files --others --exclude-from=.git/info/exclude' "# Lines that start with '#' are comments." \
+  '# For a project mostly in C, the following would be a good set of' \
+  '# exclude patterns (uncomment them if you want to use them):' '# *.[oa]' '# *~' > "$TEST_TMP/git-template/info/exclude"
+printf '[user]\n\tname = test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[core]\n\tfsmonitor = false\n[init]\n\tdefaultBranch = main\n\ttemplateDir = %s\n' \
+  "$TEST_TMP/git-template" > "$TEST_TMP/gitconfig"
+export GIT_CONFIG_GLOBAL="$TEST_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
+
+# macOS: /usr/bin/git is an xcrun shim that adds 15-25 ms to every git call. When it is the git on
+# PATH, a link to the real binary goes first instead (one link, not the whole tools dir, so nothing
+# else on PATH is shadowed), with git's real exec path, which it cannot find through a link.
+if [ "$(command -v git)" = /usr/bin/git ] && [ -x /usr/bin/xcrun ]; then
+  _g="$(/usr/bin/xcrun --find git 2>/dev/null)" || _g=""
+  if [ -n "$_g" ] && [ "$_g" != /usr/bin/git ] && [ -x "$_g" ] && _x="$("$_g" --exec-path 2>/dev/null)"; then
+    mkdir -p "$TEST_TMP/gitbin" && ln -s "$_g" "$TEST_TMP/gitbin/git" &&
+      export PATH="$TEST_TMP/gitbin:$PATH" GIT_EXEC_PATH="$_x"
+  fi
+  unset _g _x
+fi
+
+# A PID that no process has, now or later in the run: the kernel never hands it out (macOS and the
+# BSDs allocate PIDs below 99999, Linux below pid_max). The PID of an exited child, the old way, can be
+# reused by another process while a long file, or many files in parallel, keep forking.
+dead_pid() {
+  local p=99999
+  [ -r /proc/sys/kernel/pid_max ] && p="$(</proc/sys/kernel/pid_max)"
+  if kill -0 "$p" 2>/dev/null || ps -p "$p" >/dev/null 2>&1; then
+    true & p=$!; wait "$p"       # not expected: fall back to an exited child
+  fi
+  printf '%s\n' "$p"
+}
 
 t()   { CURRENT="$1"; }
 ok()  { PASS=$((PASS + 1)); }
@@ -91,13 +135,18 @@ approve_plan() {  # <plan> [status]
 }
 
 # Run a command, capturing stdout, stderr and exit code into OUT, ERR, CODE.
+# The capture files are fixed per file and per nesting depth (a command that is itself a function
+# calling run gets its own pair), read back without a cat: no mktemp, cat or rm per call.
+RUN_DEPTH=0
 run() {
-  local o e; o="$(mktemp)"; e="$(mktemp)"
+  local o="$TEST_TMP/run$RUN_DEPTH.out" e="$TEST_TMP/run$RUN_DEPTH.err"
+  RUN_DEPTH=$((RUN_DEPTH + 1))
   "$@" >"$o" 2>"$e"; CODE=$?
-  OUT="$(cat "$o")"; ERR="$(cat "$e")"; rm -f "$o" "$e"
+  RUN_DEPTH=$((RUN_DEPTH - 1))
+  OUT="$(<"$o")"; ERR="$(<"$e")"
 }
 
 finish() {
-  echo "$(basename "$0"): $PASS passed, $FAIL failed"
+  echo "${0##*/}: $PASS passed, $FAIL failed"
   [ "$FAIL" -eq 0 ]
 }

@@ -4,6 +4,24 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.22.1] - 2026-12-28
+
+Faster tests, and a test suite that no longer depends on the developer's git setup.
+
+### Changed
+
+- **The test runner runs files in parallel.** `tests/jira/run.sh [-j N] [--changed] [name]` (also used by `tests/ovo/run.sh`) runs the test files concurrently, slowest first, one log per file printed in order; `-j 1` keeps the old serial run. The full jira suite goes from about 40 minutes to under 8 on a Mac, and CI runs it with `-j 4`.
+- **`run.sh --changed`** runs only the test files that cover what changed since `main` (following which scripts source which), plus the hygiene test; for agents and quick local runs.
+- **One suite lock across worktrees**: two full runs queue instead of competing; a status file shows progress. CONTRIBUTING.md says only the orchestrating session runs the full suite.
+- **Fewer process starts in hot paths** (one `tr` for the whole topic list; no `dirname`/`basename` forks in `review-mode.sh`, `plan-state.sh`, `ticket-check.sh`, `run-state.sh`, `jira-context.sh`): about a third fewer per call; behaviour unchanged.
+
+### Fixed
+
+- **The tests used the developer's global git config**, so every sandbox commit was signed with their key and depended on their ssh-agent. The tests now use a test-only git config (no signing, no system config, no hooks, no auto gc) and, on macOS, call git directly instead of through Apple's wrapper.
+- A "dead" PID reused across long or parallel runs could clash with a live process; the tests now use a PID the system never assigns.
+- `run.sh --changed` matches file names with regex characters (`(`, `[`, `+` …) literally, so it no longer picks too few tests; outside a git checkout the lock lives in a private per-user directory.
+- Two test checks piped a whole file into `grep -q` under `pipefail`; when `grep -q` exited early the producer could die of SIGPIPE, failing the hygiene test on CI at random or passing a review-record check falsely. They now read here-strings.
+
 ## [1.22.0] - 2026-12-28
 
 A build now fails when a "Must still work" item has no test or a failing one, and no commit or PR is made until a script says every item is mapped.

@@ -299,7 +299,8 @@
 # another session; 11 the approved part changed (re-stamp, re-approve), or the plan was never approved (a stamp hash);
 # 16 no header block; 19 the merge is not confirmed.
 set -euo pipefail
-. "$(dirname "$0")/lib.sh"
+_sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
+. "$_sd/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
