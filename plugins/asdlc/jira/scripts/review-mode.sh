@@ -50,7 +50,8 @@
 # checkout it cannot enter. The callers fail closed on any non-zero exit:
 # review-pr's automatic depth reads it as "security", jira-run as "council".
 set -euo pipefail
-. "$(dirname "$0")/lib.sh"
+_sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
+. "$_sd/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"   # body_of, approved_part, re_ok; it sets an EXIT handler, replaced just below
 TMPD=""
@@ -178,7 +179,7 @@ esac
 drc=0
 git diff --no-ext-diff --no-textconv --no-color --text --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" "$head_sha" \
   2>/dev/null | head -c $((DIFF_CAP_BYTES + 1)) | tr '\000' ' ' > "$TMPD/diff" || drc=$?
-[ "$(wc -c < "$TMPD/diff" | tr -d ' ')" -le "$DIFF_CAP_BYTES" ] \
+[ "$(( $(wc -c < "$TMPD/diff") ))" -le "$DIFF_CAP_BYTES" ] \
   || council_because "diff too large to scan (> $DIFF_CAP_BYTES bytes)"
 [ "$drc" -eq 0 ] || council_because "git diff failed"
 META="$TMPD/meta" TEXT="$TMPD/text" RMETA="$TMPD/rmeta" RTEXT="$TMPD/rtext" awk '

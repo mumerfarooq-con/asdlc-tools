@@ -86,7 +86,8 @@ if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || [ -
   echo "claim-lib.sh: source plan-lib.sh first (die, re_ok and the EXIT trap that removes \$otmp)" >&2
   return 2 2>/dev/null || exit 2
 fi
-. "$(dirname "${BASH_SOURCE[0]}")/session-lib.sh"
+_cld="${BASH_SOURCE[0]%/*}"; [ "$_cld" != "${BASH_SOURCE[0]}" ] || _cld=.   # dirname without a process
+. "$_cld/session-lib.sh"
 
 CLAIM_GRACE=60   # seconds a lock directory with a missing or empty owner counts as being written
 CLAIM_FIELDS="session pid lstart host purpose run since"   # required keys
@@ -129,7 +130,7 @@ claim_here() {
 # Returns 1 for a plan path that does not end .plan.md (such a plan has no claim).
 claim_paths() {
   case "$plan" in *.plan.md) ;; *) return 1 ;; esac
-  CL_ID="$(basename "$plan" .plan.md)"
+  CL_ID="${plan##*/}"; [ "$CL_ID" = .plan.md ] || CL_ID="${CL_ID%.plan.md}"   # basename "$plan" .plan.md
   CL_PARENT="${plan%.plan.md}"
   CL_DIR="$CL_PARENT/.run.lock"
 }

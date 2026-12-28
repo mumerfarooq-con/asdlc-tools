@@ -86,11 +86,12 @@
 # stub|unstub), nothing written; 1 an unexpected failure (a missing or bad config, a tool that failed):
 # no verdict line is printed, so the caller must not plan unchecked.
 set -euo pipefail
-. "$(dirname "$0")/lib.sh"
+_sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
+. "$_sd/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # fp_source_ok (used by raw_source)
-. "$(dirname "$0")/context-lib.sh"                 # raw_source, mcp_view
-. "$(dirname "$0")/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file/validate
-. "$(dirname "$0")/ticket-state-lib.sh"            # tc_state_read/write, tc_record_move (plans/<KEY>/ticket-check.json)
+. "$_sd/context-lib.sh"                 # raw_source, mcp_view
+. "$_sd/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file/validate
+. "$_sd/ticket-state-lib.sh"            # tc_state_read/write, tc_record_move (plans/<KEY>/ticket-check.json)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 D=""; DONE=""
@@ -153,7 +154,7 @@ case "$SUB" in
   pending)
     for f in plans/*/ticket-check.json; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
-      k="$(basename "$(dirname "$f")")"; asdlc_is_key "$k" || continue
+      k="${f%/*}"; k="${k##*/}"; asdlc_is_key "$k" || continue
       # Only a :todo move is ever pending. A needs-info move waits for the questions comment and run asks for it.
       want="$(jq -r '.move | if type == "object" and .done == false and .want == "todo" then .want else empty end' "$f" 2>/dev/null)" || continue
       [ -n "$want" ] || continue

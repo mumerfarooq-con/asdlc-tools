@@ -1672,7 +1672,7 @@ assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$tsl")" "0" "ticket-state-lib.s
 bash -n "$tsl" && ok || nok "ticket-state-lib.sh syntax"
 assert_eq "$(grep -c '^tc_' "$P/jira/scripts/ticket-lib.sh" | tr -d ' ')" "0" "ticket-lib.sh (the parser) holds no tc_* state function"
 assert_eq "$(grep -c '^tc_[a-z_]*() ' "$tsl" | tr -d ' ')" "7" "ticket-state-lib.sh holds the seven tc_* functions (state, move, comment, questions tag, body, tag scan)"
-assert_contains "$(cat "$P/jira/scripts/ticket-check.sh")" '. "$(dirname "$0")/ticket-state-lib.sh"' "ticket-check.sh sources ticket-state-lib.sh"
+assert_contains "$(cat "$P/jira/scripts/ticket-check.sh")" '. "$_sd/ticket-state-lib.sh"' "ticket-check.sh sources ticket-state-lib.sh"
 for f in bug feature ai-writer-rules; do assert_file "$P/jira/templates/tickets/$f.md"; done
 assert_eq "$(grep -c '^| <user type> | | |$' "$P/jira/templates/tickets/feature.md")" "3" "the feature table holds generic user-type rows only"
 t "M4b S1-1: one verdict spelling, no colon forms"
@@ -1716,7 +1716,7 @@ done
 
 t "M4b S1-5: context.md carries the Ticket check and the sections; a bad override template is exit 4"
 jcs="$P/jira/scripts/jira-context.sh"
-assert_contains "$(cat "$jcs")" '. "$(dirname "$0")/ticket-lib.sh"' "jira-context.sh sources ticket-lib.sh"
+assert_contains "$(cat "$jcs")" '. "$_sd/ticket-lib.sh"' "jira-context.sh sources ticket-lib.sh"
 assert_contains "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs")" "4 an override ticket template" "the header names exit 4 for fetch"
 assert_eq "$(sed -n '/^# Exit codes/,/^set -euo/p' "$jcs" | grep -c '4 a bad override ticket template')" "1" "the header names exit 4 for build"
 assert_eq "$(grep -c 'FAIL_CODE=4 fail' "$jcs")" "2" "exit 4 is raised in one place (two messages)"
