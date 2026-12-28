@@ -272,6 +272,7 @@ All 17 subagents ship inside the asdlc plugin.
 | `/asdlc:jira-run` says an older asdlc run holds the repo lock (exit 17) | A 1.12.x run is still going, or crashed. Let it finish, or run `run-state.sh force-unlock` yourself; then update asdlc in every session. See [Recovering a crashed run](plugins/asdlc/jira/README.md#recovering-a-crashed-run). |
 | A session on asdlc 1.12.x says the repo is locked by "asdlc 1.13.0 or later" | Update asdlc in that session: every session in a checkout must run 1.13.0 or later. |
 | A plan is reported "claimed by <label>" and no session is running | On the same machine a dead claim is taken over by the next run. A claim from another host needs `plan-state.sh force-release <ID>`, run by you. |
+| `/asdlc:jira-run` reports `not staged` (`stage` exit 23) or `must still work: MSW FAIL …` | A "Must still work" item has no named test, a failing one, or the plan lists fewer `Example:` lines than the ticket. Fix the named rows, or add the lines and re-approve; a plan that was executing before 1.22.0 has no table, so run `/asdlc:jira-run` again. See [Must still work](plugins/asdlc/jira/README.md#must-still-work-since-1220). |
 
 ## Contributing and releases
 

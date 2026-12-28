@@ -29,6 +29,7 @@ The caller gives you paths only: the plan, the PRD (ticket, usually its `context
 11. PR slices: if the plan has a `## PR slices` section, a slice that holds both a schema or data migration and a behaviour change is a `should-fix` (the migration belongs alone in an earlier slice). A plan with no section needs no slices unless it is large, in which case say so as a `note`.
 12. Every missing section and every "Not sure" in context.md's Ticket check is an open question or is answered by a cited comment.
 13. Risk's `Topics:` line shows the words bare (`Topics: payment, voucher` or `Topics: none`, no angle brackets) and lists the topics the change itself edits; a topic the change edits that is missing is a should-fix, and so is a bracketed or unfilled line. Do not ask for every topic impact.md marks on a usage.
+14. Tests has one `- Example: <user type> does <action>, gets <result>` line per ticket example (no angle brackets, not the template hint). A ticket example with no Example line, or an Example line that does not match any ticket example, is a should-fix.
 
 ## Severity
 - `blocker`: following the plan would break something that must still work, or leave an access path unhandled.

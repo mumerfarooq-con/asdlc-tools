@@ -1,0 +1,9 @@
+## Goal
+Let users redeem a voucher at checkout.
+
+## Examples (how we know it's done)
+- <user type> does <action> -> gets <result>
+- Include at least one "this should NOT change" example
+
+## Must still work
+Checking out without a voucher.

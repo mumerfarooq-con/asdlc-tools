@@ -28,10 +28,17 @@ wt_sandbox() {
 }
 plan_in() {  # <dir> <ID> [branch]: a stamped, approved plan in <dir>/plans
   mkdir -p "$1/plans"
-  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$2" > "$1/plans/$2.plan.md"
+  printf '# %s: plan\n\n## Must still work\n- keeps x working\n\n## Changes\n### Task 1\nDo it.\n' "$2" > "$1/plans/$2.plan.md"
   "$PS" stamp "$1/plans/$2.plan.md" >/dev/null
   approve_plan "$1/plans/$2.plan.md"
   if [ -n "${3:-}" ]; then "$PS" set "$1/plans/$2.plan.md" branch "$3" >/dev/null; fi
+}
+# msw_ok <plan>: the plan's must-still-work table, written by init and filled so that the check passes (every row a manual
+# check), for the stage tests: stage refuses (23) without a passing check. Run it where plan is a valid path (the main checkout).
+msw_ok() {
+  local f="${1%.plan.md}/must-still-work.md"
+  "$SHARED/must-still-work.sh" init "$1" >/dev/null || return 1
+  sed -e 's/<test \(MSW-[0-9]*\)>/manual: open the page and look at it/' -e 's/<result \(MSW-[0-9]*\)>/manual/' "$f" > "$f.n" && mv "$f.n" "$f"
 }
 # <dir> -> "<rc>:<main>" for asdlc_linked_worktree, run in <dir>.
 probe() { (cd "$1" && bash -c '. "$1/lib.sh"; if asdlc_linked_worktree; then echo "0:$ASDLC_MAIN_CHECKOUT"; else echo "1:$ASDLC_MAIN_CHECKOUT"; fi' x "$S" 2>&1); }
@@ -460,6 +467,7 @@ assert_eq "$(staged_in "$WT")" "" "nothing staged without the claim"
 "$PS" claim plans/PROJ-30.plan.md plan >/dev/null
 run "$RS" stage PROJ-30 -- src/a.txt; assert_eq "$CODE" "10" "a planning claim is not a build claim"
 "$PS" release plans/PROJ-30.plan.md >/dev/null; "$PS" claim plans/PROJ-30.plan.md build >/dev/null   # stage needs this session's build claim
+msw_ok plans/PROJ-30.plan.md
 mkdir -p "$WT/src"; echo a > "$WT/src/a.txt"; echo b > "$WT/b.txt"; echo wip >> "$WT/README"; echo other > "$WT/other.txt"
 echo a > "$M/src-a-in-main.txt"; mkdir -p "$M/src"; echo a > "$M/src/a.txt"; echo main >> "$M/README"
 run "$RS" stage PROJ-30 -- src/a.txt b.txt README
@@ -499,11 +507,11 @@ git -C "$M" checkout -q -- README; rm -rf "$M/src" "$M/src-a-in-main.txt"
 git -C "$M" checkout -q -b feature/PROJ-31-old; "$PS" set plans/PROJ-31.plan.md branch feature/PROJ-31-old >/dev/null
 echo legacy >> "$M/README"
 run "$RS" start-branch plans/PROJ-31.plan.md "old"; assert_eq "$(line "$OUT" 3)" "LEGACY" "legacy mode"
+msw_ok plans/PROJ-31.plan.md
 run "$RS" stage PROJ-31 -- README
 assert_eq "$CODE|$OUT" "0|staged 1 path(s) in $M (legacy: the main checkout)" "staged in the main checkout"
 assert_eq "$(staged_in "$M")" "README" "the main checkout's index"
 assert_eq "$(staged_in "$WT")" "" "not in another plan's worktree"
-
 
 # ---- 1.15.0 council F1: from inside a plan worktree, every script still acts on the main checkout --------------
 # Claude Code keeps a session's directory after `cd <WT> && <cmd>` when <WT> is inside the project. So every
@@ -521,6 +529,7 @@ run "$PS" claim plans/PROJ-40.plan.md build; assert_eq "$CODE" "0" "claim (main 
 run "$RS" start-branch plans/PROJ-40.plan.md "first"; WT40="$M/.worktrees/PROJ-40"
 assert_eq "$CODE/$(line "$OUT" 2)" "0/WORKTREE $WT40" "start-branch (main checkout)"
 run "$TE" write plans/PROJ-40.plan.md --tree "$WT40"; assert_eq "$CODE" "0" "test env written in the worktree"
+msw_ok plans/PROJ-40.plan.md
 ms_main="$("$RS" main-status)"
 cd "$WT40"                                       # the session's directory is now the plan worktree
 run "$PS" claimed plans/PROJ-40.plan.md; assert_eq "$CODE/$OUT" "0/mine" "claimed"
@@ -656,7 +665,7 @@ done
 run "$RS" stage PROJ-50 -- config/.ENV.local; assert_contains "$ERR" "a .env file (never staged" "the .env reason"
 run "$RS" stage PROJ-50 -- PLANS/x; assert_contains "$ERR" "a path under PLANS/ (never staged)" "the case-insensitive deny list"
 run "$RS" stage PROJ-50 -- ok.txt config/envoy.txt 2>/dev/null; assert_eq "$CODE" "2" "(config/envoy.txt does not exist)"
-echo e > "$WT50/config/envoy.txt"; echo e > "$WT50/my.env"
+echo e > "$WT50/config/envoy.txt"; echo e > "$WT50/my.env"; msw_ok plans/PROJ-50.plan.md
 run "$RS" stage PROJ-50 -- ok.txt config/envoy.txt my.env; assert_eq "$CODE/$OUT" "0/staged 3 path(s) in $WT50" "names that only contain env are staged"
 git -C "$WT50" reset -q
 
@@ -720,5 +729,40 @@ run "$JS" check; assert_contains "$OUT" "FAIL  WORKTREE_LINKS path 'dangling' is
 { grep -v '^WORKTREE_LINKS=' "$M/.asdlc/jira.conf"; printf 'WORKTREE_LINKS=.venv-in\n'; } > "$P/c" && cp "$P/c" "$M/.asdlc/jira.conf"
 run "$RS" start-branch plans/PROJ-63.plan.md "x"; assert_eq "$CODE" "0" "a link that stays inside the repository is allowed"
 assert_eq "$(readlink "$M/.worktrees/PROJ-63/.venv-in")" "$M/.venv-in" "linked"
+
+# ---- stage: the must-still-work gate (1.22.0) -----------------------------------------------------------------
+t "gate: stage refuses (23) with no table, a table with hints left, a bad reference, a failing row or a bad row; nothing staged, the line on stderr"
+wt_box PROJ-32; run "$RS" start-branch plans/PROJ-32.plan.md "gate"; WT32="$M/.worktrees/PROJ-32"
+"$PS" claim plans/PROJ-32.plan.md build >/dev/null; "$TE" write plans/PROJ-32.plan.md --tree "$WT32" >/dev/null   # the claim records the tree
+echo a > "$WT32/a.txt"; T32="$M/plans/PROJ-32/must-still-work.md"
+run "$RS" stage PROJ-32 -- a.txt; assert_eq "$CODE" "23" "no table"; assert_eq "$OUT" "" "nothing on stdout"
+assert_contains "$ERR" "MSW FAIL 1 of 1: no table" "says the check's line"; assert_contains "$ERR" "nothing staged"
+assert_eq "$(staged_in "$WT32")" "" "nothing staged: no table"
+"$SHARED/must-still-work.sh" init plans/PROJ-32.plan.md >/dev/null
+run "$RS" stage PROJ-32 -- a.txt; assert_eq "$CODE" "23" "a table with its hints left in"; assert_contains "$ERR" "MSW FAIL 1 of 1: no test MSW-1"
+assert_eq "$(staged_in "$WT32")" "" "nothing staged: hints left"
+sed -e 's/<test MSW-1>/a.txt::keeps_x/' -e 's/<result MSW-1>/fail/' "$T32" > "$T32.n" && mv "$T32.n" "$T32"
+run "$RS" stage PROJ-32 -- a.txt; assert_eq "$CODE" "23" "a reference that is no test"; assert_contains "$ERR" "MSW FAIL 1 of 1: no test MSW-1"
+mkdir -p "$WT32/tests"; printf 'def test_keeps_x():\n    pass\n' > "$WT32/tests/t.py"
+sed -e 's|a.txt::keeps_x|tests/t.py::test_keeps_x|' "$T32" > "$T32.n" && mv "$T32.n" "$T32"
+run "$RS" stage PROJ-32 -- a.txt; assert_eq "$CODE" "23" "a failing row"; assert_contains "$ERR" "MSW FAIL 1 of 1: failing MSW-1"
+assert_eq "$(staged_in "$WT32")" "" "nothing staged: failing"
+sed -e 's/ | fail |$/ | passed |/' "$T32" > "$T32.n" && mv "$T32.n" "$T32"
+run "$RS" stage PROJ-32 -- a.txt; assert_eq "$CODE" "23" "a bad row"; assert_contains "$ERR" "bad row MSW-1"
+assert_eq "$(staged_in "$WT32")" "" "nothing staged: bad row"
+sed -e 's/ | passed |$/ | pass |/' "$T32" > "$T32.n" && mv "$T32.n" "$T32"
+run "$RS" stage PROJ-32 -- a.txt tests/t.py; assert_eq "$CODE/$OUT" "0/staged 2 path(s) in $WT32" "a passing table: staged, the tester's file included"
+assert_eq "$(staged_in "$WT32" | tr '\n' ' ')" "a.txt tests/t.py " "both in the index"
+git -C "$WT32" reset -q
+t "gate: a plan with no Must still work items cannot be judged: refused (23); the claim (10) and the path rules (2) come first"
+wt_box PROJ-33; printf '# PROJ-33: plan\n\n## Changes\n### Task 1\nDo it.\n' > "$M/plans/PROJ-33.plan.md"
+"$PS" stamp plans/PROJ-33.plan.md >/dev/null; approve_plan plans/PROJ-33.plan.md
+run "$RS" start-branch plans/PROJ-33.plan.md "gate"; WT33="$M/.worktrees/PROJ-33"; echo a > "$WT33/a.txt"
+run "$RS" stage PROJ-33 -- a.txt; assert_eq "$CODE" "10" "no claim: 10, not 23"
+"$PS" claim plans/PROJ-33.plan.md build >/dev/null
+run "$RS" stage PROJ-33 -- ../x; assert_eq "$CODE" "2" "a bad path: 2, not 23"
+run "$RS" stage PROJ-33 -- nope.txt; assert_eq "$CODE" "2" "a path that is not there: 2, not 23"
+run "$RS" stage PROJ-33 -- a.txt; assert_eq "$CODE" "23" "refused"
+assert_contains "$ERR" "could not run"; assert_eq "$(staged_in "$WT33")" "" "nothing staged: cannot judge"
 
 finish

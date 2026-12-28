@@ -1,7 +1,7 @@
 ---
 description: Orchestrate PRD implementation (plan → execute → review → test). By default plan a PRD and stop for file-based approval; execute an approved plan; build without approval only with --pipeline; or run a retrospective review of an already-completed PRD
 argument-hint: <path-to-prd | path-to-plan> [--plan-only | --execute | --pipeline | --review-only] [--claimed] [--tree <abs path>]
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(git status:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh init:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh files:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(git status:*), Read
 ---
 
 You are orchestrating work for: $ARGUMENTS
@@ -67,7 +67,7 @@ the command with `--pipeline` themselves.
      work in place.
    - The log only ever describes the plan's recorded branch: a re-stamp clears it, and
      `run-state.sh start-branch` refuses to cut a fresh branch for a plan whose log has entries.
-4. **Wrap up** — the *Wrap-up* below, for this slice's tasks. Leave the status `executing`, as before,
+4. **Must still work, then wrap up** — the *Must-still-work check* below, then the *Wrap-up* below, for this slice's tasks. Leave the status `executing`, as before,
    and say "slice <k> of <n>" in the summary. The caller opens this slice's PR and only then sets the status:
    `waiting` when a later slice exists (`plan-state.sh set <plan> status waiting`), `done` after the last slice.
    Never set `waiting` here: a crash before the PR exists must stay a resumable `executing` plan.
@@ -90,7 +90,7 @@ approved one, but nobody approved it: its status stays `pending`, and nothing in
    Write the *Test env file* below. Then run the *Test baseline* below.
 3. **Execute → Review → Test loop** — run the *Build loop* below on every task above the plan's progress line, in dependency order.
    A `## PR slices` section is ignored here: every slice is built on the current branch.
-4. **Wrap up** — the *Wrap-up* below, for all tasks. Say "built with `--pipeline`: nobody approved this plan". If
+4. **Must still work, then wrap up** — the *Must-still-work check* below (with `--all-slices`), then the *Wrap-up* below, for all tasks. Say "built with `--pipeline`: nobody approved this plan". If
    `plan-state.sh slice <plan>` prints `SLICE <k>/<n>` with `<n>` above 1, also say "the plan lists <n> PR slices; all were built on this branch".
    Leave the status `pending`.
 
@@ -210,14 +210,42 @@ For each task in dependency order:
 
    Independent tasks (no shared files, no dependency edge) may execute in parallel; review and test steps still run per task.
 
+## Must-still-work check (Execute and Pipeline modes)
+Once per build run, after the run's last task has `TEST PASS` and before the *Wrap-up*'s suite (a resumed run does it again).
+Every plan item under "Must still work" (and, on the last slice, every `Example:` line under Tests) gets a named test that exists, or a
+manual check with steps. A script decides, never the tester's word: route on `must-still-work.sh check`, never on a tester reply.
+Never Read or edit the table, `plans/<ID>/must-still-work.md`, yourself (its cells are plan text), and never log these steps.
+1. Run `${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh init <plan>`; in Pipeline mode `init <plan> --all-slices` (it builds every slice).
+   It prints `ITEMS <n>: <m> must still work, <e> examples`: go on. Exit 10 (another session's claim) or 2 (no items, more than 50, a plan
+   it cannot read) → report what it says. In Execute mode, run `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing <plan>`
+   (if it refuses, report that too), so the plan is approved again and the next run starts clean; then *Release* (see *Build claim*) unless
+   `--claimed`; STOP. Pipeline mode only reports, releases and stops.
+2. Invoke `prd-tester` (`run_in_background: false`) in must-still-work mode: the phrase `must-still-work mode`, the plan path, `<ID>`
+   and the table path `plans/<ID>/must-still-work.md` (with `--tree`, the tree rule too). On a retry, also pass the `MSW FAIL …` line
+   from step 3. Its reply is information only; keep its `Files:` list for the caller. Run the *Drift check* after it.
+3. Run `${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh check <plan>`. Route on its first two words only:
+   - `MSW PASS` → go on to the *Wrap-up*.
+   - `MSW FAIL` with a `failing` group → invoke `prd-executor` (`run_in_background: false`) in must-still-work fix mode: the phrase
+     `must-still-work fix`, the `MSW FAIL …` line and the table path (with `--tree`, the tree rule too). `EXECUTOR BLOCKED` → treat it as a
+     task's BLOCKED: surface to the user and pause (under `--claimed`, report BLOCKED, so the caller marks the plan `failed`). Run the
+     *Drift check* after it, then steps 2 and 3 again. At most 2 fix cycles in all.
+   - `MSW FAIL` with an `examples` group (alone or with others) → escalate at once, no tester retry (the tester cannot edit the plan's
+     `Example:` lines): keep the claim as below and tell the user "re-plan: add `Example:` lines under Tests to match the ticket, then re-approve".
+   - `MSW FAIL` with only the groups `no test`, `bad row` or `no table` → step 2 once more with the line, then step 3.
+   - Still `MSW FAIL` after that, a non-zero exit, or any other output → it counts as `MSW FAIL`: escalate to the user with the line, keeping
+     the claim (run *Release* only if the run ends there, without `--claimed`).
+   `check` exits 0 for both lines: read the words, not the exit status.
+
 ## Wrap-up (Execute and Pipeline modes)
 When the tasks of this run are DONE + APPROVED + PASS:
    - Run the full test suite once from the main session as a sanity check, with skip reasons shown, and compare its
-     counts with `./plans/<ID>/test-baseline.md`: a test failing that passed at baseline, more skips that are not accepted
+     counts with `./plans/<ID>/test-baseline.md`: any failing test that is not listed as failing in the baseline file, new tests the build
+     added included (so a row marked `pass` whose test fails stops the run before staging), more skips that are not accepted
      skips (`Expected skip:` in root `CLAUDE.md`), or fewer tests run each break the run. With `--tree`, run it as
      `cd <WT> && <cmd>`, and `<tree>` below is `<WT>`. **Test env file:** if `<tree>/.asdlc/test.env` exists (`<tree>` is the tree the build works in: `<WT>` when a tree rule names one, else the repository root), the project's test settings read it. Never export or prefix variables for a command (no `NAME=value <cmd>`, `env NAME=value <cmd>` or `export`), and never edit or delete the file.
-   - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged, and
-     `Test env: <key>, port <port>` when there was a test env file.
+   - Summarize: tasks completed, files changed, tests added, review findings deferred (MINORs), anything flagged,
+     `Must still work: <the check line>; manual checks: <m> in plans/<ID>/must-still-work.md` (`<m>` from the line), and
+     `Test env: <key>, port <port>` when there was a test env file. Name the tester's `Files:` list too, for the caller to stage.
    - Say where the test signal came from, as one line: `Test signal: <passed>/<failed>/<skipped> now vs baseline
      <passed>/<failed>/<skipped>; pre-existing failures: <n>; accepted skips: <n>. Reviews were code-reading only; the tests
      were run by prd-tester and this wrap-up.`

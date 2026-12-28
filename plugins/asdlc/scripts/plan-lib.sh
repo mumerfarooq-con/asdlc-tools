@@ -336,12 +336,47 @@ plan_topics_value() {
     sec == "risk" && !done { v = topics_val($0); if (v != "") { print v; done = 1 } }'
 }
 
+# The one section walk (headings, HTML comments, blank lines, table rows with the "\|" cell split, hint
+# lines), shared by validate_part, slices_part and msw_items. WALK_AWK is awk source to prepend after
+# ISHINT_AWK (awk "$ISHINT_AWK$WALK_AWK"'...'); a program calls walk($0) for EVERY line, in order, and acts on
+# the kind it returns:
+#   comment   inside or opening an HTML comment (never a heading or content)
+#   heading   a "## " line: W_SEC is its text, trimmed and lower-cased
+#   blank     an empty line (it ends a table)
+#   thead     the first row of a table; tsep the separator row; thint a row whose cells are all empty or <...>
+#   trow      any other table row (data)
+#   text      any other line;  hint  a line the one hint rule (ishint) calls empty content
+# For a table row, W_LINE is the row with "\|" hidden as \001 and the closing pipe dropped, W_N the number of
+# fields of split(W_LINE, W_C, "|"), and W_C[2..W_N] the cells (the field before the first pipe is W_C[1]);
+# the callers write \001 back as "|" where they show it. For any other kind W_LINE is the line as it was.
+WALK_AWK='
+function wtrim(s) { gsub(/^[ \t\r]+/, "", s); gsub(/[ \t\r]+$/, "", s); return s }
+function walk(line,   i, c, allph) {
+  W_LINE = line
+  if (w_incom) { if (index(line, "-->")) w_incom = 0; return "comment" }
+  if (line ~ /^[ \t]*<!--/) { if (!index(line, "-->")) w_incom = 1; return "comment" }
+  if (line ~ /^##[ \t]+[^#]/) { W_SEC = tolower(wtrim(substr(line, 3))); w_tbl = 0; return "heading" }
+  if (wtrim(line) == "") { w_tbl = 0; return "blank" }
+  if (line ~ /^[ \t]*\|/) {
+    gsub(/\\\|/, "\001", line); sub(/\|[ \t\r]*$/, "", line)
+    W_LINE = line; w_tbl++
+    W_N = split(line, W_C, "|")
+    if (w_tbl == 1) return "thead"
+    if (line ~ /^[ \t]*\|[ \t\r:|-]+$/ && line ~ /-/) return "tsep"
+    allph = 1
+    for (i = 2; i <= W_N; i++) { c = wtrim(W_C[i]); if (c != "" && c !~ /^<.*>$/) allph = 0 }
+    return allph ? "thint" : "trow"
+  }
+  w_tbl = 0
+  return ishint(line) ? "hint" : "text"
+}'
+
 # Table rows: "\|" is cell text. In Critic notes a row whose cell count differs from the header is a
 # problem (fail closed), and severity "blocker" matches case- and markup-insensitively.
 # Checks the approved part on stdin. $1 = 1 if ./plans/<ID>/impact.md exists. One stderr line per
 # problem, each starting with the section name; "warn:" lines are not problems. Exit 1 if any.
 validate_part() {
-  PLAN_TOPICS_HINT="$PLAN_TOPICS_HINT" awk -v req="$REQUIRED_SECTIONS" -v ne="$NONEMPTY_SECTIONS" -v has_impact="$1" "$ISHINT_AWK$TOPICS_AWK"'
+  PLAN_TOPICS_HINT="$PLAN_TOPICS_HINT" awk -v req="$REQUIRED_SECTIONS" -v ne="$NONEMPTY_SECTIONS" -v has_impact="$1" "$ISHINT_AWK$TOPICS_AWK$WALK_AWK"'
     function trim(s) { gsub(/^[ \t\r]+/, "", s); gsub(/[ \t\r]+$/, "", s); return s }
     function problem(sec, msg) { print sec ": " msg > "/dev/stderr"; bad++ }
     # severity / response text without markup: no * _ `, trimmed, lower-case
@@ -352,60 +387,50 @@ validate_part() {
       for (i = 1; i <= nreq; i++) canon[tolower(R[i])] = 1
     }
     {
-      line = $0
+      k = walk($0); line = W_LINE
       # HTML comments (the template opens with one) are neither headings nor content
-      if (incom) { if (index(line, "-->")) incom = 0; next }
-      if (line ~ /^[ \t]*<!--/) { if (!index(line, "-->")) incom = 1; next }
-      if (line ~ /^##[ \t]+[^#]/) {
-        name = tolower(trim(substr(line, 3)))
+      if (k == "comment") next
+      if (k == "heading") {
+        name = W_SEC
         cur = (name in canon) ? name : "?"
         if (cur != "?") seen[cur] = 1
-        tbl = 0; next
+        next
       }
       if (cur == "" || cur == "?") next
-      if (trim(line) == "") { tbl = 0; next }
-      if (line ~ /^[ \t]*\|/) {
-        # an escaped pipe (\|) is cell text: hide it from the split; drop the closing pipe so
-        # rows with and without one count the same
-        gsub(/\\\|/, PH, line); sub(/\|[ \t\r]*$/, "", line)
-        tbl++
-        if (tbl == 1) {   # header row: not data; note where the critic columns are
+      if (k == "blank") next
+      if (k == "thead" || k == "tsep" || k == "thint" || k == "trow") {
+        n = W_N
+        if (k == "thead") {   # header row: not data; note where the critic columns are
           if (cur == "critic notes") {
-            n = split(line, H, "|"); sevc = 0; respc = 0; hn = n; crow = 0
+            sevc = 0; respc = 0; hn = n; crow = 0
             for (i = 2; i <= n; i++) {
-              h = tolower(trim(H[i]))
+              h = tolower(trim(W_C[i]))
               if (index(h, "severity")) sevc = i
               if (index(h, "response")) respc = i
             }
           }
           next
         }
-        if (line ~ /^[ \t]*\|[ \t\r:|-]+$/ && line ~ /-/) next   # separator row
-        n = split(line, C, "|"); allph = 1
-        for (i = 2; i <= n; i++) {
-          c = trim(C[i])
-          if (c != "" && c !~ /^<.*>$/) allph = 0
-        }
-        if (allph) next   # an unfilled hint row is not data
+        if (k == "tsep" || k == "thint") next   # a separator, or an unfilled hint row, is not data
         data[cur]++; content[cur]++
         if (cur == "critic notes") {
           crow++
           # a split that disagrees with the header is unreadable: fail closed, not open
           if (hn && n != hn) {
-            lbl = trim(C[2]); gsub(PH, "|", lbl)
+            lbl = trim(W_C[2]); gsub(PH, "|", lbl)
             problem("Critic notes", "row " (lbl != "" ? lbl : crow) ": cell count differs from the header (unescaped |? write it as \\|)")
             next
           }
         }
         if (cur == "what else uses this") {
-          for (i = 2; i <= n; i++) if (tolower(trim(C[i])) == "unsure") { unsure++; break }
+          for (i = 2; i <= n; i++) if (tolower(trim(W_C[i])) == "unsure") { unsure++; break }
         }
         if (cur == "critic notes") {
           sc = sevc ? sevc : 3; rc = respc ? respc : 6
-          lbl = trim(C[2]); gsub(PH, "|", lbl)
-          resp = trim(C[rc]); if (resp ~ /^<.*>$/) resp = ""
+          lbl = trim(W_C[2]); gsub(PH, "|", lbl)
+          resp = trim(W_C[rc]); if (resp ~ /^<.*>$/) resp = ""
           # first word "blocker": blocker, Blocker., **Blocker**, blocker (access)
-          if (norm(C[sc]) ~ /^blocker([^a-z]|$)/) {
+          if (norm(W_C[sc]) ~ /^blocker([^a-z]|$)/) {
             if (resp == "") problem("Critic notes", "blocker row " lbl " has no Planner response")
             else if (norm(resp) ~ /^disagree/ && index(norm(resp), "human accepted:") == 0)
               problem("Critic notes", "blocker row " lbl " is disagreed with but not accepted (add \"human accepted: <reason>\")")
@@ -413,9 +438,8 @@ validate_part() {
         }
         next
       }
-      tbl = 0
       if (cur == "risk" && topics_val(line) != "") topics = 1
-      if (ishint(line)) next
+      if (k == "hint") next
       content[cur]++
       if (cur == "what else uses this" && index(tolower(line), "no other uses found")) noother = 1
       if (cur == "changes" && tolower(line) ~ /^###[ \t]+task[ \t]+[0-9]+/) task = 1
@@ -456,7 +480,7 @@ validate_part() {
 # One stderr line per problem, each starting "PR slices:". On success prints one line per slice,
 # "<k> <task numbers in Changes order>", and exits 0; exits 1 on any problem.
 slices_part() {
-  awk '
+  awk "$ISHINT_AWK$WALK_AWK"'
     function trim(s) { gsub(/^[ \t\r]+/, "", s); gsub(/[ \t\r]+$/, "", s); return s }
     function problem(msg) { print "PR slices: " msg > "/dev/stderr"; bad++ }
     function posof(n,   i) { for (i = 1; i <= nt; i++) if (T[i] == n) return i; return 0 }
@@ -468,18 +492,17 @@ slices_part() {
       mem[k, t] = 1
     }
     {
-      line = $0
-      if (incom) { if (index(line, "-->")) incom = 0; next }
-      if (line ~ /^[ \t]*<!--/) { if (!index(line, "-->")) incom = 1; next }
-      if (line ~ /^##[ \t]+[^#]/) {
-        name = tolower(trim(substr(line, 3)))
+      kind = walk($0); line = W_LINE
+      if (kind == "comment") next
+      if (kind == "heading") {
+        name = W_SEC
         sec = ""
         if (name == "changes") sec = "c"
         else if (name == "pr slices") { sec = "s"; nsec++ }
-        tbl = 0; next
+        next
       }
       if (sec == "c") {
-        if (tolower(line) ~ /^###[ \t]+task[ \t]+[0-9]+/) {
+        if ((kind == "text" || kind == "hint") && tolower(line) ~ /^###[ \t]+task[ \t]+[0-9]+/) {
           s = line; sub(/^###[ \t]+[A-Za-z]+[ \t]+/, "", s); match(s, /^[0-9]+/)
           n = substr(s, 1, RLENGTH) + 0
           if (n in TC) problem("\"### Task " n "\" appears more than once in Changes")
@@ -488,17 +511,10 @@ slices_part() {
         next
       }
       if (sec != "s") next
-      if (trim(line) == "") { tbl = 0; next }
-      if (line !~ /^[ \t]*\|/) { tbl = 0; next }
-      gsub(/\\\|/, "\001", line); sub(/\|[ \t\r]*$/, "", line)
-      tbl++
-      if (tbl == 1) next
-      if (line ~ /^[ \t]*\|[ \t\r:|-]+$/ && line ~ /-/) next
-      n = split(line, C, "|"); allph = 1
-      for (i = 2; i <= n; i++) { c = trim(C[i]); if (c != "" && c !~ /^<.*>$/) allph = 0 }
-      if (allph) next
+      if (kind != "trow") next   # blank, text, header, separator and hint rows are not slice rows
       rows++
-      cs = trim(C[2]); ct = trim(C[3])
+      n = W_N
+      cs = trim(W_C[2]); ct = trim(W_C[3])
       if (n < 3) { problem("row " rows ": needs a Slice cell and a Tasks cell"); next }
       if (cs !~ /^[0-9]+$/ || cs + 0 != rows) problem("row " rows ": the Slice cell must be " rows " (slices are numbered 1..n in order), not \"" cs "\"")
       gsub(/[ \t]/, "", ct)
@@ -557,6 +573,83 @@ slice_info() {
   return 0
 }
 
+# The items the tester maps to tests, from the approved part on stdin; one line each, "<id><TAB><text>".
+#   MSW-<n>  in "## Must still work": a bullet (after at most one space: -, * or <n>.), a data row of a table
+#            (the text between its outer pipes), or any other prose line; a line indented by two or more spaces
+#            or a tab that is not a table row continues the item above it (joined by one space), nested
+#            bullets included. A blank line, heading, hint line or table row ends the item.
+#   EX-<n>   in "## Tests": a bullet whose text starts "Example:" (any case), continuations as above.
+# HTML comments and hint lines (ishint) are never items. The text is the line without its bullet, trimmed;
+# a carriage return is dropped, and NUL, \001 and \034 (the separators the readers use) become a space, so
+# the same bytes come back from the table. The caller applies the limits (none here).
+msw_items() {
+  tr '\000\001\034' '   ' | tr -d '\r' | LC_ALL=C awk "$ISHINT_AWK$WALK_AWK"'
+    function trim(s) { gsub(/^[ \t]+/, "", s); gsub(/[ \t]+$/, "", s); return s }
+    function close_item() {
+      if (open && cur != "") {
+        if (kind == "m") id = "MSW-" (++nm); else id = "EX-" (++ne)
+        print id "\t" cur
+      }
+      open = 0; cur = ""
+    }
+    # A bullet starts after at most one space; sets btext to the text after the marker.
+    function bullet(l,   t) {
+      if (l !~ /^ ?([-*]|[0-9]+\.)[ \t]+[^ \t]/) return 0
+      t = l; sub(/^ ?([-*]|[0-9]+\.)[ \t]+/, "", t); btext = trim(t)
+      return 1
+    }
+    function indented(l) { return (l ~ /^\t/ || l ~ /^  /) }
+    function begin(k, t) { close_item(); open = 1; kind = k; cur = t }
+    function more(t) { cur = (cur == "" ? "" : cur " ") t }
+    {
+      k = walk($0); line = W_LINE
+      if (k == "comment") next
+      if (k == "heading") { close_item(); sec = W_SEC; next }
+      if (sec != "must still work" && sec != "tests") next
+      if (k == "blank" || k == "hint") { close_item(); next }
+      if (k == "thead" || k == "tsep" || k == "thint") { close_item(); next }
+      if (k == "trow") {
+        close_item()
+        if (sec == "must still work") {
+          t = $0; sub(/^[ \t]*\|/, "", t); sub(/\|[ \t]*$/, "", t); t = trim(t)
+          if (t != "") { begin("m", t); close_item() }
+        }
+        next
+      }
+      # k == "text"
+      if (trim(line) ~ /^([-*]|[0-9]+\.)$/) { close_item(); next }
+      if (sec == "must still work") {
+        if (bullet(line)) { begin("m", btext); next }
+        if (indented(line) && open) { more(trim(line)); next }
+        begin("m", trim(line)); next
+      }
+      # Tests
+      if (bullet(line)) {
+        if (tolower(substr(btext, 1, 8)) == "example:") begin("e", btext); else close_item()
+        next
+      }
+      if (indented(line) && open) { more(trim(line)); next }
+      close_item()
+    }
+    END { close_item() }'
+}
+
+# The number of examples the plan's ticket lists, from ticket-check.sh examples (it reads plans/<KEY>/raw/).
+# Prints the number and returns 0; returns 3, printing nothing, when there is nothing to count (no ticket:
+# header, not a ticket key, no raw/ directory); returns 1 when the count cannot be read. Never prints
+# ticket text. The plan is in $plan; run from the main checkout.
+plan_ticket_examples() {
+  local key out rc=0
+  has_block "$plan" || return 3
+  key="$(hdr_get "$plan" ticket)"
+  if has_eol "$key" || ! re_ok "$key" '^[A-Z][A-Z0-9_]*-[0-9]+$'; then return 3; fi
+  [ -d "$(dirname "$plan")/$key/raw" ] && [ ! -L "$(dirname "$plan")/$key" ] || return 3
+  out="$("$BASH" "$(dirname "${BASH_SOURCE[0]}")/../jira/scripts/ticket-check.sh" examples "$key" 2>/dev/null)" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  re_ok "$out" '^EXAMPLES [0-9]{1,6}$' || return 1
+  printf '%s\n' "${out#EXAMPLES }"
+}
+
 # VALID (0) or INVALID (20) on stdout; the problems go to stderr. Checks only the approved part.
 do_validate() {
   local id="" has=0 rc=0
@@ -565,6 +658,13 @@ do_validate() {
   if ! has_eol "$id" && re_ok "$id" '^[A-Za-z0-9][A-Za-z0-9._-]*$' && [ -f "plans/$id/impact.md" ]; then has=1; fi
   body_of "$plan" | approved_part | validate_part "$has" || rc=$?
   body_of "$plan" | approved_part | slices_part >/dev/null || rc=$?
+  # A warning only (never INVALID): fewer Example: lines than the ticket lists examples.
+  local n_ex="" m_ex=0 ex_rc=0
+  n_ex="$(plan_ticket_examples)" || ex_rc=$?
+  if [ "$ex_rc" -eq 0 ] && [ -n "$n_ex" ]; then
+    m_ex="$(body_of "$plan" | approved_part | msw_items | grep -c '^EX-' || true)"
+    if [ "$m_ex" -lt "$n_ex" ]; then echo "warn: Tests: the ticket lists $n_ex examples, the plan has $m_ex Example: lines" >&2; fi
+  fi
   if [ "$rc" -eq 0 ]; then echo VALID; return 0; fi
   echo INVALID; return 20
 }

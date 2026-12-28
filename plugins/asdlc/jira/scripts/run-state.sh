@@ -149,10 +149,14 @@
 # character, no empty, '.' or '..' segment (so no trailing '/'), not under plans/, prds/, .asdlc/,
 # .git/ or .worktrees/ (compared case-insensitively: macOS file systems usually are), and no file
 # whose name starts .env (any case, at any depth: it may hold credentials). Each must exist in the tree as a file or a symbolic link (not a
-# directory), or be a tracked file deleted there. Every path is checked before anything is staged.
+# directory), or be a tracked file deleted there. Every path is checked before anything is staged. Then the plan's
+# must-still-work check runs (must-still-work.sh check, the same code): unless it is MSW PASS, or when it cannot judge
+# the plan, exit 23 with its line on stderr and nothing staged, so no commit or PR follows an unchecked or failing
+# mapping. A plan already executing when asdlc was upgraded to 1.22.0 has no table, so stage refuses it until the
+# mapping runs (running /asdlc:jira-run again resumes it and runs the mapping first).
 # It prints "staged <n> path(s) in <tree>". Exit 2: no path, no "--", or a bad path (nothing
 # staged); 1: the plan has no worktree now (as tree-path), or git add failed; 10: no build claim of this
-# session's on the plan.
+# session's on the plan; 23: the must-still-work check does not pass.
 #
 # gc (1.16.0) lists what crashed or finished builds left behind, one finding per line on stdout, a kind
 # tag first, and removes nothing (read-only: git status runs with --no-optional-locks, nothing is
@@ -277,10 +281,13 @@
 # 20 start-branch: a worktree is in the way: <WT> exists but is not this plan's (not a worktree of this repository, or
 #    a worktree while the plan records no branch, or while its branch must move there from the main checkout), or the
 #    recorded branch is checked out in another worktree; a human removes or switches it (nothing written).
+# 23 stage: the plan's must-still-work check is not MSW PASS (no table, a failing or incomplete one, or a plan it cannot
+#    judge), so nothing is staged; the check's line is on stderr.
 # tree-path and tree-status: 0 printed; 1 the plan has no worktree now (see above); 2 bad input, or a recorded
 # branch that fails start-branch's rules.
 # stage: 0 staged; 1 the plan has no worktree now, or git add failed; 2 no path, a bad one, no such plan, or a bad
-# recorded branch (nothing staged); 10 this session does not hold the plan's build claim (nothing staged).
+# recorded branch (nothing staged); 10 this session does not hold the plan's build claim (nothing staged); 23 the plan's
+# must-still-work check does not print MSW PASS (nothing staged).
 # gc: 0 listed; 1 git failed; 2 usage or refused. gc --remove: 0 removed; 1 git worktree remove failed; 2 refused
 # (nothing removed); 10 another session holds the worktree's plan (nothing removed); 12 the worktree has changes
 # (nothing removed). force-unlock: 0; 2 usage or refused.

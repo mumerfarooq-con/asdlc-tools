@@ -4,6 +4,31 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.22.0] - 2026-12-28
+
+A build now fails when a "Must still work" item has no test or a failing one, and no commit or PR is made until a script says every item is mapped.
+
+### Added
+
+- **`must-still-work.sh`** (`init`, `check`, `files`) and `msw-lib.sh`: a script, not the tester, decides whether each plan "Must still work" item (and, on the last slice, each `Example:` line) maps to a named test that exists or to a manual check with steps; `check` prints `MSW PASS …` or `MSW FAIL …` with ids and counts only.
+- **`ticket-check.sh examples <KEY>`** prints `EXAMPLES <n>`; `plan-state.sh validate` warns when the plan has fewer `Example:` lines than the ticket's examples; the last slice's check fails on it (`examples <m> of <x>`).
+- **A must-still-work mode for `prd-tester`** (fills the script-written table by unique hint; replies `MSW DONE …` and `Files:`) and **a fix mode for `prd-executor`** (fixes application code for failing rows; never edits the tester's tests; `EXECUTOR DONE` or `EXECUTOR BLOCKED`).
+- **Planner rule 15 and critic check 14** for `- Example:` lines under Tests, and an `- Example: <…>` hint line in the plan template.
+- **`run-state.sh stage` refuses with exit 23** unless the plan's must-still-work check is `MSW PASS`; nothing is staged.
+- `implement-prd` runs the must-still-work mapping once per build run, before the Wrap-up (init, tester mode, check, at most 2 fix cycles, then escalate). `jira-run` stages the tester's test files and relays a must-still-work escalation or an `init` refusal; the reviewer brief lists the first 10 manual checks, then a count.
+
+### Changed
+
+- **A build fails when a Must still work item has no test or a failing one, or when the plan lists fewer examples than the ticket.**
+- **The Wrap-up breaks on any failing test that is not a known baseline failure**, new tests included (before: only a test that had passed at baseline). An `init` refusal resets an executing plan and releases the claim.
+- One shared section walk in `plan-lib.sh` serves validate, the PR-slices check and the item reader (behaviour unchanged).
+
+### Upgrading
+
+- A plan approved earlier with ticket examples but no `Example:` lines needs the lines added and a re-approval (`/asdlc:plan approve`): the last slice's check fails on `examples <m> of <x>` until then.
+- A plan already executing at upgrade whose ticket has examples and no `Example:` lines: adding the lines changes the approved plan, so `reset-executing` refuses (exit 11) and the re-approval restarts the build from task 1.
+- A plan already executing at upgrade has no table, so `stage` refuses it (exit 23): run `/asdlc:jira-run` again; it resumes the plan and runs the mapping first.
+
 ## [1.21.0] - 2026-12-28
 
 Review depth now looks at topics: a sensitive word in a diff or in the plan's Risk line gets the council review, and the reason says which word and where.
