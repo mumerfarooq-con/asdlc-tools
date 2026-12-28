@@ -74,7 +74,7 @@ if [ "$a_ok" -eq 1 ] && [ "$t_ok" -eq 1 ]; then
 fi
 state() {  # <ok 1|0> <path> -> "<path> (present|missing|refused)"; a refused value is untrusted text
   if [ "$1" -eq 1 ]; then printf '%s (%s)' "$2" "$(present "$top/$2")"
-  else printf '%s (refused)' "$(printf '%s' "$2" | tr -cd '[:print:]' | cut -c1-80)"; fi
+  else printf '%s (refused)' "$(printf '%s' "$2" | LC_ALL=C tr -cd '[:print:]' | cut -c1-80)"; fi
 }
 
 # One "matched" header line. learn_match lists at most 20 entries then "(+n more)"; a heading is shown

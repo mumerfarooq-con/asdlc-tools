@@ -69,6 +69,12 @@ assert_not_contains "$M" "HD downloads" "the entry behind the link was not read"
 repo "ACCESS_RULES_PATH=docs/same.md" "KNOWN_TRAPS_PATH=DOCS/SAME.md"
 run "$SCAN" PROJ-1
 assert_contains "$(cat plans/PROJ-1/impact.md)" "Access rules: docs/same.md (refused) | Known traps: DOCS/SAME.md (refused)" "the same file twice: both refused"
+t "a refused value shown in impact.md is ASCII only, under a UTF-8 locale too"
+repo "ACCESS_RULES_PATH=docs/caf$(printf '\303\251\342\200\213\342\200\256')x.md" "KNOWN_TRAPS_PATH=docs/t.md"
+LC_ALL=en_US.UTF-8 run "$SCAN" PROJ-1
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(sed -n 3p plans/PROJ-1/impact.md | LC_ALL=C grep -c '[^ -~]' || true)" "0" "no byte outside printable ASCII"
+assert_contains "$(sed -n 3p plans/PROJ-1/impact.md)" "(refused)" "marked refused"
 t "a matcher failure is said in the line; the scan still exits 0 and the other lines stay"
 repo "SENSITIVE_TOPICS=badge"
 cp "$FIXTURES/learn/access-rules.md" docs/access-rules.md; cp "$FIXTURES/learn/known-traps.md" docs/known-traps.md
