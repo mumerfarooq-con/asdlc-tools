@@ -1,7 +1,7 @@
 ---
 description: Execute approved Jira plans, then plan new tickets (batched, file-based approval)
 argument-hint: "[PROJECT] | --key K (since 1.13.0: builds and plans only K) | --sprint active|<id>|\"Name\" | --status \"A,B\" | --plan-only | --execute-only | --reset-executing"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh sections:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stub-kind:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git worktree list --porcelain), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-mine.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh run:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh sections:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh pending:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/ticket-check.sh moved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stamp:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh stub-kind:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh report-id:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh validate:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh diff-approved:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh progress:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh log:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh write:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh clear:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/test-env.sh show:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh init:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh check:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh files:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh lock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh unlock:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh reset-executing:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh start-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-path:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh next-slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-queue.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/pr-description.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last:*), Bash(git status:*), Bash(git worktree list --porcelain), Bash(ls:*), Skill(asdlc:implement-prd), Skill(asdlc:review-pr), Read, mcp__claude_ai_Atlassian__getJiraIssue, mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql, mcp__claude_ai_Atlassian__getTransitionsForJiraIssue, mcp__claude_ai_Atlassian__transitionJiraIssue
 ---
 
 # /asdlc:jira-run
@@ -197,8 +197,13 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
    - Test environment stop after it started (a `TEST FAIL` whose note starts with `environment:`) → report
      "<KEY>: test environment: <reason>"; *Release the plan*, next plan. It put the plan back to approved itself, so the next run resumes it;
      this is never BLOCKED, and never `failed`.
-   - BLOCKED after it started → `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status failed`
+   - BLOCKED after it started (a task's, or the must-still-work fix mode's) → `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh set <plan> status failed`
      (allowed because the status is `executing`), report; *Release the plan*, next plan.
+   - Must still work escalated (its last `must-still-work.sh check` line starts `MSW FAIL`, after the tester's retry or two fix cycles) →
+     report `<KEY>: must still work: <that line>`, keep the claim and wait for me, as for an escalated review. Never stage or commit.
+   - Must still work could not start (it reports a `must-still-work.sh init` refusal, exit 10 or 2, and STOPs; it put the plan back to
+     approved itself) → report "<KEY>: must still work: <what it says>"; *Release the plan*, next plan. The plan is approved again.
+     Keep the tester's `Files:` list it reports, for step 4.
    On success, unless `LEGACY`, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status` and compare its output with
    `<MAIN_STATUS>`: a difference, or a failed or denied run, → report "<KEY>: drift: <the status lines that differ> — check and
    clean the main checkout", keep the claim and wait for me, as for an escalated review.
@@ -212,10 +217,14 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
      already exists (a resumed run that crashed past PR creation): never call `bb-open-pr.sh`
      again, take `<PR_ID>` from the recorded URL (its last path segment) and `<PR_URL>` from the
      plan, and apply only the commit and push checks below before continuing at step 5.
-   - Stage only the files the executor reported creating or modifying, plus their tests, by their paths relative to `<WT>`:
+   - Stage only the files the executor reported creating or modifying, plus their tests, plus every path
+     `${CLAUDE_PLUGIN_ROOT}/scripts/must-still-work.sh files <plan>` prints (the tests the must-still-work table names; one path per
+     line, relative to `<WT>`) and the tester's `Files:` list from the must-still-work step, by their paths relative to `<WT>`:
      `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh stage <plan> -- <path> ...`. It stages in the plan's tree only (the
      main checkout in `LEGACY` mode), and refuses (exit 2, nothing staged) an absolute path, `..`, a leading `-`, a directory, a
-     path that is not there, and anything under `plans/`, `prds/` or `.asdlc/`: report what it says and fix the list. Never
+     path that is not there, and anything under `plans/`, `prds/` or `.asdlc/`: report what it says and fix the list. Exit 23
+     (the plan's must-still-work check is not `MSW PASS`; nothing staged) → report "<KEY>: not staged — <what it says>", keep the
+     claim and wait for me; never stage by another route. Never
      stage everything (no `-A`, no `.`), and never stage `.env*`. Then commit only if `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh tree-status <plan>` shows something
      staged (a line whose first column is a letter): `git -C <WT> commit -m "<KEY> <summary>"`.
    - Push only if `git -C <WT> status -sb` shows the branch ahead of its upstream (or with none yet):
@@ -267,7 +276,7 @@ earlier in this run posts a comment on the PR. Never Read the brief or the diff;
    `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh last <KEY> <PR_ID>` (nothing printed = no record, no `--since`).
    It prints the path and counts, no diff text.
 2. Run the `review-brief` agent (`run_in_background: false`) with only these paths: the plan, `./plans/<KEY>/context.md`, `./plans/pr-review-<ID>.md`
-   (it may be missing), `./plans/<KEY>/review.diff` and, with `--since`, that sha. Then
+   (it may be missing), `./plans/<KEY>/review.diff`, `./plans/<KEY>/must-still-work.md` (the build's table) and, with `--since`, that sha. Then
    `${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh check <KEY>` (add `--rereview` when you used `--since`). It prints counts, never the brief.
    Exit 2 → run the agent once more (`run_in_background: false`), then check again; still exit 2 → report "<KEY>: reviewer brief invalid — not posted" and post nothing.
 3. (confirm) post the brief: `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-pr-comment.sh <PR_ID> --file plans/<KEY>/review-brief.md`.
@@ -308,6 +317,7 @@ The paths that reach it:
 - test-baseline stop: step 3.
 - environment `TEST FAIL` reset: step 3, after implement-prd put the plan back to approved.
 - `BLOCKED`: step 3, after setting `failed`.
+- must-still-work could not start: step 3, after implement-prd reported an `init` refusal (the plan is approved again).
 - `failed`: any other plan this run marks `failed`.
 - `waiting` after a PR: step 6, a slice before the last.
 - `done`: step 6, the last slice.
@@ -392,7 +402,7 @@ plan that is not `executing`; it keeps the claim on a plan still `executing`.
   4. Release it, after the stamp or on any way out of steps 1-3 (1b included):
      `${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release ./plans/<KEY>.plan.md`. Then the next key.
 - A plan that is neither STALE nor a stub is left alone, whatever its status — planning never clobbers an approval.
-- Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself, nor `pr-description.md`: ticket text is for the
+- Never read `./plans/<KEY>/raw/`, `context.md`, `changes.md`, `review-brief.md` or `review.diff` yourself, nor `pr-description.md` or the build's `must-still-work.md`: ticket text is for the
   planner, critic, brief writer and reviewers. Report from what the scripts print (counts, verdict lines) only.
 
 ## Jira over MCP

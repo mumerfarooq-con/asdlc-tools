@@ -44,7 +44,7 @@
 # printed); 1 a git step failed, or (tree_of_plan) the plan has no worktree now; 2 refused or bad input,
 # and loading this file without what it needs; 12 the plan's worktree has uncommitted changes on another
 # branch; 13 the branch exists but the plan did not record it; 14 the recorded branch is gone; 15 progress
-# logged but no branch recorded; 20 a worktree is in the way.
+# logged but no branch recorded; 20 a worktree is in the way; 23 stage: the must-still-work check does not pass.
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! declare -F has_eol >/dev/null 2>&1 \
    || ! declare -F sha >/dev/null 2>&1 || ! declare -F asdlc_worktree_list >/dev/null 2>&1 || [ -z "${PS:-}" ]; then
   echo "tree-lib.sh: source jira/scripts/lib.sh and plan-lib.sh first, and set PS to plan-state.sh" >&2
@@ -482,13 +482,22 @@ stage_paths_ok() {  # <path>...
     why="$(stage_path_ok "$sp")" || die 2 "refusing: '$(printf '%s' "$sp" | tr -cd '[:print:]')' is $why; nothing staged"
   done
 }
-# git add of the named paths in the plan's tree (tree_of_plan), each checked there first (stage_path_in).
+# git add of the named paths in the plan's tree (tree_of_plan), each checked there first (stage_path_in), and
+# only when the plan's must-still-work check passes (msw_check, msw-lib.sh: the same code must-still-work.sh
+# check runs): any other verdict, or a plan it cannot judge, is exit 23 with the line on stderr and nothing
+# staged. The check runs after the paths and before any git add; msw-lib.sh is sourced here, on first use.
 tree_stage() {  # <path>...
-  local sp why
+  local sp why mline mrc=0
   tree_of_plan
   for sp in "$@"; do
     why="$(stage_path_in "$tp_tree" "$sp")" || die 2 "refusing: '$sp' is $why; nothing staged"
   done
+  declare -F msw_check >/dev/null 2>&1 || . "$ASDLC_SHARED_SCRIPTS/msw-lib.sh"
+  mline="$(msw_check)" || mrc=$?
+  if [ "$mrc" -ne 0 ] || [ "${mline#MSW PASS }" = "$mline" ]; then
+    if [ "$mrc" -eq 2 ] || [ -z "$mline" ]; then mline="the must-still-work check could not run (see above)"; fi
+    die 23 "refusing: $(printf '%s' "$mline" | LC_ALL=C tr -cd '[:print:]'); nothing staged (fix it: must-still-work.sh init, the tester, then check)"
+  fi
   GIT_LITERAL_PATHSPECS=1 git -C "$tp_tree" add -- "$@" || die 1 "git add failed in $tp_tree; see above"
   echo "staged $# path(s) in $tp_tree${tp_legacy:+ (legacy: the main checkout)}"   # LEGACY(1.13/1.14): the suffix
 }

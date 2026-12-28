@@ -46,7 +46,7 @@ git_sandbox() {
   mkdir -p plans
 }
 plan() {  # <ID> [status]: a stamped plan, approved (approve_plan, helpers.sh), then set to status (default approved)
-  printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
+  printf '# %s: plan\n\n## Must still work\n- keeps x working\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"
   "$PS" stamp "plans/$1.plan.md" >/dev/null; approve_plan "plans/$1.plan.md" "${2:-approved}"
 }
 executing() { plan "$1"; as_a ps_ set "plans/$1.plan.md" status executing >/dev/null; }
@@ -503,6 +503,9 @@ run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "this session's planning 
 as_a ps_ release T1 >/dev/null; as_a ps_ claim T1 build >/dev/null; rec_set plans/T1/.run.lock/owner pid "$DEAD"
 run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE" "10" "this session's claim from before a resume (take it back first)"
 rec_set plans/T1/.run.lock/owner pid "$$"
+# stage also needs a passing must-still-work table (exit 23 otherwise: test-worktree.sh): every row a manual check
+as_a "$SHARED/must-still-work.sh" init plans/T1.plan.md >/dev/null
+sed -e 's/<test \(MSW-[0-9]*\)>/manual: open the page and look at it/' -e 's/<result \(MSW-[0-9]*\)>/manual/' plans/T1/must-still-work.md > plans/T1/m.n && mv plans/T1/m.n plans/T1/must-still-work.md
 run as_a rs_ stage T1 -- a.txt; assert_eq "$CODE/$OUT" "0/staged 1 path(s) in $WTT" "this session's build claim"
 run as_a rs_ stage T9 -- a.txt; assert_eq "$CODE" "2" "no such plan stays 2"
 as_a ps_ release T1 >/dev/null
