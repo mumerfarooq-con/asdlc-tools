@@ -2244,5 +2244,14 @@ git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
 echo 'v=2' > tests/fake/x-common.sh
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "test-u (sources x-common.sh) and test-hygiene, not test-v"
+mkdir -p plugins/p/scripts tests/fake/fixtures/q; printf 'y=1\n' > plugins/p/scripts/only-in-common.sh
+printf 'v=1\nS9="$S/only-in-common.sh"\n' > tests/fake/x-common.sh; printf 'z=1\n' > tests/fake/fixtures/q/x-common.sh
+git add -A; git commit -qm more; git update-ref refs/remotes/origin/main HEAD
+echo 'y=2' > plugins/p/scripts/only-in-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "a script named only in x-common.sh selects the test files that source x-common.sh"
+git checkout -q plugins/p/scripts/only-in-common.sh; echo 'z=2' > tests/fake/fixtures/q/x-common.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/q/x-common.sh is a fixture of q, not the shared part"
 
 finish

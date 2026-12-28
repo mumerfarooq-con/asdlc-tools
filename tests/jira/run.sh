@@ -77,8 +77,9 @@ changed_tests() {
     case "$p" in
       "tests/$SUITE/helpers.sh"|tests/jira/helpers.sh) all_tests=1 ;;
       "tests/$SUITE"/test-*.sh) [ -f "${p##*/}" ] && echo "${p##*/}" ;;
-      "tests/$SUITE"/*.sh) add "${p##*/}" ;;  # a shared part (x-common.sh): the test files that source it
       "tests/$SUITE"/fixtures/*) p="${p#tests/"$SUITE"/fixtures/}"; add "${p%%/*}" ;;
+      "tests/$SUITE"/*/*) ;;
+      "tests/$SUITE"/*.sh) add "${p##*/}" ;;  # a shared part (x-common.sh): the test files that source it
       tests/*) ;;
       *) add "${p##*/}" ;;
     esac
@@ -89,7 +90,9 @@ changed_tests() {
           printf '(^|[^[:alnum:]_.-])(%s)($|[^[:alnum:]_-])' "$a"; }
   while [ -n "$new" ]; do
     set -- $new; new=""
-    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" 2>/dev/null); do add "${p##*/}"; done
+    # The suite's shared parts count too: a script named only in context-common.sh reaches every part.
+    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" 2>/dev/null
+               grep -lE "$(pat "$@")" ./*-common.sh 2>/dev/null); do add "${p##*/}"; done
   done
   set -- $names
   [ $# -gt 0 ] && [ ${#ALL[@]} -gt 0 ] && grep -lE "$(pat "$@")" "${ALL[@]}" 2>/dev/null
