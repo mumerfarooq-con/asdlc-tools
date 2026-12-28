@@ -153,6 +153,17 @@ searched, in any root and whatever `IMPACT_EXCLUDE` says, because hit lines are 
 impact.md. If a search itself fails, the scan stops with exit 2 and writes no impact.md. It allows
 two passes per plan; `--reset` starts over for a re-plan.
 
+The header of impact.md also tells the planner which entries of the two per-project files apply (1.23.0):
+- `Access rules: <path> (present|missing|refused) | Known traps: <path> (...)`: a path the path rule refuses
+  (see `learn-lib.sh`) is shown as `(refused)` and never read, and the default is not used in its place.
+- `Known traps matched: T-003 (badge_level), T-001 (topic badge)` and `Access rules matched: HD downloads (badge_level); ...`:
+  the entries that share a term with the change (`(<term>)`, the term meets an identifier made of its parts)
+  or a sensitive topic that both the entry and a term name (`(topic <word>)`). The matcher is the same one that
+  marks topic words in hits. At most 20 are listed, then `(+<n> more)`; a heading is shown without `;` and `|`
+  and cut to 80 bytes. With nothing to list the value is `none`, `(file missing)`, `(path refused)` or
+  `(could not be read)` (the match failed); none of these stops the scan.
+- `Access topics: access, permission, <SENSITIVE_TOPICS words>`: the topics that count as access.
+
 ## The ticket context
 Planning a Jira ticket starts with `jira-context.sh fetch <KEY>` (over MCP or REST, see
 [Transport](#transport); under MCP the description is Markdown converted by Jira, under REST it is

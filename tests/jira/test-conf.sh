@@ -93,6 +93,9 @@ run "$S/jira-conf.sh" REVIEW_SECURITY_CONTENT; assert_eq "$OUT" "a|[b]\"c'd" "cu
 topics() {  # <SENSITIVE_TOPICS value>
   ( . "$S/lib.sh"; SENSITIVE_TOPICS="$1"; asdlc_topics ) 2>"$TD_ERR"
 }
+topics_p() {  # <SENSITIVE_TOPICS value>
+  ( . "$S/lib.sh"; SENSITIVE_TOPICS="$1"; asdlc_topics project ) 2>"$TD_ERR"
+}
 TD_ERR="$(mktemp)"; SANDBOXES+=("$TD_ERR")
 BUILTIN="access,permission,payment,billing,pii,secret,migration"
 t "asdlc_topics: the built-in list alone, and the project's words after it"
@@ -114,6 +117,12 @@ many="$(for i in $(seq 1 120); do printf 'w%s,' "$i"; done | tr '0123456789' 'ab
 rc=0; out="$( . "$S/lib.sh"; SENSITIVE_TOPICS="$many"; asdlc_topics 2>/dev/null )" || rc=$?
 assert_eq "$(printf '%s' "$out" | awk -F, '{print NF}')" "100" "100 words"
 rc=0; ( . "$S/lib.sh"; SENSITIVE_TOPICS="$many"; asdlc_topics >/dev/null 2>&1 ) || rc=$?; assert_eq "$rc" "2" "status"
+t "asdlc_topics project: only the project's words; none with no config; warnings and status as for the full list"
+out="$(topics_p "Voucher, refund, Payment")"; assert_eq "$out" "voucher,refund" "project words only, a built-in repeated by the project is not one"
+out="$(topics_p "")"; assert_eq "$out" "" "no project words: empty"
+rc=0; out="$( . "$S/lib.sh"; SENSITIVE_TOPICS="v0ucher,refund"; asdlc_topics project 2>/dev/null )" || rc=$?
+assert_eq "$out" "refund" "a bad word is left out"; assert_eq "$rc" "2" "status 2 as before"
+assert_eq "$(topics "Voucher")" "$BUILTIN,voucher" "without the argument the full list is unchanged"
 t "asdlc_topics: the template's SENSITIVE_TOPICS is empty, so a fresh project gets the built-in list alone"
 assert_eq "$(grep -c '^SENSITIVE_TOPICS=$' "$ROOT/plugins/asdlc/jira/templates/jira.conf")" "1" "template line"
 
