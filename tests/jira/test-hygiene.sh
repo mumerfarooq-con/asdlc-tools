@@ -2209,4 +2209,14 @@ printf 'echo X2\n' >> tests/fake/test-y.sh; git checkout -q plugins/p/scripts/a.
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT" $'H\nY\nX2\n---\n2 test file(s), 0 failed' "a changed test file runs itself"
 
+t "run.sh --changed: regex characters in a changed file's name are matched literally"
+sandbox; mkdir -p tests/fake plugins/p/scripts
+printf 'x=1\n' > 'plugins/p/scripts/c(1)[2]+.sh'
+printf '# runs c(1)[2]+.sh\necho Z\n' > tests/fake/test-z.sh; printf '# runs c1.sh\necho W\n' > tests/fake/test-w.sh
+printf 'echo H\n' > tests/fake/test-hygiene.sh
+git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+echo 'x=2' > 'plugins/p/scripts/c(1)[2]+.sh'
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT/$CODE" $'H\nZ\n---\n2 test file(s), 0 failed/0' "the test naming c(1)[2]+.sh runs; c1.sh does not match it"
+
 finish

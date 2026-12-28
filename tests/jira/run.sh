@@ -51,7 +51,8 @@ command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || TOP=""
 GDIR="$(git rev-parse --absolute-git-dir 2>/dev/null)" || GDIR=""
 COMMON=""; [ -n "$GDIR" ] && COMMON="$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)"
-[ -n "$GDIR" ] || GDIR="${TMPDIR:-/tmp}"
+# Outside a checkout: a private per-user dir, so another user on a shared host cannot hold the lock.
+[ -n "$GDIR" ] || { GDIR="${TMPDIR:-/tmp}/asdlc-test-$(id -u)"; (umask 077; mkdir -p "$GDIR") || exit 1; }
 [ -n "$COMMON" ] || COMMON="$GDIR"
 LOCK="$COMMON/asdlc-test.lock"
 STATUS="$GDIR/asdlc-test-status-$SUITE"
@@ -81,7 +82,7 @@ changed_tests() {
   done < <( { git -C "$TOP" diff --no-relative --name-only "$base" --; git -C "$TOP" ls-files --others --exclude-standard; } 2>/dev/null | sort -u)
   [ "$all_tests" = 1 ] && { printf '%s\n' ${ALL[@]+"${ALL[@]}"}; return 0; }
   # Follow sourcing: a script that names a changed script is changed too, until nothing new turns up.
-  pat() { local a="" w; for w in "$@"; do w="${w//./\\.}"; a="$a${a:+|}${w//+/\\+}"; done
+  pat() { local a="" w; for w in "$@"; do w="$(printf '%s' "$w" | sed 's/[][\.*^$+?(){}|]/\\&/g')"; a="$a${a:+|}$w"; done
           printf '(^|[^[:alnum:]_.-])(%s)($|[^[:alnum:]_-])' "$a"; }
   while [ -n "$new" ]; do
     set -- $new; new=""
