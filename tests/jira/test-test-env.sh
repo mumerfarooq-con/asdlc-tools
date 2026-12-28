@@ -31,7 +31,7 @@ TOOLS="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$TOOLS")
 mkfifo "$TOOLS/hold"
 new_holder() { cat "$TOOLS/hold" >/dev/null 2>&1 & HOLDERS+=($!); HOLDER=$!; }
 new_holder; PID_B="$HOLDER"
-true & DEAD=$!; wait "$DEAD"
+DEAD="$(dead_pid)"   # helpers.sh: a PID the kernel never hands out
 cat > "$TOOLS/probe" <<'EOF'
 #!/bin/sh
 # A port is in use when it is listed in busy. Every call is logged. The port race (1.15.0): when

@@ -314,7 +314,7 @@ trap rq_cleanup EXIT
 export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="aaaa1111-rq-session-a"; unset ASDLC_SESSION_COMM
 RQ_FIFO="$(cd "$(mktemp -d)" && pwd -P)"; SANDBOXES+=("$RQ_FIFO"); mkfifo "$RQ_FIFO/hold"
 cat "$RQ_FIFO/hold" >/dev/null 2>&1 & HOLDERS+=($!); PID_B=$!
-true & DEAD=$!; wait "$DEAD"
+DEAD="$(dead_pid)"   # helpers.sh: a PID the kernel never hands out
 as_b() { CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="bbbb2222-rq-session-b" "$@"; }
 RQHOST="$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')"; LB="bbbb2222@${RQHOST%%.*}"; LA="aaaa1111@${RQHOST%%.*}"
 nopr() { printf '# %s: plan\n\n## Changes\n### Task 1\nDo it.\n' "$1" > "plans/$1.plan.md"; "$PS" stamp "plans/$1.plan.md" >/dev/null; }

@@ -29,7 +29,7 @@ sandbox; mkdir plans
 mkfifo "$SB/hold"
 new_holder() { cat "$SB/hold" >/dev/null 2>&1 & HOLDERS+=($!); HOLDER=$!; }
 new_holder; PID_B="$HOLDER"
-true & DEAD=$!; wait "$DEAD"
+DEAD="$(dead_pid)"   # helpers.sh: a PID the kernel never hands out
 
 as_a() { CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="$SID_A" "$@"; }
 as_b() { ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_B" CLAUDE_CODE_SESSION_ID="$SID_B" "$@"; }

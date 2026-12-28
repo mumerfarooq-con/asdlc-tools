@@ -2147,4 +2147,66 @@ assert_contains "$(cat "$P/jira/README.md")" '`23` the must-still-work check is 
 assert_contains "$(cat "$P/jira/README.md")" 'A plan that was already executing when you upgraded has no table' "the README says what stage does to an executing plan at upgrade"
 assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' "$P/commands/implement-prd.md" "$P/commands/jira-run.md" "$P/agents/review-brief.md" "$P/scripts/tree-lib.sh" "$P/jira/scripts/run-state.sh" || true)" "" "no private plan ids in the wiring"
 
+t "test runners: parallel by default, -j 1 serial, --changed, one suite lock across worktrees; the helpers keep git to a test-only config"
+RJ="$(<"$ROOT/tests/jira/run.sh")"; HL="$(<"$ROOT/tests/jira/helpers.sh")"
+for s in 'xargs -n 1 -P "$JOBS"' 'if [ "$JOBS" = 1 ]; then' 'merge-base HEAD origin/main' 'LOCK="$COMMON/asdlc-test.lock"' \
+         'waiting for the suite lock held by PID' 'STATUS="$GDIR/asdlc-test-status-$SUITE"' 'echo "$ran test file(s), $failed failed"' \
+         'sysctl -n hw.ncpu' '[ "$failed" -eq 0 ]'; do
+  assert_contains "$RJ" "$s" "tests/jira/run.sh has: $s"
+done
+assert_contains "$(<"$ROOT/tests/ovo/run.sh")" 'exec bash "$here/../jira/run.sh" --suite "$here" "$@"' "tests/ovo/run.sh is the same runner"
+for s in 'export GIT_CONFIG_GLOBAL="$TEST_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1' 'gpgsign = false' 'xcrun --find git' 'dead_pid() {'; do
+  assert_contains "$HL" "$s" "tests/jira/helpers.sh has: $s"
+done
+assert_not_contains "$(sed -n '/^run() {/,/^}/p' "$ROOT/tests/jira/helpers.sh")" 'mktemp' "run() makes no temp file per call"
+assert_eq "$(grep -l 'true & DEAD''=' "$ROOT"/tests/*/test-*.sh || true)" "" "no test takes its dead PID from an exited child (it can be reused)"
+VY="$(<"$ROOT/.github/workflows/validate.yml")"
+assert_contains "$VY" 'run: bash tests/jira/run.sh -j 4' "CI runs the jira suite 4 files at a time"
+assert_contains "$VY" 'run: bash tests/ovo/run.sh -j 4' "CI runs the ovo suite 4 files at a time"
+CB="$(<"$ROOT/CONTRIBUTING.md")"
+for s in '## Running the tests' 'bash tests/jira/run.sh --changed' 'bash tests/jira/run.sh -j 1' \
+         'runs single test files or `run.sh --changed`, never the full suite. Only the orchestrating session runs the full suite'; do
+  assert_contains "$CB" "$s" "CONTRIBUTING has: $s"
+done
+assert_eq "$(git config --global --get commit.gpgsign)/$(git config --global --get user.email)" "false/test@example.com" "git reads the test-only global config"
+assert_eq "$(git config --system --get user.name 2>/dev/null || echo none)" "none" "and no system config"
+sandbox; echo a > a; git add a; git commit -qm a
+assert_not_contains "$(git cat-file -p HEAD)" "gpgsig" "a sandbox commit is not signed"
+assert_eq "$(git branch --show-current)/$(ls .git/hooks 2>/dev/null | wc -l | tr -d ' ')" "main/0" "main, no sample hooks"
+assert_file .git/info/exclude
+p="$(dead_pid)"; if kill -0 "$p" 2>/dev/null; then nok "dead_pid gave a live PID $p"; else ok; fi
+
+t "run.sh in parallel: each file's log printed whole in name order, the old summary line, exit 1 on a failure, the status file, the lock removed"
+sandbox; mkdir -p tests/fake
+printf 'echo A1\necho A2\n' > tests/fake/test-a.sh; printf 'echo B; exit 1\n' > tests/fake/test-b.sh; printf 'echo C\n' > tests/fake/test-c.sh
+printf '9 test-c.sh\n' > tests/fake/timings.txt
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake -j 3
+assert_eq "$CODE" "1" "exit 1 on a failure"
+assert_contains "$OUT" $'A1\nA2\nB\nC\nFAILED: test-b.sh\n---\n3 test file(s), 1 failed' "logs in name order, then the summary"
+assert_contains "$OUT" "running 3 test files, 3 at a time" "the parallel header"
+assert_contains "$(<.git/asdlc-test-status-fake)" $'total: 3\n' "status: the total"
+assert_contains "$(<.git/asdlc-test-status-fake)" "done 3/3 " "status: files done"
+assert_contains "$(<.git/asdlc-test-status-fake)" "finished: 3 test file(s), 1 failed" "status: the end"
+[ ! -e .git/asdlc-test.lock ] && ok || nok "the suite lock is still there after the run"
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake -j 1 a
+assert_eq "$OUT/$CODE" $'A1\nA2\n---\n1 test file(s), 0 failed/0' "-j 1 and a name substring: the old output"
+mkdir .git/asdlc-test.lock; printf 'pid: %s\nlstart: gone\nsuite: fake\n' "$(dead_pid)" > .git/asdlc-test.lock/owner
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake -j 2
+assert_contains "$ERR" "removed a stale suite lock" "a dead runner's lock is removed"; assert_contains "$OUT" "3 test file(s), 1 failed" "and the run goes on"
+
+t "run.sh --changed: a test file that names a changed script, or a script that sources it, plus test-hygiene.sh; a name that only ends the same does not count"
+sandbox; mkdir -p tests/fake plugins/p/scripts
+printf 'x=1\n' > plugins/p/scripts/a.sh; printf '. "$(dirname "$0")/a.sh"\n' > plugins/p/scripts/b.sh
+printf '# runs $S/b.sh\necho X\n' > tests/fake/test-x.sh; printf '# runs $S/ab.sh and test-b.sh\necho Y\n' > tests/fake/test-y.sh
+printf 'echo H\n' > tests/fake/test-hygiene.sh
+git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+echo 'x=2' > plugins/p/scripts/a.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed
+assert_eq "$CODE" "0" "exit"
+assert_contains "$OUT" $'H\nX\n---\n2 test file(s), 0 failed' "test-x (b.sh sources a.sh) and test-hygiene"
+assert_contains "$ERR" "--changed: 2 of 3 test file(s)" "says how many it picked"
+printf 'echo X2\n' >> tests/fake/test-y.sh; git checkout -q plugins/p/scripts/a.sh
+run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
+assert_eq "$OUT" $'H\nY\nX2\n---\n2 test file(s), 0 failed' "a changed test file runs itself"
+
 finish
