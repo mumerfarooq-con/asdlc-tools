@@ -11,6 +11,14 @@ assert_eq "$(bash -c ". '$LIB'; echo \$-")" "$(bash -c 'echo $-')" "sourcing lea
 # Compared with a bare shell: a runner may start bash with a signal ignored, which trap -p lists.
 assert_eq "$(bash -c ". '$LIB'; trap -p")" "$(bash -c 'trap -p')" "and sets no trap"
 [ ! -x "$LIB" ] && ok || nok "learn-lib.sh is executable"
+for L2 in learn-draft-lib.sh key-lib.sh; do
+  F="$P/scripts/$L2"
+  assert_not_contains "$(head -n1 "$F")" "#!" "$L2: no shebang"
+  assert_eq "$(grep -cE '^[[:space:]]*(set -[euxo]|set \+[euxo]|trap )' "$F" || true)" "0" "$L2: no set or trap line"
+  assert_eq "$(bash -c ". '$F'; echo \$-")" "$(bash -c 'echo $-')" "$L2: sourcing leaves the shell options alone"
+  assert_eq "$(bash -c ". '$F'; trap -p")" "$(bash -c 'trap -p')" "$L2: and sets no trap"
+  [ ! -x "$F" ] && ok || nok "$L2 is executable"
+done
 
 t "the marker constants are the templates' lines; the open-question words are one string"
 . "$LIB"

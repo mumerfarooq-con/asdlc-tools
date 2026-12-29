@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # known-traps.sh, the first half: next-id and gather (the inputs, the fix diff, the causes, the states). The
-# prepare half, with learn-lib.sh's draft pieces, is test-known-traps-prepare.sh. Offline: the trap fixtures
+# prepare half, with learn-draft-lib.sh's pieces, is test-known-traps-prepare.sh. Offline: the trap fixtures
 # (PROJ-7, "is caused by" PROJ-3) and sandbox git repos built here; no network. Shared setup: trap-common.sh.
 . "$(dirname "$0")/helpers.sh"
 . "$(dirname "$0")/trap-common.sh"
@@ -173,6 +173,18 @@ run env -u ASDLC_TEST_FIXTURE_CHECK ASDLC_TEST_MERGE_WINDOW=3 "$KT" gather PROJ-
 assert_not_contains "$OUT" "no fix diff" "outside the test gate the setting changes nothing"
 run env ASDLC_TEST_FIXTURE_CHECK=0 ASDLC_TEST_MERGE_WINDOW=3 "$KT" gather PROJ-7
 assert_not_contains "$OUT" "no fix diff" "the gate is exactly 1"
+
+t "the date seam: under the gate a set but malformed ASDLC_TRAP_TODAY is refused (2); a good one is used; no gate, no seam"
+base_repo
+for bad in 2026-1-1 20261229 2026-12-29x tomorrow; do
+  run env ASDLC_TRAP_TODAY="$bad" "$KT" gather PROJ-7
+  assert_eq "$CODE/$OUT" "2/" "'$bad': refused, nothing on stdout"
+  assert_contains "$ERR" "ASDLC_TRAP_TODAY must be YYYY-MM-DD" "'$bad': says why"
+done
+run env ASDLC_TRAP_TODAY= "$KT" gather PROJ-7
+assert_not_contains "$ERR" "ASDLC_TRAP_TODAY" "an empty value is the real date"
+run env -u ASDLC_TEST_FIXTURE_CHECK ASDLC_TRAP_TODAY=tomorrow "$KT" gather PROJ-7
+assert_not_contains "$ERR" "ASDLC_TRAP_TODAY" "outside the test gate the value is not read"
 
 t "fix diff: a fast-forward merge, a squash merge or a deleted branch: 0 lines and the --fix hint"
 base_repo; fix_branch; bug_plan done fix/PROJ-7

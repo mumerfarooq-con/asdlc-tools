@@ -6,7 +6,7 @@
 # no network. A fixture ticket key is PROJ-<n>.
 . "$(dirname "$0")/helpers.sh"
 HOOK="$ROOT/plugins/asdlc/hooks/edit-guard.sh"
-. "$ROOT/plugins/asdlc/scripts/learn-lib.sh"   # asdlc_is_key64, the shared key rule
+. "$ROOT/plugins/asdlc/scripts/key-lib.sh"   # asdlc_is_key64, the shared key rule
 unset ASDLC_SESSION_COMM CLAUDE_PROJECT_DIR CLAUDE_CODE_SESSION_ID
 
 sandbox; MAIN="$SB"
@@ -162,7 +162,7 @@ assert_eq "$(grep -c 'drafter_guard()' "$HOOK")" "1" "one drafter function"
 dg="$(sed -n '/^drafter_guard()/,/^}/p' "$HOOK")"
 assert_eq "$(printf '%s\n' "$dg" | grep -c 'jq -j')" "1" "one jq call in the drafter rule"
 assert_eq "$(printf '%s\n' "$dg" | grep -v '^[[:space:]]*#' | grep -cE 'lib\.sh|git |plan-lib|claim-lib')" "0" "no lib.sh, no git in the drafter rule"
-# the key regex: the hook's copy and the shared one (asdlc_is_key64, learn-lib.sh) accept and refuse the same samples
+# the key regex: the hook's copy and the shared one (asdlc_is_key64, key-lib.sh) accept and refuse the same samples
 for k in PROJ-1 A_B-12 proj-1 PROJ- -1 PROJ1 PROJ-1x "$(printf 'A%.0s' $(seq 1 62))-1" "$(printf 'A%.0s' $(seq 1 63))-1"; do
   mkdir -p "plans/$k/trap" 2>/dev/null && : > "plans/$k/trap/record"
   dr "$MAIN/plans/$k/trap/draft.md" asdlc:trap-drafter

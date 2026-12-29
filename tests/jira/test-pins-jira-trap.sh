@@ -182,10 +182,10 @@ done
 assert_contains "$c" 'TRAP DRAFTED T-<n>' "the command reads the drafted reply"
 assert_contains "$c" 'TRAP BLOCKED — <reason>' "the command reads the blocked reply"
 
-t "the drafter's draft shape is the one learn-lib checks (line by line against the checked fixture)"
+t "the drafter's draft shape is the one learn-draft-lib checks (line by line against the checked fixture)"
 tmpl="$(awk '/^~~~$/ {on = !on; next} on' "$AG")"
-assert_eq "$(printf '%s\n' "$tmpl" | sed -n 1p)" '<!-- asdlc trap draft v1 | bug <BUG> | id T-<n> -->' "line 1, as learn-lib's header gives it"
-assert_contains "$(cat "$P/scripts/learn-lib.sh")" "line 1   $(printf '%s\n' "$tmpl" | sed -n 1p)" "learn-lib names the same line 1"
+assert_eq "$(printf '%s\n' "$tmpl" | sed -n 1p)" '<!-- asdlc trap draft v1 | bug <BUG> | id T-<n> -->' "line 1, as learn-draft-lib's header gives it"
+assert_contains "$(cat "$P/scripts/learn-draft-lib.sh")" "line 1   $(printf '%s\n' "$tmpl" | sed -n 1p)" "learn-draft-lib names the same line 1"
 assert_eq "$(printf '%s\n' "$tmpl" | sed -n 6p)" "Test: <path>::<test name> (lands with <BUG>'s fix)" "the Test line"
 fx="$ROOT/tests/jira/fixtures/trap/draft-good.md"
 i=0
@@ -218,8 +218,7 @@ assert_eq "$(printf '%s\n' "$cl" | grep -nE '(^|[^A-Za-z0-9])C[0-9]+([^0-9]|$)' 
 
 t "release 1.25.0"
 assert_eq "$(grep -c '^## \[1.25.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.25.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.25.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.25.0"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.25.0" "1.25.0 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.25.0\]/,/^## \[1.24.0\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Changed" "### Security note" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.25.0 has $h"; done
 for w in 'trap-drafter' 'fails closed' 'agent_type' 'does not block' 'getJiraIssue' 'single identifier part' '64 bytes' 'crafted draft' 'fingerprint re-check' 'Nothing to do'; do
@@ -228,6 +227,16 @@ done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.25.0 entry"
 assert_contains "$(cat "$ROOT/README.md")" "Since 1.25.0" "root README has the 1.25.0 paragraph"
 assert_contains "$(cat "$P/jira/README.md")" "The drafter's write scope (since 1.25.0)" "jira README describes the write scope"
+t "release 1.26.0"
+assert_eq "$(grep -c '^## \[1.26.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.26.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.26.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.26.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.26.0\]/,/^## \[1.25.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.26.0 has $h"; done
+for w in 'learn-draft-lib.sh' 'key-lib.sh' 'ASDLC_KEY_RE' 'LC_ALL=C' 'non-ASCII' 'asdlc_test_seam' 'Nothing to do'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.26.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.26.0 entry"
 JR="$P/jira/README.md"
 assert_eq "$(grep -c '^## Drafting a known trap: /asdlc:jira-trap (since 1.24.0)$' "$JR")" "1" "README section"
 sec="$(sed -n '/^## Drafting a known trap/,/^## The ticket context/p' "$JR")"

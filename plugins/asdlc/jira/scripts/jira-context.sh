@@ -695,6 +695,7 @@ cmd_links() {
             else empty end) as $l
          | ($l[0] | ascii_downcase) as $p
          | (if ($p | contains("caused by")) then "CAUSE" elif $p == "relates to" then "RELATED" else empty end) as $kind
+         # literal copy of ASDLC_KEY_RE (scripts/key-lib.sh), plus a 64-byte cap
          | ($l[1] | strings | select(length <= 64 and test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z"))) as $lk
          | "\($kind) \($lk)"]
       | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)

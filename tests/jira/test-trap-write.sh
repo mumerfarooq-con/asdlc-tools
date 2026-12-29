@@ -32,19 +32,19 @@ same() {  # <what>: the known-traps file is byte-identical to the saved copy
   cmp -s "$TRAPS" "$W/saved" && ok || nok "$1: the known-traps file changed"
 }
 no_temp() { assert_eq "$(ls -a docs | grep -c '^\.known-traps\.' || true)" "0" "$1: no temp file left"; }
-no_text() {  # <what>: no draft or ticket text on either stream
+tw_no_text() {  # <what>: no draft or ticket text on either stream
   local w
   for w in Gold gold member session badge 'caused by' download Guard swapped; do
     assert_not_contains "$OUT$ERR" "$w" "$1: no '$w'"
   done
 }
-refused() {  # <what> <fragment of stderr> [trap-write args...]: exit 2, nothing on stdout, the file unchanged
+tw_refused() {  # <what> <fragment of stderr> [trap-write args...]: exit 2, nothing on stdout, the file unchanged
   local what="$1" frag="$2"; shift 2
   run "$TW" "$@"
   assert_eq "$CODE" "2" "$what: exit"
   assert_eq "$OUT" "" "$what: nothing on stdout"
   assert_contains "$ERR" "$frag" "$what: the reason"
-  same "$what"; no_temp "$what"; no_text "$what"
+  same "$what"; no_temp "$what"; tw_no_text "$what"
 }
 block() { sed -n '2,6p' "$TFX/draft-good.md"; }   # the entry block of the good draft
 minus() {  # <file> <first line> <count>: the file without those lines
@@ -76,40 +76,40 @@ run "$KT" next-id; assert_eq "$OUT" "T-006" "next-id moves on"
 cmp -s "$DRAFT" "$TFX/draft-good.md" && ok || nok "the draft changed"
 cmp -s docs/access-rules.md "$TFX/docs/access-rules.md" && ok || nok "the access-rules file changed"
 assert_eq "$(ls -l "$TRAPS" | cut -c1-10)" "-rw-r-----" "the file's mode is kept"
-no_temp "the write"; no_text "the write"
+no_temp "the write"; tw_no_text "the write"
 
 t "a second run is refused: the file changed since gather"
 save
-refused "a second run" "files changed since gather: the known-traps file" PROJ-7 "$DH" "$REC"
+tw_refused "a second run" "files changed since gather: the known-traps file" PROJ-7 "$DH" "$REC"
 
 # ---- the hashes --------------------------------------------------------------------------------------
 t "no write without the confirmed hashes"
 base_repo; ready
 z="sha256:$(printf '%064d' 0)"
-refused "no draft hash" "usage" PROJ-7 "$REC"
-refused "no hashes" "usage" PROJ-7
-refused "a wrong draft hash" "the draft is not the one shown (its hash differs)" PROJ-7 "$z" "$REC"
-refused "a truncated draft hash" "the draft hash must be sha256:<64 hex>" PROJ-7 "${DH%?}" "$REC"
-refused "a draft hash with a byte more" "the draft hash must be sha256:<64 hex>" PROJ-7 "${DH}0" "$REC"
-refused "an upper-case draft hash" "the draft hash must be sha256:<64 hex>" PROJ-7 "$(printf '%s' "$DH" | tr a-f A-F)" "$REC"
-refused "the two hashes swapped" "the record is not the one gather wrote" PROJ-7 "$REC" "$DH"
-refused "a wrong record hash" "the record is not the one gather wrote (its hash differs)" PROJ-7 "$DH" "$z"
-refused "a truncated record hash" "the record hash must be sha256:<64 hex>" PROJ-7 "$DH" "${REC%?}"
-refused "another bug" "no record for PROJ-8" PROJ-8 "$DH" "$REC"
-refused "a bad key" "the bug must be a ticket key" proj-7 "$DH" "$REC"
+tw_refused "no draft hash" "usage" PROJ-7 "$REC"
+tw_refused "no hashes" "usage" PROJ-7
+tw_refused "a wrong draft hash" "the draft is not the one shown (its hash differs)" PROJ-7 "$z" "$REC"
+tw_refused "a truncated draft hash" "the draft hash must be sha256:<64 hex>" PROJ-7 "${DH%?}" "$REC"
+tw_refused "a draft hash with a byte more" "the draft hash must be sha256:<64 hex>" PROJ-7 "${DH}0" "$REC"
+tw_refused "an upper-case draft hash" "the draft hash must be sha256:<64 hex>" PROJ-7 "$(printf '%s' "$DH" | tr a-f A-F)" "$REC"
+tw_refused "the two hashes swapped" "the record is not the one gather wrote" PROJ-7 "$REC" "$DH"
+tw_refused "a wrong record hash" "the record is not the one gather wrote (its hash differs)" PROJ-7 "$DH" "$z"
+tw_refused "a truncated record hash" "the record hash must be sha256:<64 hex>" PROJ-7 "$DH" "${REC%?}"
+tw_refused "another bug" "no record for PROJ-8" PROJ-8 "$DH" "$REC"
+tw_refused "a bad key" "the bug must be a ticket key" proj-7 "$DH" "$REC"
 cp "$DRAFT" "$W/d"; printf 'x' >> "$DRAFT"
-refused "a byte added to the draft after prepare" "the draft is not the one shown (its hash differs)" PROJ-7 "$DH" "$REC"
+tw_refused "a byte added to the draft after prepare" "the draft is not the one shown (its hash differs)" PROJ-7 "$DH" "$REC"
 LC_ALL=C sed 's/give the screen its own value/give the screen its own valve/' "$W/d" > "$DRAFT"
-refused "one byte of the draft changed after prepare" "its hash differs" PROJ-7 "$DH" "$REC"
+tw_refused "one byte of the draft changed after prepare" "its hash differs" PROJ-7 "$DH" "$REC"
 cp plans/PROJ-7/trap/record "$W/rec"
 printf ' ' >> plans/PROJ-7/trap/record; cp "$W/d" "$DRAFT"
-refused "the record edited after gather" "the record is not the one gather wrote" PROJ-7 "$DH" "$REC"
+tw_refused "the record edited after gather" "the record is not the one gather wrote" PROJ-7 "$DH" "$REC"
 rm plans/PROJ-7/trap/record
-refused "no record" "no record for PROJ-7" PROJ-7 "$DH" "$REC"
+tw_refused "no record" "no record for PROJ-7" PROJ-7 "$DH" "$REC"
 cp "$W/rec" plans/PROJ-7/trap/record; rm "$DRAFT"
-refused "no draft" "no draft (a regular file)" PROJ-7 "$DH" "$REC"
+tw_refused "no draft" "no draft (a regular file)" PROJ-7 "$DH" "$REC"
 ln -s "$W/d" "$DRAFT"
-refused "a symlinked draft" "no draft (a regular file)" PROJ-7 "$DH" "$REC"
+tw_refused "a symlinked draft" "no draft (a regular file)" PROJ-7 "$DH" "$REC"
 rm "$DRAFT"; cp "$W/d" "$DRAFT"
 run "$TW" PROJ-7 "${DH#sha256:}" "${REC#sha256:}"
 assert_eq "$CODE/$OUT" "0/WROTE T-005 to docs/known-traps.md" "the bare hex is taken too"
@@ -135,15 +135,15 @@ assert_eq "$CODE/$OUT" "2/" "--conf outside tests is refused"; same "--conf"
 t "a draft that breaks the format is refused even with its own hash"
 base_repo; ready
 LC_ALL=C awk 'NR == 5 { $0 = "Rule:" } 1' "$TFX/draft-good.md" > "$DRAFT"
-refused "an empty Rule" '"Rule:" is empty' PROJ-7 "sha256:$(sha "$DRAFT")" "$REC"
+tw_refused "an empty Rule" '"Rule:" is empty' PROJ-7 "sha256:$(sha "$DRAFT")" "$REC"
 LC_ALL=C awk 'NR <= 2 { sub(/T-005/, "T-006") } 1' "$TFX/draft-good.md" > "$DRAFT"
-refused "not the next id" "line 1 is not" PROJ-7 "sha256:$(sha "$DRAFT")" "$REC"
+tw_refused "not the next id" "line 1 is not" PROJ-7 "sha256:$(sha "$DRAFT")" "$REC"
 
 # ---- since gather ------------------------------------------------------------------------------------
 t "a change since gather is refused: the tree, either docs file, a T-005 added by hand"
 since() {  # <what> <change command> <fragment>
   base_repo; ready; eval "$2"; save
-  refused "$1" "files changed since gather: $3" PROJ-7 "$DH" "$REC"
+  tw_refused "$1" "files changed since gather: $3" PROJ-7 "$DH" "$REC"
 }
 since "CLAUDE.md" "printf 'x\n' >> CLAUDE.md" "the working tree"
 since "the ignored .claude/settings.local.json" "printf '{}\n' > .claude/settings.local.json" "the working tree"
@@ -159,12 +159,12 @@ run "$KT" gather PROJ-7
 assert_eq "$CODE/$OUT" "2/" "gather refuses first"; assert_contains "$ERR" "an entry for PROJ-7 exists already (T-005)" "gather says which"
 # The writer's own fence: a record gather would not write, made here, with the draft for it.
 mkdir -p plans/PROJ-7/trap
-( . "$SHARED/learn-lib.sh"
+( . "$SHARED/learn-draft-lib.sh"
   learn_record_write plans/PROJ-7/trap/record PROJ-7 T-006 2026-12-29 PROJ-3 docs/access-rules.md "$(learn_hash docs/access-rules.md)" \
     "$TRAPS" "$(learn_hash "$TRAPS")" "$(learn_tree_fingerprint docs/access-rules.md "$TRAPS" "$PWD")" ) && ok || nok "the record"
 LC_ALL=C awk 'NR <= 2 { sub(/T-005/, "T-006") } 1' "$TFX/draft-good.md" > "$DRAFT"
 save
-refused "an entry for PROJ-7 exists" "an entry for PROJ-7 exists already (T-005)" PROJ-7 "sha256:$(sha "$DRAFT")" "sha256:$(sha plans/PROJ-7/trap/record)"
+tw_refused "an entry for PROJ-7 exists" "an entry for PROJ-7 exists already (T-005)" PROJ-7 "sha256:$(sha "$DRAFT")" "sha256:$(sha plans/PROJ-7/trap/record)"
 
 # ---- where the entry goes ----------------------------------------------------------------------------
 t "no marker: before the first entry heading outside code fences"
@@ -240,7 +240,7 @@ run "$KT" gather PROJ-7
 assert_eq "$CODE/$OUT" "2/" "a missing file: gather refuses first"; assert_contains "$ERR" "create it with /asdlc:jira-setup" "with the jira-setup hint"
 # The writer's own fence: a record that says "missing" (gather no longer writes one), with the draft for it.
 mkdir -p plans/PROJ-7/trap
-( . "$SHARED/learn-lib.sh"
+( . "$SHARED/learn-draft-lib.sh"
   learn_record_write plans/PROJ-7/trap/record PROJ-7 T-001 2026-12-29 PROJ-3 docs/access-rules.md "$(learn_hash docs/access-rules.md)" \
     "$TRAPS" missing "$(learn_tree_fingerprint docs/access-rules.md "$TRAPS" "$PWD")" ) && ok || nok "the record"
 LC_ALL=C awk 'NR <= 2 { sub(/T-005/, "T-001") } 1' "$TFX/draft-good.md" > "$DRAFT"
@@ -258,7 +258,7 @@ run "$TW" PROJ-7 "$DH" "$REC"
 assert_eq "$CODE" "2" "both keys naming one file"; same "one file"
 conf_set KNOWN_TRAPS_PATH docs/known-traps.md
 mv plans/PROJ-7/trap "$W/t"; ln -s "$W/t" plans/PROJ-7/trap
-refused "a symlinked trap/" "is a symlink" PROJ-7 "$DH" "$REC"
+tw_refused "a symlinked trap/" "is a symlink" PROJ-7 "$DH" "$REC"
 
 t "the race: the file changes between its read and the mv (test hook)"
 base_repo; ready

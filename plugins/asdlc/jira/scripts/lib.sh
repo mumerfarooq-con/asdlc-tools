@@ -21,6 +21,7 @@ ASDLC_SHARED_SCRIPTS="$(cd "$ASDLC_JIRA_HOME/../scripts" && pwd)"
 . "$ASDLC_SHARED_SCRIPTS/worktree-lib.sh"   # asdlc_linked_worktree
 . "$ASDLC_SHARED_SCRIPTS/session-lib.sh"    # asdlc_session_id (the search request slot)
 . "$ASDLC_SHARED_SCRIPTS/test-env-lib.sh"   # the TEST_ENV grammar (asdlc_test_env_check, _lines, _refs)
+. "$ASDLC_SHARED_SCRIPTS/key-lib.sh"        # asdlc_is_key64, asdlc_plain_file, asdlc_hex_of (the trap scripts use them)
 
 # Keys a project's .asdlc/jira.conf may set. The file is parsed, never sourced,
 # and anything outside this list is ignored with a warning, so a committed
@@ -357,8 +358,8 @@ ASDLC_PR_MARKER='[asdlc] '
 ASDLC_HR_PREFIX='[asdlc] Human review:'
 
 # Jira issue keys, and the marker that tags the pipeline's own comments.
-# asdlc_is_key has no length cap; asdlc_is_key64 (scripts/learn-lib.sh) caps a key at 64 bytes. The two contracts differ.
-asdlc_is_key() { [[ ${1:-} =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]]; }
+# asdlc_is_key has no length cap; asdlc_is_key64 (scripts/key-lib.sh) caps a key at 64 bytes. The two contracts differ.
+asdlc_is_key() { local LC_ALL=C re="^${ASDLC_KEY_RE}\$"; [[ ${1:-} =~ $re ]]; }   # pattern: ASDLC_KEY_RE in key-lib.sh
 asdlc_need_marker() {
   case "${PIPELINE_COMMENT_MARKER:-}" in
     '') asdlc_die "PIPELINE_COMMENT_MARKER is empty in $ASDLC_CONF_FILE; the pipeline's comments must start with a marker." ;;
@@ -647,4 +648,30 @@ asdlc_bb_mcp_take() {  # <slot> <op>
   # mcp_request_open, so its request is never lost.
   rm -f "$dir"/request.json "$dir"/cap-*.json; rmdir "$dir" plans/.mcp/bb plans/.mcp 2>/dev/null || true
   printf '%s\n' "$out"
+}
+
+# The one gate for test-only values (a "seam"): asdlc_test_seam <NAME> [int|date|flag] prints the
+# value of the environment variable NAME only when ASDLC_TEST_FIXTURE_CHECK=1 and the value passes
+# the type check; otherwise it prints nothing. The status is 0 either way, so
+# x="$(asdlc_test_seam NAME int)" is safe under set -e. int: 1-6 digits, no leading zero, above 0;
+# date: YYYY-MM-DD (shape only); flag: exactly 1 (the default type). NAME must look like an
+# environment variable name (^[A-Z_][A-Z0-9_]*$), checked before the indirect read.
+# Seams that use it: ASDLC_TEST_MERGE_WINDOW (int) and ASDLC_TRAP_TODAY (date) in known-traps.sh;
+# ASDLC_TRAP_WRITE_TEST_SWAP and ASDLC_TRAP_WRITE_TEST_RACE (flag) in trap-write.sh.
+# Not seams, left as they are: asdlc_refuse_test_modes (it refuses), the gates that switch a mode
+# (jira-context.sh's stale check on fixtures, session-lib.sh's asdlc_pid_trusted), and test-env.sh's
+# ASDLC_PORT_PROBE (a path that warns), and known-traps.sh's today(), which also reads the raw value,
+# only to refuse a malformed one.
+asdlc_test_seam() {  # <NAME> [int|date|flag]
+  local v
+  [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] || return 0
+  ( LC_ALL=C; [[ ${1:-} =~ ^[A-Z_][A-Z0-9_]*$ ]] ) || return 0
+  v="${!1:-}"
+  case "${2:-flag}" in
+    int)  ( LC_ALL=C; [[ $v =~ ^[1-9][0-9]{0,5}$ ]] ) || return 0 ;;
+    date) ( LC_ALL=C; [[ $v =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ) || return 0 ;;
+    flag) [ "$v" = 1 ] || return 0 ;;
+    *)    return 0 ;;
+  esac
+  printf '%s\n' "$v"
 }

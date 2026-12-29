@@ -18,7 +18,7 @@
 #                    merge's diff with its first parent; else none. Secret files (impact-core.sh
 #                    --secret-globs, any part of the path) are left out; at most 300 KB, then "(cut)".
 #         record     the bug, the next id, the date, the allowed causes, the docs files' hashes and the
-#                    tree fingerprint (learn-lib.sh's header has the format)
+#                    tree fingerprint (learn-draft-lib.sh's header has the format)
 #       removes an old draft.md, and prints one line:
 #         GATHER <BUG>: next T-<n>; cause <k> (<m> with a plan); related <r>; fix diff <l> lines; context fetched <date>; record sha256:<hex>
 #       The allowed causes are the saved ticket's "caused by" links (jira-context.sh links) and --cause.
@@ -43,10 +43,10 @@
 # Output: ids, keys, counts, dates, hashes, fixed words, TARGET_BRANCH's name and paths that passed the
 # path rule; never a byte of the ticket, a plan, the diff, the draft or either docs file. Messages go
 # to stderr.
-# Tests only: ASDLC_TRAP_TODAY=<YYYY-MM-DD> sets gather's date when ASDLC_TEST_FIXTURE_CHECK=1.
+# Tests only: ASDLC_TRAP_TODAY=<YYYY-MM-DD> sets gather's date; a set but malformed value is refused (exit 2).
 # Tests only: ASDLC_TEST_MERGE_WINDOW=<n> (a positive integer, at most 6 digits) replaces the 500-commit merge
-# window when ASDLC_TEST_FIXTURE_CHECK=1; anything else is ignored. A fourth test hook (one gate for all of
-# them stays deferred).
+# window; anything else is ignored. Both are read through asdlc_test_seam (lib.sh), the one gate: they act only
+# with ASDLC_TEST_FIXTURE_CHECK=1.
 # Exit codes:
 #   0 printed
 #   1 no config, or a step that should not fail did (git, a hash, a write)
@@ -60,7 +60,7 @@
 set -euo pipefail
 _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$_sd/lib.sh"
-. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"     # the path rule, next id, hashes, fingerprint, record, draft check
+. "$ASDLC_SHARED_SCRIPTS/learn-draft-lib.sh"  # the path rule, next id, hashes, fingerprint, record, draft check (and learn-lib.sh)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_test_modes "known-traps.sh"
@@ -69,7 +69,7 @@ PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
 JC="$_sd/jira-context.sh"
 FIX_MAX=307200       # bytes of fix.diff, then "(cut)"
 MERGE_WINDOW=500     # first-parent commits of TARGET_BRANCH searched for the merge of the bug's branch
-if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ]; then case "${ASDLC_TEST_MERGE_WINDOW:-}" in [1-9]|[1-9][0-9]*) [ "${#ASDLC_TEST_MERGE_WINDOW}" -le 6 ] && case "$ASDLC_TEST_MERGE_WINDOW" in *[!0-9]*) ;; *) MERGE_WINDOW="$ASDLC_TEST_MERGE_WINDOW" ;; esac ;; esac; fi   # tests only, see the header
+_w="$(asdlc_test_seam ASDLC_TEST_MERGE_WINDOW int)"; [ -z "$_w" ] || MERGE_WINDOW="$_w"   # tests only, see the header
 usage() { echo "usage: known-traps.sh next-id | gather <BUG> [--cause <KEY>] [--fix <commit>] | prepare <BUG> <record sha256>" >&2; exit 2; }
 die() { local c="$1"; shift; echo "known-traps.sh: $*" >&2; exit "$c"; }
 die2() { die 2 "refusing: $*; nothing was written"; }   # asdlc_plain_walk's die function
@@ -202,10 +202,12 @@ fetched_date() {  # <bug>: the date of the saved fetch (raw/fetch.json), else un
   if ( LC_ALL=C; [[ $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ); then echo "$d"; else echo unknown; fi
 }
 today() {
-  local d="${ASDLC_TRAP_TODAY:-}"
-  if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && [ -n "$d" ]; then
-    ( LC_ALL=C; [[ $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ) || die 2 "ASDLC_TRAP_TODAY must be YYYY-MM-DD"
+  local d
+  d="$(asdlc_test_seam ASDLC_TRAP_TODAY date)"
+  if [ -n "$d" ]; then
     echo "$d"
+  elif [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && [ -n "${ASDLC_TRAP_TODAY:-}" ]; then
+    die 2 "ASDLC_TRAP_TODAY must be YYYY-MM-DD"
   else date +%Y-%m-%d; fi
 }
 

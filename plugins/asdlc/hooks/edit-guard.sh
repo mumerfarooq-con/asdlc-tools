@@ -180,8 +180,8 @@ drafter_guard() {
   # Shape: <MAIN>/plans/<KEY>/trap/draft.md, both physical readings of the path
   case "$T" in "$DMAIN"/plans/?*/trap/draft.md) ;; *) refuse "$DENY_DRAFT" ;; esac
   KEY="${T#"$DMAIN"/plans/}"; KEY="${KEY%/trap/draft.md}"
-  # A ticket key: [A-Z][A-Z0-9_]*-[0-9]+, at most 64 bytes (the same rule as asdlc_is_key64 in scripts/learn-lib.sh;
-  # this hook sources no lib, so it keeps its own copy, and tests/jira/test-edit-guard-drafter.sh and test-learn.sh pin them together)
+  # A ticket key: [A-Z][A-Z0-9_]*-[0-9]+, at most 64 bytes (the same rule as asdlc_is_key64 in scripts/key-lib.sh;
+  # this hook sources no lib, so it keeps a literal copy of ASDLC_KEY_RE in key-lib.sh, and tests/jira/test-key-rule.sh pins them together)
   pre="${KEY%-*}"; num="${KEY##*-}"
   [ "${#KEY}" -le 64 ] && [ "$pre" != "$KEY" ] && [ -n "$pre" ] && [ -n "$num" ] || refuse "$DENY_DRAFT"
   case "$num" in *[!0123456789]*) refuse "$DENY_DRAFT" ;; esac

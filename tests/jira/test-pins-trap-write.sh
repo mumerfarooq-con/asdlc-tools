@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Pins for trap-write.sh, the human-only writer of a known-trap entry: never pre-approved by a command or
 # an agent, the only script that writes the known-traps file, one copy of the draft, the re-check before
-# the mv, test hooks only under the test opt-in, and learn-lib.sh as the one source of every rule.
+# the mv, test hooks only under the test opt-in, and learn-lib.sh and learn-draft-lib.sh as the one source of every rule.
 . "$(dirname "$0")/helpers.sh"
 P="$ROOT/plugins/asdlc"
 TWS="$P/jira/scripts/trap-write.sh"
 LIB="$P/scripts/learn-lib.sh"
+DLIB="$P/scripts/learn-draft-lib.sh"
 RM="$P/jira/README.md"
 hdr="$(sed -n '/^set -euo pipefail/q;p' "$TWS")"
 ec="$(awk '/^# Exit codes/ {on = 1} /^set -euo pipefail/ {exit} on' "$TWS")"
@@ -22,7 +23,7 @@ assert_eq "$(grep -c '^asdlc_home_from_plan_tree || exit 2' "$TWS")" "1" "moves 
 assert_eq "$(grep -c '^asdlc_refuse_test_modes "trap-write.sh"' "$TWS")" "1" "--conf and --fixtures refused outside tests"
 for u in "trap-write.sh <BUG> <draft sha256> <record sha256>" "WROTE T-<n> to <KNOWN_TRAPS_PATH>" "never pre-approved" \
          "no command's" "allowed-tools and no agent's tools may mention" "copies plans/<BUG>/trap/draft.md once" \
-         "ASDLC_TRAP_WRITE_TEST_SWAP=1" "ASDLC_TRAP_WRITE_TEST_RACE=1" "with ASDLC_TEST_FIXTURE_CHECK=1 (ignored otherwise)"; do
+         "ASDLC_TRAP_WRITE_TEST_SWAP=1" "ASDLC_TRAP_WRITE_TEST_RACE=1" "through asdlc_test_seam (lib.sh), the one gate" "(ignored otherwise)"; do
   assert_contains "$(printf '%s\n' "$hdr" | sed 's/^# *//' | tr '\n' ' ')" "$u" "header: $u"
 done
 for c in "#   0 written" "#   1 no config" "#   2 refused, nothing written"; do assert_contains "$ec" "$c" "Exit codes: $c"; done
@@ -51,7 +52,7 @@ for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/shared
   assert_eq "$(writes "$f")" "" "$(basename "$f") writes KNOWN_TRAPS_PATH"
 done
 want="$(cat <<'EOF_W'
-if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
+if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_RACE flag)" ]; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 mv -f "$NEW" "$KNOWN_TRAPS_PATH" || die 1 "could not replace the known-traps file"
 EOF_W
 )"
@@ -91,24 +92,25 @@ assert_contains "$code" 'KD="${KNOWN_TRAPS_PATH%/*}"' "the temp file is in the s
 assert_contains "$code" "trap 'rm -rf \"\$WORK\"; [ -z \"\$NEW\" ] || rm -f \"\$NEW\"' EXIT" "temp files removed on every way out"
 
 t "test hooks only under ASDLC_TEST_FIXTURE_CHECK=1"
-assert_contains "$code" 'test_hook() { [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && [ "${1:-}" = 1 ]; }' "the gate"
-assert_eq "$(printf '%s\n' "$code" | grep -F 'ASDLC_TRAP_WRITE_TEST_' | grep -vcF 'if test_hook "${ASDLC_TRAP_WRITE_TEST_' || true)" "0" "each hook is read only through test_hook"
+assert_eq "$(printf '%s\n' "$code" | grep -c 'test_hook' || true)" "0" "no private gate: the hooks go through asdlc_test_seam"
+assert_eq "$(printf '%s\n' "$code" | grep -F 'ASDLC_TRAP_WRITE_TEST_' | grep -vcF 'if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_' || true)" "0" "each hook is read only through asdlc_test_seam"
+assert_eq "$(printf '%s\n' "$code" | grep -c 'ASDLC_TEST_FIXTURE_CHECK' || true)" "0" "trap-write.sh reads the test gate only through asdlc_test_seam and asdlc_refuse_test_modes"
 
 t "the rules come from learn-lib.sh: no path rule, draft parser or entry parser of its own"
-assert_contains "$code" '. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"' "sources learn-lib.sh"
+assert_contains "$code" '. "$ASDLC_SHARED_SCRIPTS/learn-draft-lib.sh"' "sources learn-draft-lib.sh (which sources learn-lib.sh)"
 for f in learn_paths_ok learn_path_ok learn_hash learn_record_read learn_since_gather learn_draft_check learn_traps; do
   assert_contains "$code" "$f " "uses $f"
 done
 assert_eq "$(printf '%s\n' "$code" | grep -cE 'LEARN_PATH_RE|LEARN_DRAFT_AWK|asdlc trap draft|A-Za-z0-9\._/-|caused by' || true)" "0" "no path regex, draft format or heading format of its own"
-assert_contains "$code" 'where="$(learn_trap_insert_point "$SNAP")"' "where the entry goes is learn-lib's insert point"
+assert_contains "$code" 'where="$(learn_trap_insert_point "$SNAP")"' "where the entry goes is learn-draft-lib's insert point"
 assert_eq "$(printf '%s\n' "$code" | grep -c 'LEARN_AWK\|_AWK=' || true)" "0" "no awk program of its own over the parsers"
-ip="$(awk 'index($0, "learn_trap_insert_point() {") == 1 {on = 1} on {print} on && /^}/ {exit}' "$LIB")"
+ip="$(awk 'index($0, "learn_trap_insert_point() {") == 1 {on = 1} on {print} on && /^}/ {exit}' "$DLIB")"
 assert_contains "$ip" '"$LEARN_AWK$LEARN_WHERE_AWK"' "the insert point is read with the parsers' own program"
 assert_contains "$ip" 'marker="$LEARN_TRAPS_MARKER"' "and the parsers' marker"
 assert_contains "$ip" 'head -c 1048576' "and their 1 MiB limit"
 # LEARN_WHERE_AWK's END block uses what the parsers' END sets: keep those names and the entry heading rule in step.
 lawk="$(sed -n "/^LEARN_AWK='/,/^}'/p" "$LIB")"
-wawk="$(sed -n "/^LEARN_WHERE_AWK='/,/^}'/p" "$LIB")"
+wawk="$(sed -n "/^LEARN_WHERE_AWK='/,/^}'/p" "$DLIB")"
 for s in '{ s = $0; sub(/\r$/, "", s); L[NR] = s; n = NR }' 's = L[i]; fl[i] = infence' 'if (!fl[i] && trim(L[i]) == marker) { mk = i; break }' \
          'function trim(s)' 'if (s ~ /^##([ \t]|$)/) {'; do
   assert_contains "$lawk" "$s" "the parsers still set: $s"
@@ -120,7 +122,7 @@ t "trap-write.sh prints only fixed shapes on stdout"
 outs="$(printf '%s\n' "$code" | grep -E '(^|[^a-z_])(echo|printf|print) ' | grep -v '>&2' | grep -vF "printf '\\n'" || true)"
 want="$(cat <<'EOF_P'
 dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
-if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
+if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_RACE flag)" ]; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 echo "WROTE $LR_ID to $KNOWN_TRAPS_PATH"
 EOF_P
 )"

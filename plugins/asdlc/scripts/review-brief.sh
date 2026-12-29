@@ -85,6 +85,13 @@ cmd_diff() {
     "$(git rev-parse --short "$hsha")" "${ssha:+ since=$(git rev-parse --short "$ssha")}" "$trunc"
 }
 
+# The first line of a brief; the key is group 1 (ASDLC_KEY_RE in key-lib.sh has no group). Bytes, so LC_ALL=C.
+# ASDLC_KEY_RE comes from key-lib.sh, via jira/scripts/lib.sh.
+brief_first_ok() {
+  local LC_ALL=C re="^\[asdlc\] Reviewer brief — (${ASDLC_KEY_RE}) at ([0-9a-f]{7,40})\$"
+  [[ $1 =~ $re ]]
+}
+
 cmd_check() {
   local KEY="${1:-}" rereview=0
   [ $# -ge 1 ] || die2 "usage: review-brief.sh check <KEY> [--rereview]"
@@ -103,7 +110,7 @@ cmd_check() {
   [ "$bytes" -le "$MAX_BYTES" ] || invalid "over $MAX_BYTES bytes ($bytes)"
   [ "$lines" -le "$MAX_LINES" ] || invalid "over $MAX_LINES lines ($lines)"
   first="$(head -n1 "$f" | tr -d '\r')"
-  [[ $first =~ ^\[asdlc\]\ Reviewer\ brief\ —\ ([A-Z][A-Z0-9_]*-[0-9]+)\ at\ ([0-9a-f]{7,40})$ ]] \
+  brief_first_ok "$first" \
     || invalid "first line is not '[asdlc] Reviewer brief — <KEY> at <short sha>'"
   [ "${BASH_REMATCH[1]}" = "$KEY" ] || invalid "first line names another ticket"
   # Secret-like token shapes: the brief is posted to a PR. Counts only, never the text.

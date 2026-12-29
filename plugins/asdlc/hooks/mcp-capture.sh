@@ -83,6 +83,7 @@ IN="$(cat)"
 
 # Only values that pass a strict shape test leave this step, so nothing below can be steered by them.
 BBFLAG=false; [ "$MODE" != bb ] || BBFLAG=true
+# The key test below is a literal copy of ASDLC_KEY_RE (the key-lib script): this hook sources no library.
 { IFS= read -r TN; IFS= read -r SID; IFS= read -r KEY; } < <(printf '%s' "$IN" | jq -r --argjson bb "$BBFLAG" '
   (.tool_name // "" | tostring | if test(if $bb then "\\Amcp__[A-Za-z0-9_-]+__[A-Za-z][A-Za-z0-9_-]*\\z" else "\\Amcp__[A-Za-z0-9_-]+__[A-Za-z]+\\z" end) then . else "" end),
   (.session_id // "" | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:80]),
@@ -441,6 +442,7 @@ if [ "$TOOL" != getJiraIssue ]; then
   exit 0
 fi
 
+# The key test below is a literal copy of ASDLC_KEY_RE (the key-lib script): this hook sources no library.
 PK="$(jq -r '.issues.nodes[0].fields.parent.key // "" | tostring | if test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z") then . else "" end' "$CT/stripped.json" 2>/dev/null)" || PK=""
 NEXT=""
 if [ "$ROLE" = parent ] && [ "$NM" = 1 ]; then
@@ -450,6 +452,7 @@ if [ "$ROLE" = parent ] && [ "$NM" = 1 ]; then
 fi
 if [ "$ROLE" = parent ]; then
   # Sibling tickets of several open requests share this parent: each request got its own capture.
+  # The key test below is a literal copy of ASDLC_KEY_RE (the key-lib script): this hook sources no library.
   KIDS="$(for f in "${MREQ[@]}"; do jq -r '.key // "" | tostring | if test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z") then . else "?" end' "$f" 2>/dev/null; done | tr '\n' ' ')"
   receipt "asdlc captured $KEY, the parent of each of ${KIDS% } ($NM open requests, one capture each). Next: run jira-context.sh fetch <KEY> --source mcp for the ticket you are fetching"
   exit 0
