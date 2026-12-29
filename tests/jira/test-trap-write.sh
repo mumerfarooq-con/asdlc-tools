@@ -4,32 +4,15 @@
 # only, newest first, atomically. Offline: the trap fixtures (PROJ-7, "is caused by" PROJ-3) and sandbox
 # git repos built here. Every refusal compares the known-traps file with a copy saved before the call.
 . "$(dirname "$0")/helpers.sh"
-KT="$S/known-traps.sh"
+. "$(dirname "$0")/trap-common.sh"
 TW="$S/trap-write.sh"
-TFX="$FIXTURES/trap"
-export ASDLC_TEST_FIXTURE_CHECK=1 ASDLC_TRAP_TODAY=2026-12-29
-DRAFT=plans/PROJ-7/trap/draft.md
 TRAPS=docs/known-traps.md
-sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 
-# The badge incident's repo (as test-known-traps.sh builds it): the docs, PROJ-3's change on main,
-# PROJ-7's saved context, PROJ-3's plan, an ignored .claude/settings.local.json and a CLAUDE.md.
+# The badge incident's repo is trap-common.sh's (PROJ-3's change already in the base commit).
 W="$TEST_TMP/w"   # scratch copies, outside the repo (a file in the repo would change its tree)
 base_repo() {  # [conf lines...]
   rm -rf "$W"; mkdir "$W"
-  sandbox "SENSITIVE_TOPICS=badge" "$@"
-  printf '.claude/settings.local.json\n' > .gitignore
-  mkdir -p docs downloads header tests .claude
-  cp "$TFX/docs/known-traps.md" "$TFX/docs/access-rules.md" docs/
-  cp "$TFX/repo/permissions.py" downloads/permissions.py
-  cp "$TFX/repo/member_badge-cause.py" header/member_badge.py
-  printf '# Project rules\n' > CLAUDE.md
-  printf '{"permissions": {"allow": []}}\n' > .claude/settings.local.json
-  git add -A && git commit -qm base
-  mkdir -p plans/PROJ-7
-  cp -R "$TFX/raw-rest" plans/PROJ-7/raw
-  cp "$TFX/context-PROJ-7.md" plans/PROJ-7/context.md
-  cp "$TFX/plan-PROJ-3.md" plans/PROJ-3.plan.md
+  trap_base_repo "$@"
 }
 # gather, the draft (the good one, its id set to <id>), prepare: REC and DH are the two hashes the
 # person confirms; SAVED is the known-traps file as it was.

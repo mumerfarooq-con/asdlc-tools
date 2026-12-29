@@ -168,6 +168,8 @@ Since 1.23.0 the planner also reads two per-project files, `docs/access-rules.md
 
 Since 1.24.0, after a bug escaped, `/asdlc:jira-trap <BUG>` drafts its known-traps entry and a guard test from the bug's context, the causing ticket's plan and the fix diff, shows them, and writes the entry only after you say yes (you then commit the file). See [Drafting a known trap](plugins/asdlc/jira/README.md#drafting-a-known-trap-asdlcjira-trap-since-1240).
 
+Since 1.25.0 the edit guard, always on, also refuses any write by the trap drafter except `plans/<BUG>/trap/draft.md` of a gathered bug, and `/asdlc:jira-trap` pre-approves its one Jira read. An access-rules entry is no longer named by a ticket term that is a single identifier part.
+
 #### Parallel builds
 
 Since 1.15.0 two or more sessions can build different approved plans at once. Open a second Claude Code session in the same main checkout and run `/asdlc:jira-run` in each (or `--key PROJ-142` to pick the plan). Each session claims the next plan nobody else holds.

@@ -53,21 +53,13 @@ usage() { echo "usage: trap-write.sh <BUG> <draft sha256> <record sha256>" >&2; 
 die() { local c="$1"; shift; echo "trap-write.sh: $*" >&2; exit "$c"; }
 refuse() { die 2 "refusing: $*; nothing was written"; }
 die2() { refuse "$*"; }                                   # asdlc_plain_walk's die function
-walk_fail() { exit 1; }                                   # only ever runs in a subshell
-is_key() { ( asdlc_is_key "${1-}" ) && [ "${#1}" -le 64 ]; }
-plain_file() { ( asdlc_plain_walk "$1" walk_fail ) >/dev/null 2>&1 && [ -f "$1" ] && [ ! -L "$1" ]; }
-hex_of() {  # <sha256:hex or hex>: the 64 hex, or status 1
-  local h="${1#sha256:}"
-  [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
-  printf '%s\n' "$h"
-}
 test_hook() { [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && [ "${1:-}" = 1 ]; }
 
 [ $# -eq 3 ] || usage
 BUG="$1"
-is_key "$BUG" || refuse "the bug must be a ticket key like PROJ-1"
-DH="$(hex_of "$2")" || refuse "the draft hash must be sha256:<64 hex>"
-RH="$(hex_of "$3")" || refuse "the record hash must be sha256:<64 hex>"
+asdlc_is_key64 "$BUG" || refuse "the bug must be a ticket key like PROJ-1"
+DH="$(asdlc_hex_of "$2")" || refuse "the draft hash must be sha256:<64 hex>"
+RH="$(asdlc_hex_of "$3")" || refuse "the record hash must be sha256:<64 hex>"
 
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || TOP=""
 [ -n "$TOP" ] || refuse "not in a git repository"
@@ -89,7 +81,7 @@ trap 'rm -rf "$WORK"; [ -z "$NEW" ] || rm -f "$NEW"' EXIT
 DIR="plans/$BUG/trap"
 asdlc_plain_walk "$DIR" die2
 RECORD="$DIR/record"
-plain_file "$RECORD" || refuse "no record for $BUG: run gather first"
+asdlc_plain_file "$RECORD" || refuse "no record for $BUG: run gather first"
 REC="$WORK/record"
 cat < "$RECORD" > "$REC" || die 1 "could not read the record"
 [ "$(learn_hash "$REC")" = "sha256:$RH" ] || refuse "the record is not the one gather wrote (its hash differs)"
@@ -103,12 +95,12 @@ case "$rc" in
   *) die 1 "could not compare the working tree with the record (git)" ;;
 esac
 
-plain_file "$KNOWN_TRAPS_PATH" || refuse "the known-traps file ($KNOWN_TRAPS_PATH) is missing or not a regular file"
+asdlc_plain_file "$KNOWN_TRAPS_PATH" || refuse "the known-traps file ($KNOWN_TRAPS_PATH) is missing or not a regular file"
 [ "$(( $(wc -c < "$KNOWN_TRAPS_PATH") ))" -le "$KT_MAX" ] || refuse "the known-traps file is over 1 MiB"
 
 # One copy of the draft: what is hashed and checked is what is inserted.
 DRAFT="$DIR/draft.md"
-plain_file "$DRAFT" || refuse "no draft (a regular file) at $DRAFT"
+asdlc_plain_file "$DRAFT" || refuse "no draft (a regular file) at $DRAFT"
 COPY="$WORK/draft"
 cat < "$DRAFT" > "$COPY" || die 1 "could not read the draft"
 if test_hook "${ASDLC_TRAP_WRITE_TEST_SWAP:-}"; then
@@ -151,7 +143,7 @@ mode="$(stat -c %a "$KNOWN_TRAPS_PATH" 2>/dev/null || stat -f %Lp "$KNOWN_TRAPS_
 if [[ $mode =~ ^[0-7]{3,4}$ ]]; then chmod "$mode" "$NEW" || die 1 "could not set the new file's mode"; fi
 
 if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
-learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD" && plain_file "$KNOWN_TRAPS_PATH" &&
+learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD" && asdlc_plain_file "$KNOWN_TRAPS_PATH" &&
   [ "$(learn_hash "$KNOWN_TRAPS_PATH")" = "$H0" ] || refuse "the known-traps file changed while the entry was being written"
 mv -f "$NEW" "$KNOWN_TRAPS_PATH" || die 1 "could not replace the known-traps file"
 NEW=""

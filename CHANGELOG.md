@@ -4,6 +4,29 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.25.0] - 2026-12-29
+
+The trap drafter can write only its draft, and a one-word ticket term no longer names an access-rules entry.
+
+### Added
+
+- **The trap drafter's write scope, in the edit guard.** An always-on rule (not tied to `EDIT_GUARD`) refuses any Write or Edit by the `trap-drafter` agent except `plans/<BUG>/trap/draft.md` of a gathered bug. It fails closed. It needs a Claude Code that sends `agent_type` (current versions do), and a timed-out or killed hook does not block.
+- **`/asdlc:jira-trap` pre-approves its one Jira read** (`getJiraIssue`). No Jira write is pre-approved.
+
+### Changed
+
+- An access-rules entry is no longer named by a ticket term that is a single identifier part (`Gadget`, `email`, `join`); terms of two or more parts (`my_quota`, `OrderLineItem`, `is-visible`), shared topics and known-trap entries match as before.
+- The key check in `learn-lib.sh` now also caps a key at 64 bytes (the helpers `asdlc_is_key64`, `asdlc_plain_file` and `asdlc_hex_of` live there once, and the trap scripts use them).
+- The known-traps tests are split into smaller files; no check was dropped.
+
+### Security note
+
+- The main session reads the draft as data in the Show step of `/asdlc:jira-trap`. A crafted draft could steer a session in accept-edits or bypass mode to edit the docs files. This is not fenced, because builds legitimately update the access-rules file. The backstop is `trap-write.sh`'s fingerprint re-check, and the draft check's advice to diff and restore.
+
+### Upgrading
+
+- Nothing to do.
+
 ## [1.24.0] - 2026-12-29
 
 After a bug escaped, `/asdlc:jira-trap` drafts its known-traps entry and a guard test, and writes the entry only after you say yes.

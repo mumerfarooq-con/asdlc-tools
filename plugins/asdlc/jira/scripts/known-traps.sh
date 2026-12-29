@@ -44,6 +44,9 @@
 # path rule; never a byte of the ticket, a plan, the diff, the draft or either docs file. Messages go
 # to stderr.
 # Tests only: ASDLC_TRAP_TODAY=<YYYY-MM-DD> sets gather's date when ASDLC_TEST_FIXTURE_CHECK=1.
+# Tests only: ASDLC_TEST_MERGE_WINDOW=<n> (a positive integer, at most 6 digits) replaces the 500-commit merge
+# window when ASDLC_TEST_FIXTURE_CHECK=1; anything else is ignored. A fourth test hook (one gate for all of
+# them stays deferred).
 # Exit codes:
 #   0 printed
 #   1 no config, or a step that should not fail did (git, a hash, a write)
@@ -66,15 +69,13 @@ PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
 JC="$_sd/jira-context.sh"
 FIX_MAX=307200       # bytes of fix.diff, then "(cut)"
 MERGE_WINDOW=500     # first-parent commits of TARGET_BRANCH searched for the merge of the bug's branch
+if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ]; then case "${ASDLC_TEST_MERGE_WINDOW:-}" in [1-9]|[1-9][0-9]*) [ "${#ASDLC_TEST_MERGE_WINDOW}" -le 6 ] && case "$ASDLC_TEST_MERGE_WINDOW" in *[!0-9]*) ;; *) MERGE_WINDOW="$ASDLC_TEST_MERGE_WINDOW" ;; esac ;; esac; fi   # tests only, see the header
 usage() { echo "usage: known-traps.sh next-id | gather <BUG> [--cause <KEY>] [--fix <commit>] | prepare <BUG> <record sha256>" >&2; exit 2; }
 die() { local c="$1"; shift; echo "known-traps.sh: $*" >&2; exit "$c"; }
 die2() { die 2 "refusing: $*; nothing was written"; }   # asdlc_plain_walk's die function
-walk_fail() { exit 1; }                                 # only ever runs in a subshell
-is_key() { ( LC_ALL=C; asdlc_is_key "${1-}" ) && [ "${#1}" -le 64 ]; }
-plain_file() { ( asdlc_plain_walk "$1" walk_fail ) >/dev/null 2>&1 && [ -f "$1" ] && [ ! -L "$1" ]; }   # no symlink on the way
 plan_of() {  # <KEY>: plans/<KEY>.plan.md, else plans/<KEY>.plan.prev.md, else none
-  if plain_file "plans/$1.plan.md"; then echo "plans/$1.plan.md"
-  elif plain_file "plans/$1.plan.prev.md"; then echo "plans/$1.plan.prev.md"
+  if asdlc_plain_file "plans/$1.plan.md"; then echo "plans/$1.plan.md"
+  elif asdlc_plain_file "plans/$1.plan.prev.md"; then echo "plans/$1.plan.prev.md"
   else echo none; fi
 }
 
@@ -196,7 +197,7 @@ fix_diff() {  # <bug> <fix commit or ""> <trap dir>: writes <trap dir>/fix.diff 
 # --- gather ----------------------------------------------------------------------------------------
 fetched_date() {  # <bug>: the date of the saved fetch (raw/fetch.json), else unknown
   local f="plans/$1/raw/fetch.json" d=""
-  if plain_file "$f"; then d="$(LC_ALL=C jq -r '.fetched_at | strings' "$f" 2>/dev/null)" || d=""; fi
+  if asdlc_plain_file "$f"; then d="$(LC_ALL=C jq -r '.fetched_at | strings' "$f" 2>/dev/null)" || d=""; fi
   d="${d:0:10}"
   if ( LC_ALL=C; [[ $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ); then echo "$d"; else echo unknown; fi
 }
@@ -220,12 +221,12 @@ cmd_gather() {
   local bug="${1:-}" cause="" fix="" fsha="" dir links kind k plan rest nrel=0 rel_plans="" st
   local fdate nid day ah kh fp rh cpart fpart f tmp p
   [ $# -ge 1 ] || usage
-  is_key "$bug" || die 2 "the bug must be a ticket key like PROJ-1"
+  asdlc_is_key64 "$bug" || die 2 "the bug must be a ticket key like PROJ-1"
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --cause) [ $# -ge 2 ] && [ -z "$cause" ] || usage
-               is_key "$2" || die 2 "--cause takes a ticket key like PROJ-1"
+               asdlc_is_key64 "$2" || die 2 "--cause takes a ticket key like PROJ-1"
                [ "$2" != "$bug" ] || die 2 "--cause names the bug itself"
                cause="$2"; shift 2 ;;
       --fix)   [ $# -ge 2 ] && [ -z "$fix" ] && [ -n "$2" ] || usage
@@ -248,10 +249,10 @@ cmd_gather() {
   [ -z "$k" ] || die2 "an entry for $bug exists already ($k); one entry per bug"
 
   # The plan comes first: with no saved context, say what to do and write nothing (never fetch over a plan).
-  if ! plain_file "plans/$bug/context.md"; then
+  if ! asdlc_plain_file "plans/$bug/context.md"; then
     if [ -e "plans/$bug.plan.md" ] || [ -L "plans/$bug.plan.md" ]; then
       st=""
-      if plain_file "plans/$bug.plan.md"; then st="$("$PS" check "plans/$bug.plan.md" 2>/dev/null)" || true; fi
+      if asdlc_plain_file "plans/$bug.plan.md"; then st="$("$PS" check "plans/$bug.plan.md" 2>/dev/null)" || true; fi
       st="$(printf '%s' "$st" | LC_ALL=C head -n1 | LC_ALL=C sed -n 's/^\([A-Z_]\{1,20\}\).*/\1/p')"
       echo "GATHER $bug: no context for $bug and a plan exists (${st:-UNKNOWN}): re-plan it with /asdlc:jira-run, or run /asdlc:jira-trap after it is planned"
       exit 4
@@ -265,7 +266,7 @@ cmd_gather() {
   done
   links="$("$JC" links "$bug" 2>/dev/null)" || die 1 "could not read the saved links (jira-context.sh links)"
   while read -r kind k plan rest; do
-    [ -z "$rest" ] && is_key "$k" || continue
+    [ -z "$rest" ] && asdlc_is_key64 "$k" || continue
     case "$plan" in none|"plans/$k.plan.md"|"plans/$k.plan.prev.md") ;; *) continue ;; esac
     case "$kind" in
       CAUSE) add_cause "$k" "$plan" ;;
@@ -311,11 +312,11 @@ EOF_LINKS
     for f in $CAUSE_PLANS; do
       k="${f%%:*}"; p="${f#*:}"
       [ "$p" = none ] || echo "- $p: the plan of $k, the change that caused the bug"
-      ! plain_file "plans/$k/context.md" || echo "- plans/$k/context.md: the ticket context of $k"
+      ! asdlc_plain_file "plans/$k/context.md" || echo "- plans/$k/context.md: the ticket context of $k"
     done
     if [ "$FIX_FOUND" = 1 ] && [ "$FIX_LINES" -gt 0 ]; then echo "- $dir/fix.diff: the fix ($FIX_LINES lines)"; fi
-    ! plain_file "$KNOWN_TRAPS_PATH" || echo "- $KNOWN_TRAPS_PATH: the known traps (the entry format and the ids in use)"
-    ! plain_file "$ACCESS_RULES_PATH" || echo "- $ACCESS_RULES_PATH: the access rules"
+    ! asdlc_plain_file "$KNOWN_TRAPS_PATH" || echo "- $KNOWN_TRAPS_PATH: the known traps (the entry format and the ids in use)"
+    ! asdlc_plain_file "$ACCESS_RULES_PATH" || echo "- $ACCESS_RULES_PATH: the access rules"
     for f in $rel_plans; do echo "- ${f#*:}: the plan of ${f%%:*}, a related ticket"; done
   } > "$tmp" && mv -f "$tmp" "$dir/inputs.md" || { rm -f "$tmp"; die 1 "could not write $dir/inputs.md"; }
 
@@ -331,14 +332,14 @@ DRAFT_COPY=""
 cmd_prepare() {
   [ $# -eq 2 ] || usage
   local bug="$1" want="${2#sha256:}" dir rec draft out rc=0 dh src
-  is_key "$bug" || die 2 "the bug must be a ticket key like PROJ-1"
+  asdlc_is_key64 "$bug" || die 2 "the bug must be a ticket key like PROJ-1"
   ( LC_ALL=C; [[ $want =~ ^[0-9a-f]{64}$ ]] ) || die 2 "the record hash must be sha256:<64 hex>"
   [ -n "$TOP" ] || die 2 "not in a git repository"
   need_paths
   dir="plans/$bug/trap"
   asdlc_plain_walk "$dir" die2
   rec="$dir/record"
-  plain_file "$rec" || die 2 "no record for $bug: run gather first"
+  asdlc_plain_file "$rec" || die 2 "no record for $bug: run gather first"
   [ "$(learn_hash "$rec")" = "sha256:$want" ] || die 2 "the record is not the one gather wrote (its hash differs): run gather again"
   learn_record_read "$rec" && [ "$LR_BUG" = "$bug" ] || die 2 "the record is not a record for $bug: run gather again"
   out="$(learn_since_gather "$rec" "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$PWD")" || rc=$?
@@ -349,7 +350,7 @@ cmd_prepare() {
   esac
   # One copy of the draft: what is checked is what is hashed.
   draft="$dir/draft.md"; src="$draft"
-  if plain_file "$draft"; then
+  if asdlc_plain_file "$draft"; then
     DRAFT_COPY="$(mktemp "${TMPDIR:-/tmp}/trap-draft.XXXXXX")" || die 1 "could not make a temp file"
     trap 'rm -f "$DRAFT_COPY"' EXIT
     cat < "$draft" > "$DRAFT_COPY" || die 1 "could not read $draft"

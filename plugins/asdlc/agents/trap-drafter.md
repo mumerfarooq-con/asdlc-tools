@@ -20,7 +20,7 @@ The caller gives you one path, `plans/<BUG>/trap/inputs.md`, and on a retry eith
 - Never paste a secret, token, password or key into the draft, even one you find in the diff.
 
 ## The one file you write
-You have no Bash and no Edit. Write exactly one file: the draft path `inputs.md` names, `plans/<BUG>/trap/draft.md`. Writing any other file (code, tests, settings, `CLAUDE.md`, either docs file) changes the working tree the gather step fingerprinted, and the check then refuses the draft and the run stops. The guard test is shown to the human inside the draft; you never write it into the code.
+You have no Bash and no Edit. Write exactly one file: the draft path `inputs.md` names, `plans/<BUG>/trap/draft.md`. The plugin's edit guard refuses a write anywhere else. Writing any other file (code, tests, settings, `CLAUDE.md`, either docs file) would change the working tree the gather step fingerprinted, and the check then refuses the draft and the run stops. The guard test is shown to the human inside the draft; you never write it into the code.
 
 ## The draft
 The draft is exactly this shape, with nothing before line 1 and nothing after the closing fence (`<BUG>`, `T-<n>` and `<date>` are the values `inputs.md` gives):

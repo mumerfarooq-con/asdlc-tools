@@ -184,17 +184,17 @@ cat > docs/access-rules.md <<'DOC'
 
 <!-- Entries start below this line. -->
 
-## Q&A | live
+## Q&A | live_chat
 Who can access: members
 What grants it: a flag
 Where the check lives: qa/views.py:QaView.get
 Also shown on screen as: none
 Last checked: 2026-02-01
 DOC
-printf 'live\n' > plans/PROJ-7/terms.txt
+printf 'live_chat\n' > plans/PROJ-7/terms.txt
 TOPICS=none; plan; v
-assert_contains "$ERR" 'warn: Context used: access-rules entry "Q&A | live" matches this change'"'"'s terms but is not cited' "the raw heading"
-CTX="Q&A | live (members)"; plan; v
+assert_contains "$ERR" 'warn: Context used: access-rules entry "Q&A | live_chat" matches this change'"'"'s terms but is not cited' "the raw heading"
+CTX="Q&A | live_chat (members)"; plan; v
 assert_not_contains "$ERR" "access-rules entry \"" "cited verbatim"
 unset TOPICS CTX
 

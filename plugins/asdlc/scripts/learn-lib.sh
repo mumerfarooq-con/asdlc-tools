@@ -78,6 +78,14 @@
 #     Field keys are never matched. Only valid trap entries (see learn_traps) and printable access
 #     entries take part. The text is cut to tokens on whitespace and on punctuation other than _ - .
 #     and each token is one line to impact-core.sh --topic-hits (which reports the first word per line).
+#     Route (a), on the ACCESS rules only, a term of one identifier part names no entry (Gadget, email, join, HTML: no _ - . or
+#       space inside and no lower-to-upper or acronym-to-word camel boundary, so my_quota, OrderLineItem,
+#       HTTPServer, is-visible, a.b still count). It is judged on the raw term, before lower-casing and
+#       before the same-word de-dup, in both modes (all is only the display cap's absence, so the
+#       planner's W1/W2 runs and impact-scan agree). A term line with a space counts as one term whose
+#       space is a separator (so "badge level" has two parts, as before it formed the word badgelevel).
+#       Known-trap entries keep matching one-part terms (their spot lines are hand-picked words; the S1 eval
+#       lost a real trap match to the rule). Route (b) topics are unchanged: a one-part term still names a topic.
 #     Route (a), a term: the term's letters, lower-cased, separators dropped, form a word of 2 to 40
 #       letters (a term with a digit is skipped); an entry token that contains _ - or . is first joined
 #       in camel case (badge_level_id -> BadgeLevelId, because the matcher splits at _), then the
@@ -191,6 +199,25 @@ unset _ll
 # ---- paths ----------------------------------------------------------------------------------------
 learn__die() { exit 1; }   # only ever runs in the subshell of learn_path_ok's walk
 
+# The shared helpers of the trap scripts (known-traps.sh, trap-write.sh) and of the record parser. They live
+# here, not in jira/scripts/lib.sh, because this library is sourced alone (the tests, impact-scan's matcher)
+# and its own record parser needs the key check. The key rule exists in four named copies that cannot call
+# each other: this function (bash), LEARN_AWK's iskey (awk), learn__causes_ok (a list form) and the regex in
+# hooks/edit-guard.sh (that hook sources no lib). Each names this one; test-learn.sh and
+# test-edit-guard-drafter.sh run one sample set over those four. There are more copies: the inline awk key
+# regexes in this file (grep for A-Z0-9_]*-[0-9]), which that sample set does not cover, and asdlc_is_key
+# in jira/scripts/lib.sh, which has no 64-byte cap. Do not swap one for another.
+#   asdlc_is_key64 <s>      status 0 for a ticket key: [A-Z][A-Z0-9_]*-[0-9]+, at most 64 bytes, byte rules (LC_ALL=C)
+#   asdlc_plain_file <path> status 0 for a regular file (not a link) with no symlink and no '', '.', '..' part on the way
+#   asdlc_hex_of <h>        prints the 64 lower-case hex of <h> or sha256:<h>; status 1 otherwise
+asdlc_is_key64() { local LC_ALL=C; [[ ${1-} =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && [ ${#1} -le 64 ]; }
+asdlc_plain_file() { ( asdlc_plain_walk "$1" learn__die ) >/dev/null 2>&1 && [ -f "$1" ] && [ ! -L "$1" ]; }
+asdlc_hex_of() {
+  local h="${1#sha256:}"
+  [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$h"
+}
+
 # The case-insensitive tests are written as patterns (no process, no shopt) so a check costs no fork
 # but the walk's subshell.
 learn_path_ok() { learn__path_rule "${1-}" "${2:-}" md; }        # <path> [<root>]
@@ -231,7 +258,8 @@ LEARN_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function bad(s) { return (s ~ /[^\t -~]/) }
 function isdate(s) { return (s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) }
-function iskey(s) { return (s ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/) }
+# awk cannot call bash: the twin of asdlc_is_key64 (same rule, same 64-byte cap; the cap is new here)
+function iskey(s) { return (length(s) <= 64 && s ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/) }
 # The id a "## T-<digits>" heading names, as T-<digits> ("" when it names none).
 function headid(   dg) {
   if (!match(h, /^[Tt]-[0-9]+/)) return ""
@@ -415,6 +443,10 @@ LEARN_TERM_AWK='
     if (w != "") print substr(w, 1, 80) > ttf
   }
   if (t ~ /[0-9]/) next
+  # On the access rules only (kind): one identifier part (no _ - . or space inside, no camel boundary) names no entry on route (a). Judged on
+  # the raw term, before lower-casing and the seen[] de-dup, so email does not hide e_mail.
+  p = t; gsub(/[^A-Za-z0-9_.-]+/, " ", p); sub(/^[ _.-]+/, "", p); sub(/[ _.-]+$/, "", p)
+  if (kind == "access" && p !~ /[ _.-]/ && p !~ /[a-z][A-Z]/ && p !~ /[A-Z][A-Z][a-z]/) next
   w = t; gsub(/[^A-Za-z]/, "", w); w = tolower(w)
   if (length(w) < 2 || length(w) > 40 || (w in seen)) next
   d = t; gsub(/[^A-Za-z0-9_.-]/, "", d); d = substr(d, 1, 40)
@@ -488,7 +520,7 @@ learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
   : > "$t/raw"; : > "$t/cam"; : > "$t/map"; : > "$t/words"; : > "$t/tt"; : > "$t/ra"; : > "$t/rb"; : > "$t/rt"
   LC_ALL=C awk -F'\t' -v rawf="$t/raw" -v camf="$t/cam" -v mapf="$t/map" "$LEARN_TOK_AWK" "$t/entries" || return 1
   head -c 1048576 "$terms" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
-    LC_ALL=C awk -v wordsf="$t/words" -v ttf="$t/tt" "$LEARN_TERM_AWK" || return 1
+    LC_ALL=C awk -v wordsf="$t/words" -v ttf="$t/tt" -v kind="$kind" "$LEARN_TERM_AWK" || return 1
   csv="$(LC_ALL=C awk -F'\t' '{ printf "%s%s", (NR > 1 ? "," : ""), $1 }' "$t/words")"
   # The matcher reports one word per token, the first in list order, so a capped word (Course) would
   # hide a narrower one on the same token (CourseReviewAdmin). Drop the capped words and match again
@@ -642,8 +674,8 @@ learn_tree_fingerprint() {  # <access path> <traps path> [<root>]
 
 # The record's value shapes (a path: the characters of the path rule, relative, no '', '.' or '..' part,
 # at most 400 bytes).
-learn__key_ok() { local LC_ALL=C; [[ ${1-} =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && [ ${#1} -le 64 ]; }
-learn__causes_ok() {
+learn__key_ok() { asdlc_is_key64 "$@"; }
+learn__causes_ok() {   # a list form of the key rule, its own copy (the shared one is asdlc_is_key64 above); it adds no 64-byte cap per key
   local LC_ALL=C
   [ "${1-}" = unknown ] || [[ ${1-} =~ ^[A-Z][A-Z0-9_]*-[0-9]+(,[A-Z][A-Z0-9_]*-[0-9]+){0,10}$ ]]
 }
