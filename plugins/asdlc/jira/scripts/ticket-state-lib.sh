@@ -82,8 +82,8 @@ tc_record_move() {  # <KEY> <todo|needs-info>
 }
 
 tc_record_comment() {  # <KEY> <tag> <id|unknown>
-  printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || { echo "ticket state: a comment tag is 8 hex characters" >&2; return 2; }
-  printf '%s' "$3" | grep -Eq '^([0-9]+|unknown)$' || { echo "ticket state: a comment id is digits or unknown" >&2; return 2; }
+  printf '%s' "$2" | grep -E '^[0-9a-f]{8}$' >/dev/null || { echo "ticket state: a comment tag is 8 hex characters" >&2; return 2; }
+  printf '%s' "$3" | grep -E '^([0-9]+|unknown)$' >/dev/null || { echo "ticket state: a comment id is digits or unknown" >&2; return 2; }
   tc_state_write "$1" "$(jq -nc --arg t "$2" --arg i "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{comment:{tag:$t, id:$i, posted_at:$at}}')"
 }
 
@@ -158,7 +158,7 @@ tc_questions_adf() {  # <KEY>
 tc_find_tag() {  # <rawdir> <tag> [<recorded comment id>]
   local files=("$1"/comments-*.json) rid=""
   case "${3-}" in ''|*[!0-9]*) ;; *) rid="$3" ;; esac
-  printf '%s' "$2" | grep -Eq '^[0-9a-f]{8}$' || return 2
+  printf '%s' "$2" | grep -E '^[0-9a-f]{8}$' >/dev/null || return 2
   [ -e "${files[0]}" ] || return 2
   jq -rs --arg want "asdlc-check: $2" --arg m "${PIPELINE_COMMENT_MARKER-}" --arg rid "$rid" "$JQ_COMMON$TC_JQ_COMMENT"'
     [.[] | (.comments | if type == "array" then .[] else empty end)

@@ -42,7 +42,7 @@ warn() { echo "warn  $*"; }
 fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
 
 # Jira project keys are upper-case letters, digits and underscores (PROJ, AB2).
-is_project_key() { printf '%s' "$1" | grep -qE '^[A-Z][A-Z0-9_]+$'; }
+is_project_key() { printf '%s' "$1" | grep -E '^[A-Z][A-Z0-9_]+$' >/dev/null; }
 
 # Older in-repo setups kept project values in these env vars. JIRA_PROJECT
 # held either the key or the display name (JQL accepts both, the REST
@@ -54,7 +54,7 @@ legacy_value() {  # <conf key> -> value from the matching legacy env var, if any
     JIRA_PROJECT_NAME)    [ -n "${JIRA_PROJECT:-}" ] && ! is_project_key "$JIRA_PROJECT" && printf '%s' "$JIRA_PROJECT" ;;
     JIRA_BOARD_ID)        printf '%s' "$LEGACY_BOARD_ID" ;;
     STATUS_DEFAULT)       printf '%s' "${JIRA_TODO_STATUS:-}" ;;
-    STATUS_TODO)          [ -n "${JIRA_TODO_STATUS:-}" ] && asdlc_split_csv "$JIRA_TODO_STATUS" | head -n1 | tr -d '\n' ;;
+    STATUS_TODO)          [ -n "${JIRA_TODO_STATUS:-}" ] && { csv="$(asdlc_split_csv "$JIRA_TODO_STATUS")"; printf '%s' "${csv%%$'\n'*}"; } ;;
     STATUS_TESTING)       printf '%s' "${JIRA_TESTING_STATUS:-}" ;;
     NOTIFY_ACCOUNT_IDS)   printf '%s' "${JIRA_NOTIFY_ACCOUNTIDS:-}" ;;
     BB_WORKSPACE)         printf '%s' "${BITBUCKET_WORKSPACE:-}" ;;
@@ -176,7 +176,7 @@ do_check_worktrees() {
   fi
   for s in .venv .env node_modules; do
     { [ -e "$TOP/$s" ] || [ -L "$TOP/$s" ]; } || continue
-    printf '%s\n' "$links" | grep -qxF -- "$s" && continue
+    printf '%s\n' "$links" | grep -xF -- "$s" >/dev/null && continue
     [ -z "$(git -C "$TOP" ls-files -- ":(literal)$s" 2>/dev/null)" ] || continue
     sug="$sug${sug:+,}$s"
   done
@@ -187,7 +187,7 @@ do_check_worktrees() {
   for f in CLAUDE.md "$ACCESS_RULES_PATH"; do
     [ "$f" = CLAUDE.md ] || learn_path_ok "$f" "$TOP" || continue
     [ -f "$TOP/$f" ] || continue
-    printf '%s\n' "$links" | grep -qxF -- "$f" && continue
+    printf '%s\n' "$links" | grep -xF -- "$f" >/dev/null && continue
     git -C "$TOP" ls-files --error-unmatch -- ":(literal)$f" >/dev/null 2>&1 || untracked="$untracked $f"
   done
   if [ -n "$untracked" ]; then
@@ -225,14 +225,14 @@ do_check() {
   # Whether the project's test settings read that file (the same read-only grep as test-env.sh's warning).
   local refs
   if refs="$(asdlc_test_env_refs "$TOP")"; then
-    ok "test settings read the build's test env: $(printf '%s\n' "$refs" | head -n 3 | tr '\n' ' ' | sed 's/ $//')"
+    ok "test settings read the build's test env: $(printf '%s\n' "$refs" | awk 'NR <= 3' | tr '\n' ' ' | sed 's/ $//')"
   else
     warn "no test settings read .asdlc/test.env, ASDLC_TEST_DB_SUFFIX or ASDLC_TEST_PORT: each build uses the project's usual test database and port (recipes: the Jira guide, Per-run test settings)"
   fi
   # Sensitive topics: the built-ins plus SENSITIVE_TOPICS (asdlc_topics is the only reader of both).
   local topics
   if why="$(asdlc_topics 2>&1 >/dev/null)"; then topics="$(asdlc_topics 2>/dev/null)"; ok "topics: $topics"
-  else fail "$(printf '%s' "$why" | head -n 1 | tr -cd '[:print:]' | cut -c1-200): every review is council until it is fixed"; fi
+  else fail "$(printf '%s' "${why%%$'\n'*}" | tr -cd '[:print:]' | cut -c1-200): every review is council until it is fixed"; fi
   do_check_templates
   do_check_worktrees
   # Where the tokens would go: refuse before any call. The checks exit on a bad
@@ -304,8 +304,8 @@ do_check() {
   if asdlc_http_ok "$code"; then
     local names s ni_level; names="$(jq -r '[.[].statuses[].name] | unique[]' "$tmp")"
     check_status() {  # <label> <status> <fail|warn>
-      if printf '%s\n' "$names" | grep -qxF "$2"; then ok "status $1: \"$2\""
-      elif printf '%s\n' "$names" | grep -qixF "$2"; then "$3" "status $1: \"$2\" differs in case from Jira's \"$(printf '%s\n' "$names" | grep -ixF "$2" | head -n1)\""
+      if printf '%s\n' "$names" | grep -xF "$2" >/dev/null; then ok "status $1: \"$2\""
+      elif printf '%s\n' "$names" | grep -ixF "$2" >/dev/null; then "$3" "status $1: \"$2\" differs in case from Jira's \"$(m="$(printf '%s\n' "$names" | grep -ixF "$2")"; printf '%s' "${m%%$'\n'*}")\""
       else "$3" "status $1: \"$2\" is not in the $JIRA_PROJECT_KEY workflow"; fi
     }
     while IFS= read -r s; do check_status STATUS_DEFAULT "$s" fail; done < <(asdlc_split_csv "$STATUS_DEFAULT")
@@ -314,7 +314,7 @@ do_check() {
     check_status STATUS_TESTING "$STATUS_TESTING" fail
     ni_level=warn; [ "$TICKET_CHECK_MODE" != strict ] || ni_level=fail
     check_status STATUS_NEEDS_INFO "$STATUS_NEEDS_INFO" "$ni_level"
-    printf '%s\n' "$names" | grep -qxF "$STATUS_NEEDS_INFO" || \
+    printf '%s\n' "$names" | grep -xF "$STATUS_NEEDS_INFO" >/dev/null || \
       echo "      (a Jira admin must add it before TICKET_CHECK_MODE=strict can move tickets there)"
   else fail "Jira workflow statuses (HTTP $code)"; fi
   fi

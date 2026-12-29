@@ -121,7 +121,7 @@ assert_eq "$(printf '%s\n' "$lawk" | grep -cwE 'keep|pre|post|first|nl' || true)
 t "trap-write.sh prints only fixed shapes on stdout"
 outs="$(printf '%s\n' "$code" | grep -E '(^|[^a-z_])(echo|printf|print) ' | grep -v '>&2' | grep -vF "printf '\\n'" || true)"
 want="$(cat <<'EOF_P'
-dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
+dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b && !d { print $1; d = 1 }')"
 if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_RACE flag)" ]; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 echo "WROTE $LR_ID to $KNOWN_TRAPS_PATH"
 EOF_P

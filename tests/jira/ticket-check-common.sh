@@ -69,12 +69,12 @@ tc_rows_check() {
   [ -n "$rows" ] && ok || nok "no rows found in the README's re-run table"
   for r in $TC_ROWS; do
     if grep -qx "$r" "$TRACE"; then ok; else nok "row '$r' is in TC_ROWS but produced by no test in ${0##*/}"; fi
-    if printf '%s\n' "$rows" | grep -qx "$r"; then ok; else nok "row '$r' in TC_ROWS is not a row of the README's re-run table"; fi
+    if printf '%s\n' "$rows" | grep -x "$r" >/dev/null; then ok; else nok "row '$r' in TC_ROWS is not a row of the README's re-run table"; fi
   done
   declared="$(sed -n 's/^TC_ROWS="\(.*\)"$/\1/p' "$ROOT"/tests/jira/test-ticket-check-*.sh | tr ' ' '\n')"
   while IFS= read -r r; do
     [ -z "$r" ] && continue
-    if printf '%s\n' "$declared" | grep -qx "$r"; then ok; else nok "README row '$r' is in no test-ticket-check-*.sh file's TC_ROWS"; fi
+    if printf '%s\n' "$declared" | grep -x "$r" >/dev/null; then ok; else nok "README row '$r' is in no test-ticket-check-*.sh file's TC_ROWS"; fi
   done <<EOF2
 $rows
 EOF2

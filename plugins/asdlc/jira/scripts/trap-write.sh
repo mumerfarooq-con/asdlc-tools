@@ -118,7 +118,7 @@ SNAP="$WORK/known-traps"
 cat < "$KNOWN_TRAPS_PATH" > "$SNAP" || die 1 "could not read the known-traps file"
 H0="$(learn_hash "$SNAP")" || die 1 "could not hash the known-traps file"
 [ "$H0" = "$LR_TRAPS_HASH" ] || refuse "files changed since gather: the known-traps file"
-dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
+dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b && !d { print $1; d = 1 }')"
 [ -z "$dup" ] || refuse "an entry for $BUG exists already ($dup); one entry per bug"
 
 # Where the entry goes, by learn-draft-lib.sh's own reading of the file (its fences and its marker).

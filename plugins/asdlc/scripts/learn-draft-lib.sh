@@ -369,6 +369,6 @@ learn_draft_check() {  # <draft> <record> [<root>]
   nx="$(learn_next_id "$root/$LR_TRAPS_PATH")"
   [ "$nx" = "$LR_ID" ] || out="${out:+$out$nl}draft: $LR_ID is not the next id now ($nx)"
   [ -n "$out" ] || return 0
-  printf '%s\n' "$out" | head -n 20
+  printf '%s\n' "$out" | awk 'NR <= 20'   # not head: it would close the pipe early (SIGPIPE under pipefail)
   return 1
 }

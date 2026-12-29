@@ -150,8 +150,8 @@ mode="solo"; reason="$nfiles files / $nlines lines — within thresholds"
 if   [ -n "$hits" ]; then mode="council"; reason="sensitive paths: $(printf '%s' "$hits" | tr '\n' ' ' | sed 's/ *$//')"
 elif [ "$nfiles" -ge "$FILES_MAX" ]; then mode="council"; reason="$nfiles files changed (>= $FILES_MAX)"
 elif [ "$nlines" -ge "$LINES_MAX" ]; then mode="council"; reason="$nlines lines changed (>= $LINES_MAX)"
-elif printf '%s' "$ITYPE" | grep -qiE '^(epic|story)$'; then mode="council"; reason="issue type $ITYPE"
-elif printf ',%s,' "$LABELS" | grep -qiE ',[[:space:]]*large[[:space:]]*,'; then mode="council"; reason="labelled large"
+elif printf '%s' "$ITYPE" | grep -iE '^(epic|story)$' >/dev/null; then mode="council"; reason="issue type $ITYPE"
+elif printf ',%s,' "$LABELS" | grep -iE ',[[:space:]]*large[[:space:]]*,' >/dev/null; then mode="council"; reason="labelled large"
 fi
 [ "$mode" = solo ] || say "$mode" "$reason"
 
@@ -227,7 +227,7 @@ META="$TMPD/meta" TEXT="$TMPD/text" RMETA="$TMPD/rmeta" RTEXT="$TMPD/rtext" awk 
 trc=0; tout="$(asdlc_topics 2>&1)" || trc=$?
 topics="$(printf '%s\n' "$tout" | sed -n '$p')"
 if [ "$trc" -ne 0 ]; then
-  bw="$(printf '%s\n' "$tout" | sed -n '/^SENSITIVE_TOPICS: /{p;q;}' | tr -cd '[:print:]')"
+  bw="$(printf '%s\n' "$tout" | awk '/^SENSITIVE_TOPICS: / && !d {print; d=1}' | tr -cd '[:print:]')"
   council_because "${bw:-SENSITIVE_TOPICS is not a list of single words of letters}"
 fi
 [ -n "$topics" ] || council_because "topic check failed"

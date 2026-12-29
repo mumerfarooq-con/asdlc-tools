@@ -35,7 +35,7 @@ for f in "$O"/agents/*.md; do
     esac
   done
   assert_not_contains "$tl" '(' "$b tools line has a scope"
-  if printf '%s' "$tl" | grep -qE 'Glob|Grep'; then
+  if printf '%s' "$tl" | grep -E 'Glob|Grep' >/dev/null; then
     assert_contains "$(cat "$f")" 'If Glob or Grep is missing, use Read on known paths.' "$b has the fallback note"
   fi
 done

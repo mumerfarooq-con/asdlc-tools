@@ -274,6 +274,33 @@ rec_set H1 session "$SID_A"; rec_set H1 lstart "Mon Jan  1 00:00:00 2001"
 run as_a ps_ claimed H1; assert_contains "$OUT" "other-host " "A's id and PID, another start time: other-host"
 as_a ps_ force-release H1 >/dev/null
 
+t "1.26.1: a process table that cannot be read never makes a live claim dead (no takeover)"
+# A `ps` shim that fails (or prints nothing) for the start-time read of one pid and passes every other call through:
+# what a loaded machine does now and then. The holder still runs (kill -0), so its claim stays live: exit 10.
+REAL_PS="$(command -v ps)"; mkdir "$SB/psbin"
+new_holder; PID_L="$HOLDER"; new_holder; PID_T="$HOLDER"
+cat > "$SB/psbin/ps" <<SHIM
+#!/bin/sh
+case "\$*" in *lstart*"$PID_L"*) [ "\${PS_SHIM_MODE:-fail}" = empty ] && exit 0; exit 1 ;; esac
+exec "$REAL_PS" "\$@"
+SHIM
+chmod +x "$SB/psbin/ps"
+mk U1; ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_L" CLAUDE_CODE_SESSION_ID="llll-live" "$BASH" "$PS" claim U1 build >/dev/null
+for mode in fail empty; do
+  run env PATH="$SB/psbin:$PATH" PS_SHIM_MODE="$mode" ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_T" CLAUDE_CODE_SESSION_ID="tttt-taker" "$BASH" "$PS" claim U1 build
+  assert_eq "$CODE" "10" "ps $mode on a live holder: refused, not taken over"
+  assert_contains "$ERR" "another session holds U1" "ps $mode: the refusal names the claim"
+  assert_eq "$(rec U1 session)" "llll-live" "ps $mode: the holder's record is untouched"
+  run env PATH="$SB/psbin:$PATH" PS_SHIM_MODE="$mode" ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_T" CLAUDE_CODE_SESSION_ID="tttt-taker" "$BASH" "$PS" claimed U1
+  assert_eq "$OUT" "live $(rec U1 run) $HOST" "ps $mode: claimed says live"
+done
+# A process that is really gone is still dead, with the shim on the path (its read fails and kill -0 fails too).
+rec_set U1 pid "$DEAD"
+run env PATH="$SB/psbin:$PATH" ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_T" CLAUDE_CODE_SESSION_ID="tttt-taker" "$BASH" "$PS" claim U1 build
+assert_eq "$CODE" "0" "a gone process is still taken over"
+assert_contains "$OUT" "took over a dead claim" "a gone process: dead"
+ASDLC_TEST_FIXTURE_CHECK=1 CLAUDE_PID="$PID_T" CLAUDE_CODE_SESSION_ID="tttt-taker" "$BASH" "$PS" release U1 >/dev/null
+
 t "20 sessions race for one plan: exactly one wins, the rest get exit 10"
 mk R1
 RACERS=(); i=0
@@ -290,7 +317,8 @@ wins=0; refused=0; winner=""
 for f in "$RACE"/*.rc; do
   case "$(cat "$f")" in 0) wins=$((wins + 1)); winner="${f%.rc}" ;; 10) refused=$((refused + 1)) ;; esac
 done
-assert_eq "$wins/$refused" "1/19" "one winner, 19 refused"
+race_dump() { local f; for f in "$RACE"/*.rc; do printf '  racer %s: exit %s: %s\n' "$(basename "$f" .rc)" "$(cat "$f")" "$(tr '\n' ' ' < "${f%.rc}.out")"; done; }
+assert_eq "$wins/$refused" "1/19" "one winner, 19 refused$([ "$wins/$refused" = 1/19 ] || { echo; race_dump; })"
 assert_contains "$(cat "$winner.out")" "claimed R1 for build" "the winner claimed"
 assert_eq "$(rec R1 session)" "race-$(basename "$winner")-session" "the record is the winner's"
 assert_eq "$(ls -A plans/R1/.run.lock)" "owner" "one record, no temp files"
@@ -308,7 +336,7 @@ wins=0; refused=0; winner=""
 for f in "$RACE"/*.rc; do
   case "$(cat "$f")" in 0) wins=$((wins + 1)); winner="${f%.rc}" ;; 10) refused=$((refused + 1)) ;; esac
 done
-assert_eq "$wins/$refused" "1/19" "one taker, 19 refused"
+assert_eq "$wins/$refused" "1/19" "one taker, 19 refused$([ "$wins/$refused" = 1/19 ] || { echo; race_dump; })"
 assert_contains "$(cat "$winner.out")" "took over a dead claim from" "the winner took it over"
 assert_eq "$(rec R2 session)" "take-$(basename "$winner")-session" "the record is the taker's"
 assert_eq "$(ls -A plans/R2/.run.lock)" "owner" "one record, no owner.next, reap or temp files"

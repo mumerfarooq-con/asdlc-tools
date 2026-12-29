@@ -201,7 +201,7 @@ done < "$terms_file"
 # Pass number: from the previous output, unless --reset.
 pass=1
 if [ "$reset" -eq 0 ] && [ -f "$pass_file" ]; then
-  prev="$(sed -n 's/^Pass: \([0-9][0-9]*\) |.*/\1/p' "$pass_file" | head -n1)"
+  prev="$(sed -n '/^Pass: [0-9][0-9]* |/{s/^Pass: \([0-9][0-9]*\) |.*/\1/p;q;}' "$pass_file")"
   [ -n "$prev" ] || { echo "$prog: cannot read the pass number in $pass_file (use --reset to start over)" >&2; exit 2; }
   if [ "$prev" -ge "$max_passes" ]; then
     case "$max_passes" in 1) maxw="one pass" ;; 2) maxw="two passes" ;; 3) maxw="three passes" ;; *) maxw="$max_passes passes" ;; esac

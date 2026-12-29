@@ -106,7 +106,7 @@ wt_main() {
 }
 # WT_ID and WT: the plan's report id (<KEY>, or <KEY>-s<k> on slice k > 1) and its worktree path.
 wt_paths() {
-  WT_ID="$("$PS" report-id "$plan" 2>&1)" || die 2 "refusing: plan-state.sh report-id failed: $(printf '%s' "$WT_ID" | head -n1 | tr -cd '[:print:]')"
+  WT_ID="$("$PS" report-id "$plan" 2>&1)" || die 2 "refusing: plan-state.sh report-id failed: $(printf '%s' "${WT_ID%%$'\n'*}" | tr -cd '[:print:]')"
   [[ $WT_ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 2 "refusing: the plan's report id '$(printf '%s' "$WT_ID" | tr -cd '[:print:]')' is not usable as a directory name"
   WT="$MAIN/.worktrees/$WT_ID"
 }

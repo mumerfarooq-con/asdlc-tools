@@ -402,9 +402,9 @@ assert_eq "$(jq -r '.hooks.PreToolUse[0].matcher' "$HJ")" '^mcp__.+__(addComment
 assert_eq "$(jq -r '.hooks.PostToolUse[0].hooks[0] | "\(.command) \(.timeout)"' "$HJ")" '"${CLAUDE_PLUGIN_ROOT}/hooks/mcp-capture.sh" 30' "post command"
 assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$HJ")" '"${CLAUDE_PLUGIN_ROOT}/hooks/mcp-capture.sh" guard' "pre command"
 for tn in getJiraIssue searchJiraIssuesUsingJql getTransitionsForJiraIssue transitionJiraIssue addCommentToJiraIssue; do
-  printf '%s' "mcp__any_Server-1__$tn" | grep -qE "$(jq -r '.hooks.PostToolUse[0].matcher' "$HJ")" && ok || nok "matcher misses $tn"
+  printf '%s' "mcp__any_Server-1__$tn" | grep -E "$(jq -r '.hooks.PostToolUse[0].matcher' "$HJ")" >/dev/null && ok || nok "matcher misses $tn"
 done
-printf '%s' "mcp__s__createJiraIssue" | grep -qE "$(jq -r '.hooks.PostToolUse[0].matcher' "$HJ")" && nok "matcher takes createJiraIssue" || ok
+printf '%s' "mcp__s__createJiraIssue" | grep -E "$(jq -r '.hooks.PostToolUse[0].matcher' "$HJ")" >/dev/null && nok "matcher takes createJiraIssue" || ok
 
 # ---- the search request (jira-mine.sh --mcp-args) -------------------------------------------
 STOOL="mcp__${SERVER}__searchJiraIssuesUsingJql"

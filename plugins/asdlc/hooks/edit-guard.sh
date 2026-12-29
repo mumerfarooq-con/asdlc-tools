@@ -154,17 +154,17 @@ drafter_guard() {
       f="${f%$'\001'.}"   # the sentinel keeps $(...) from stripping a trailing newline of file_path
       [ -n "$f" ] || return 0   # valid JSON that is not an object: not a call we can attribute
     else
-      printf '%s' "$IN" | grep -Eq "$DRAFTER_RAW" 2>/dev/null || return 0
+      printf '%s' "$IN" | grep -E "$DRAFTER_RAW" >/dev/null 2>/dev/null || return 0
       refuse "asdlc edit guard: could not check a trap drafter write (bad hook input); refused"
     fi
   else
-    printf '%s' "$IN" | grep -Eq "$DRAFTER_RAW" 2>/dev/null || return 0
+    printf '%s' "$IN" | grep -E "$DRAFTER_RAW" >/dev/null 2>/dev/null || return 0
     refuse "asdlc edit guard: could not check a trap drafter write (jq is not installed); refused"
   fi
   AT="${f%%$'\001'*}"; f="${f#*$'\001'}"; DCWD="${f%%$'\001'*}"; DFP="${f#*$'\001'}"
   case "$AT" in trap-drafter|*:trap-drafter) ;; *) return 0 ;; esac
   DRAFTER=1
-  shown="$(printf '%s' "$DFP" | LC_ALL=C tr -d '\000-\037\177' | head -c 200)"
+  shown="$(printf '%s' "$DFP" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -b1-200)"
   DENY_DRAFT="asdlc edit guard: the trap drafter may write only plans/<KEY>/trap/draft.md; refused $shown"
   [ -n "$DFP" ] || refuse "$DENY_DRAFT"
   # A control byte (a trailing newline above all: the helpers below read paths through $(...), which strips it) is never a draft path.

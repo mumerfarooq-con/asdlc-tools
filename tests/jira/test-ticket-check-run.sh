@@ -305,7 +305,7 @@ sw() { ( . "$TL"; . "$SL"; tc_state_write "$@" ); }
 # the tag: sorted, 8 hex, stable
 ta="$(ql tc_questions_tag "Must still work" "Goal")"; tb="$(ql tc_questions_tag "Goal" "Must still work")"
 assert_eq "$ta" "$tb" "the tag does not depend on the order"
-printf '%s' "$ta" | grep -Eq '^[0-9a-f]{8}$' && ok || nok "tag is 8 hex: $ta"
+printf '%s' "$ta" | grep -E '^[0-9a-f]{8}$' >/dev/null && ok || nok "tag is 8 hex: $ta"
 assert_eq "$ta" "$(printf '%s' 'Goal,Must still work' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-8)" "the tag is sha256 of the sorted names joined by commas"
 [ "$ta" != "$(ql tc_questions_tag "Goal")" ] && ok || nok "another list, another tag"
 ql tc_questions_tag; assert_eq "$?" "2" "no names: 2"

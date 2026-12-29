@@ -65,10 +65,10 @@ other_host() {  # <owner file>: what a record from another machine looks like
   rec_set "$1" host elsewhere.example; rec_del "$1" machine; rec_del "$1" machine_h; printf 'machine: OTHER-MACHINE-0001\n' >> "$1"
 }
 has_line() {  # <output> <line> [what]
-  if printf '%s\n' "$1" | grep -qxF -- "$2"; then ok; else nok "${3:-output} lacks the line [$2]: $1"; fi
+  if printf '%s\n' "$1" | grep -xF -- "$2" >/dev/null; then ok; else nok "${3:-output} lacks the line [$2]: $1"; fi
 }
 lacks_line() {
-  if printf '%s\n' "$1" | grep -qxF -- "$2"; then nok "${3:-output} has the line [$2]"; else ok; fi
+  if printf '%s\n' "$1" | grep -xF -- "$2" >/dev/null; then nok "${3:-output} has the line [$2]"; else ok; fi
 }
 nlines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
 envfile() { mkdir -p "$1/.asdlc"; printf 'ASDLC_RUN_KEY=%s\nASDLC_TEST_DB_SUFFIX=_x\nASDLC_TEST_PORT=8100\n' "$2" > "$1/.asdlc/test.env"; }
