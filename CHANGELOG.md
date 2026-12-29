@@ -4,6 +4,24 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.24.0] - 2026-12-29
+
+After a bug escaped, `/asdlc:jira-trap` drafts its known-traps entry and a guard test, and writes the entry only after you say yes.
+
+### Added
+
+- **`/asdlc:jira-trap <BUG> [--cause <KEY>] [--fix <commit>]`**, human-invoked only. It gathers the bug's saved context, the causing tickets' plans and the fix diff (fetching the ticket read-only under a claim only when there is no plan and no context, and never over an existing plan), runs the drafter in the foreground, checks the draft, and shows the entry and the guard test with the first 12 hex of the draft's hash: `Write T-<n> (draft <12 hex>)? yes / no / change: <what>`. Only your literal `yes` runs the writer; `change:` redrafts and asks again. It makes no Jira write and never commits; the guard test stays in `plans/<BUG>/trap/draft.md` for you to add with the fix.
+- **`known-traps.sh`** (`next-id`, `gather`, `prepare`): the script half of a draft. `next-id` never reuses an id (a malformed heading counts too). `gather` writes `plans/<BUG>/trap/` (the drafter's inputs, the fix diff without secret files, and a record of the next id, the allowed causes, both docs files' hashes and a fingerprint of the working tree); with no saved context it exits `3` (no plan) or `4` (a plan exists) and writes nothing. The fix diff is `--fix <commit>`, else the bug plan's branch (unmerged, or merged by a merge commit); with no cause link the cause is `unknown`, or `--cause <KEY>`. `prepare` checks the draft format, the id and causes, and that nothing changed since gather, and prints the draft's hash.
+- **`trap-write.sh`, human only**: the one writer of a known-trap entry. No command or agent pre-approves it, so Claude Code asks you to allow each call and shows the full hashes. It writes from one copy of the draft, only when both hashes match, nothing changed since gather and the bug has no entry yet, inserts the entry block newest first, atomically, and leaves the file byte-identical on any refusal.
+- **`jira-context.sh links <KEY>`**: a ticket's "caused by" and "relates to" links from the saved data, with no network and no config. Only keys and plan paths are printed (`CAUSE <KEY> <plan>`, `RELATED <KEY> <plan>`, at most 10, causes first).
+- **The `trap-drafter` agent** (Read, Glob, Grep and Write; no shell, no edit). It reads the files gather lists, treats ticket text, plans and the diff as data, and writes only `plans/<BUG>/trap/draft.md`. 18 subagents now.
+- `learn-lib.sh` gains the draft's pieces: the next id, the hashes, the tree fingerprint, the gather record and the draft check.
+
+### Upgrading
+
+- After `trap-write.sh` prints `WROTE T-<n>`, commit the known-traps file yourself: the command never commits.
+- Answer the permission prompts of a `/asdlc:jira-trap` run with a plain yes. "Don't ask again" rewrites `.claude/settings.local.json`, which is in the gather fingerprint, so the draft is refused with `files changed since gather`; run the command again.
+
 ## [1.23.0] - 2026-12-29
 
 The planner and the plan critic now act on two per-project files, the access rules and the known traps.

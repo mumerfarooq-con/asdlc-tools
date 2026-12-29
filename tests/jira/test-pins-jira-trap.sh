@@ -183,8 +183,40 @@ assert_contains "$(cat "$ROOT/README.md")" '`trap-drafter`' "README lists the ag
 assert_eq "$(sed -n 's/^All \([0-9][0-9]*\) subagents.*/\1/p' "$ROOT/README.md")" "$(ls "$P"/agents/*.md | wc -l | tr -d ' ')" "README's subagent count"
 assert_contains "$(cat "$P/README.md")" '`/asdlc:jira-trap <BUG>`' "the plugin README lists the command"
 
+t "the release files say the same thing"
+assert_eq "$(grep -c '^## \[1.24.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.24.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.24.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.24.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.24.0\]/,/^## \[1.23.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.24.0 has $h"; done
+for w in '/asdlc:jira-trap' '`known-traps.sh`' '`trap-write.sh`, human only' '`jira-context.sh links <KEY>`' '`trap-drafter`' 'commit the known-traps file'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.24.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the CHANGELOG entry"
+assert_eq "$(printf '%s\n' "$cl" | grep -nE '(^|[^A-Za-z0-9])C[0-9]+([^0-9]|$)' || true)" "" "no critic row ids in the CHANGELOG entry"
+JR="$P/jira/README.md"
+assert_eq "$(grep -c '^## Drafting a known trap: /asdlc:jira-trap (since 1.24.0)$' "$JR")" "1" "README section"
+sec="$(sed -n '/^## Drafting a known trap/,/^## The ticket context/p' "$JR")"
+assert_eq "$(printf '%s\n' "$sec" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the README section"
+assert_eq "$(printf '%s\n' "$sec" | grep -nE '(^|[^A-Za-z0-9])C[0-9]+([^0-9]|$)' || true)" "" "no critic row ids in the README section"
+for w in 'gather' 'trap-drafter' 'prepare' '(draft <12 hex>)' 'trap-write.sh <BUG> <draft hash> <record hash>' 'never pre-approved' 'commit the known-traps file' 'settings.local.json' 'files changed since gather'; do
+  assert_contains "$sec" "$w" "the README section says $w"
+done
+before_in() {  # <text> <a> <b> <what>: in text, the first line holding a comes before the first holding b
+  local a b; a="$(printf '%s\n' "$1" | grep -nF -- "$2" | head -n1 | cut -d: -f1)"; b="$(printf '%s\n' "$1" | grep -nF -- "$3" | head -n1 | cut -d: -f1)"
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then ok; else nok "$4 (lines ${a:-none} and ${b:-none})"; fi
+}
+before_in "$sec" '**Gather.**' '**Draft.**' "README: gather before the drafter"
+before_in "$sec" '**Draft.**' '**Prepare.**' "README: the drafter before prepare"
+before_in "$sec" '**Prepare.**' '**Show.**' "README: prepare before the show"
+before_in "$sec" '**Show.**' '**Write, only on your yes.**' "README: the show before the write"
+before_in "$sec" '**Write, only on your yes.**' '**Commit.**' "README: the write before the commit hint"
+assert_contains "$(cat "$ROOT/README.md")" '(plugins/asdlc/jira/README.md#drafting-a-known-trap-asdlcjira-trap-since-1240)' "the root README links the section"
+assert_contains "$(cat "$JR")" '](#drafting-a-known-trap-asdlcjira-trap-since-1240)' "the access-rules section links it"
+assert_contains "$(grep -F 'Commands that start agents' "$P/docs/foreground-agents.md")" '`jira-trap`' "foreground-agents.md lists jira-trap"
+
 t "no private plan ids in the files of this change"
-files="$CMD $AG $ROOT/README.md $P/README.md $ROOT/tests/jira/test-pins-jira-trap.sh"
+files="$CMD $AG $ROOT/README.md $P/README.md $ROOT/tests/jira/test-pins-jira-trap.sh $P/docs/foreground-agents.md"
 assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' $files || true)" "" "private ids"
 assert_eq "$(grep -nE '(^|[^A-Za-z0-9])C[0-9]+([^0-9]|$)' "$CMD" "$AG" || true)" "" "no critic row ids"
 
