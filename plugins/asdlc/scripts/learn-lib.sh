@@ -15,6 +15,7 @@
 #                        check, template and the validate warning all say it this way)
 #   LEARN_SHOWN_MAX      20  (learn_match lists at most this many entries, then "(+<n> more)")
 #   LEARN_TERM_ENTRIES_MAX 2 (route (a): a term that meets more entries than this names none of them)
+#   LEARN_TERM_PASSES    8   (route (a): at most this many matcher passes to drop capped words)
 #   LEARN_CORE           the path of impact-core.sh (a test may point it elsewhere after sourcing)
 #
 # Paths. No output; a refused value is never read and the default is never used in its place.
@@ -80,7 +81,11 @@
 #       BadgeLevel, badge_levels and badge_level_id, not badgelevelx. A term that meets more than
 #       LEARN_TERM_ENTRIES_MAX entries of <doc> counts for none of them: a core model name (Course) that
 #       most entries name says nothing about which one the change touches. Such an entry can still match
-#       through another term or route (b).
+#       through another term or route (b). The matcher names one word per token (the first in the
+#       term list), so a capped word is dropped and the match run again, at most LEARN_TERM_PASSES
+#       times; a word hidden behind an uncapped one on a token is not counted there, so with
+#       overlapping terms the result can depend on their order. Route (b) has the same one word per
+#       token: on the access rules a token naming access and payment reports access, which is skipped.
 #     Route (b), a shared topic: a word of <topics csv> that the entry's text names AND some term names.
 #       On the access rules the topics access and permission do not count: every entry is about them.
 #     Output, to stdout: one line per matched entry, in the file's order, tab separated:
@@ -106,6 +111,7 @@ LEARN_TRAPS_MARKER='<!-- Entries start below this line, newest first. -->'
 LEARN_ASK_MISSING='access rules missing for'
 LEARN_SHOWN_MAX=20
 LEARN_TERM_ENTRIES_MAX=2
+LEARN_TERM_PASSES=8
 _ll="${BASH_SOURCE[0]%/*}"; [ "$_ll" != "${BASH_SOURCE[0]}" ] || _ll=.
 LEARN_CORE="$_ll/impact-core.sh"
 if ! declare -F asdlc_plain_walk >/dev/null 2>&1; then
@@ -404,7 +410,7 @@ learn_match() {  # <terms file> <topics csv> <doc> traps|access [all]
 }
 
 learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
-  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t' skipb="" over
+  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t' skipb="" over pass
   [ "$mode" = all ] || cap="$LEARN_SHOWN_MAX"
   [ "$kind" = access ] && skipb=",access,permission,"
   learn__awk text "$kind" "$doc" > "$t/entries"
@@ -415,12 +421,15 @@ learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
   csv="$(LC_ALL=C awk -F'\t' '{ printf "%s%s", (NR > 1 ? "," : ""), $1 }' "$t/words")"
   # The matcher reports one word per token, the first in list order, so a capped word (Course) would
   # hide a narrower one on the same token (CourseReviewAdmin). Drop the capped words and match again
-  # until none is left to drop; the list only shrinks, so this ends.
+  # until none is left to drop, at most LEARN_TERM_PASSES passes (the join applies the cap either way).
+  case "$LEARN_TERM_ENTRIES_MAX" in ''|*[!0-9]*) return 1 ;; esac
+  pass=0
   while [ -n "$csv" ] && [ -s "$t/cam" ]; do
+    pass=$((pass + 1))
     "$LEARN_CORE" --topic-hits "$csv" "$t/cam" > "$t/ra" 2>/dev/null || return 1
     over="$(LC_ALL=C awk -F'\t' -v tmax="$LEARN_TERM_ENTRIES_MAX" 'NR == FNR { M[NR] = $1; next }
       !((M[$1], $2) in S) { S[M[$1], $2] = 1; if (++DF[$2] == tmax + 1) printf ",%s", $2 }' "$t/map" "$t/ra")"
-    [ -n "$over" ] || break
+    [ -n "$over" ] && [ "$pass" -lt "$LEARN_TERM_PASSES" ] || break
     csv="$(printf '%s\n' "$csv" | LC_ALL=C awk -v over="$over," '{ n = split($0, W, ","); o = ""
       for (i = 1; i <= n; i++) if (!index(over, "," W[i] ",")) o = o (o == "" ? "" : ",") W[i]; print o }')"
     : > "$t/ra"
