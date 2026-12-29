@@ -1,11 +1,12 @@
 # Sourced by the trap test files (test-known-traps-gather.sh, test-known-traps-prepare.sh and
 # test-trap-write.sh) after helpers.sh; never run, and not a test file, so run.sh does not pick it up as one.
 # Requires (set by the including file): $S, $SHARED, $FIXTURES, and the helpers sandbox, base_repo, run (which sets
-# OUT/ERR/CODE). test-trap-write.sh overrides the helpers refused and no_text after including this file.
-# The shared setup: the trap fixtures, the badge incident's repo, and the checks for prepare's refusals.
+# OUT/ERR/CODE). test-trap-write.sh keeps its own helpers under other names (tw_refused, tw_no_text).
+# The shared setup: the trap fixtures, the badge incident's repo, and the checks (gathered, no_text, dv, refused,
+# accepted) that both test-known-traps-*.sh files use: none is prepare-only, so none moves.
 KT="$S/known-traps.sh"
 PS="$SHARED/plan-state.sh"
-LIB="$SHARED/learn-lib.sh"
+LIB="$SHARED/learn-draft-lib.sh"   # the draft flow (it sources learn-lib.sh)
 TFX="$FIXTURES/trap"
 export ASDLC_TEST_FIXTURE_CHECK=1 ASDLC_TRAP_TODAY=2026-12-29
 DRAFT=plans/PROJ-7/trap/draft.md
@@ -41,7 +42,7 @@ trap_base_repo() {  # [conf lines...]
 }
 
 # For the two test-known-traps-*.sh files (they define base_repo as trap_base_repo with TRAP_REPO_HISTORY=1).
-# test-trap-write.sh defines its own no_text and refused, which replace these two.
+# test-trap-write.sh defines tw_no_text and tw_refused for itself.
 gathered() {  # base_repo, gather, the good draft in place; REC = the record hash
   base_repo "$@"
   run "$KT" gather PROJ-7

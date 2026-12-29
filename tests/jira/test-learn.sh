@@ -7,6 +7,7 @@ TPL="$ROOT/plugins/asdlc/jira/templates/docs"
 FX="$FIXTURES/learn"
 TAB=$'\t'
 . "$LIB"
+. "$ROOT/plugins/asdlc/scripts/learn-draft-lib.sh"   # learn__key_ok, learn__causes_ok (the record parser's shapes)
 D="$TEST_TMP/d"; mkdir -p "$D"
 
 yes_() { if learn_path_ok "$1" "$SB"; then ok; else nok "path '$1' was refused"; fi; }
@@ -422,6 +423,12 @@ asdlc_plain_file lf; assert_eq "$?" "1" "asdlc_plain_file: a symlinked file"
 asdlc_plain_file link/f; assert_eq "$?" "1" "asdlc_plain_file: a symlink on the way"
 asdlc_plain_file real; assert_eq "$?" "1" "asdlc_plain_file: a directory"
 asdlc_plain_file real/nope; assert_eq "$?" "1" "asdlc_plain_file: absent"
+# key-lib.sh alone (with review-lib.sh, as the trap scripts get it): the walk's own die function, so a symlinked
+# parent is refused and never fails open (it once used learn__die, which key-lib.sh must not need).
+KL="$ROOT/plugins/asdlc/scripts/key-lib.sh"
+assert_eq "$(bash -c '. "$1"; . "$2"; asdlc_plain_file link/f && echo open || echo refused; asdlc_plain_file real/f && echo ok || echo no' _ "$KL" "$ROOT/plugins/asdlc/jira/scripts/review-lib.sh")" $'refused\nok' "key-lib.sh alone: a symlinked parent is refused, a plain file passes"
+assert_eq "$(bash -c '. "$1"; declare -F learn__die >/dev/null && echo has || echo none' _ "$KL")" "none" "key-lib.sh needs nothing from learn-lib.sh"
+assert_eq "$(bash -c '. "$1"; . "$1"; echo $-; trap -p' _ "$KL" | head -n1)" "$(bash -c 'echo $-')" "key-lib.sh: sourced twice, the options are the same"
 asdlc_plain_file real/../real/f; assert_eq "$?" "1" "asdlc_plain_file: a '..' part"
 
 finish

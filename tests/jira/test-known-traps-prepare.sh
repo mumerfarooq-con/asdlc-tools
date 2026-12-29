@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # known-traps.sh, the second half: prepare (the draft checked against the record and the tree) and
-# learn-lib.sh's draft pieces. The first half (next-id, gather) is test-known-traps-gather.sh. Offline: the
+# learn-draft-lib.sh's pieces. The first half (next-id, gather) is test-known-traps-gather.sh. Offline: the
 # trap fixtures (PROJ-7, "is caused by" PROJ-3) and sandbox git repos built here; no network.
 # Shared setup: trap-common.sh.
 . "$(dirname "$0")/helpers.sh"

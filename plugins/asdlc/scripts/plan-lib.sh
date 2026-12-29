@@ -647,11 +647,12 @@ msw_items() {
 # Prints the number and returns 0; returns 3, printing nothing, when there is nothing to count (no ticket:
 # header, not a ticket key, no raw/ directory); returns 1 when the count cannot be read. Never prints
 # ticket text. The plan is in $plan; run from the main checkout.
+# ASDLC_KEY_RE comes from key-lib.sh, via learn-lib.sh (sourced at the top of this library).
 plan_ticket_examples() {
   local key out rc=0
   has_block "$plan" || return 3
   key="$(hdr_get "$plan" ticket)"
-  if has_eol "$key" || ! re_ok "$key" '^[A-Z][A-Z0-9_]*-[0-9]+$'; then return 3; fi
+  if has_eol "$key" || ! re_ok "$key" "^${ASDLC_KEY_RE}\$"; then return 3; fi
   [ -d "$(dirname "$plan")/$key/raw" ] && [ ! -L "$(dirname "$plan")/$key" ] || return 3
   out="$("$BASH" "$_pld/../jira/scripts/ticket-check.sh" examples "$key" 2>/dev/null)" || rc=$?
   [ "$rc" -eq 0 ] || return 1

@@ -4,6 +4,21 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.26.0] - 2026-12-29
+
+An internal clean-up of the shell libraries. No change in what the commands do, except one small tightening of the key check.
+
+### Changed
+
+- `learn-lib.sh` is split. `learn-draft-lib.sh` now holds the known-trap draft pieces (next id, insert point, hashes, the tree fingerprint, the record, the since-gather check and the draft check), and `key-lib.sh` holds the small key and file helpers (`asdlc_is_key64`, `asdlc_plain_file`, `asdlc_hex_of`). `learn-lib.sh` keeps the learn-loop code. The moved code is unchanged.
+- One key rule. The ticket-key pattern is written once, as `ASDLC_KEY_RE` in `key-lib.sh`, and every shell copy is built from it. Copies in jq, awk and the hooks that source no library stay as literals, each marked with a comment. A new test checks that all copies agree.
+- `asdlc_is_key` now runs under `LC_ALL=C`, so a non-ASCII letter is refused in every locale. Before, some locales could accept one. This is a tightening; real ticket keys are ASCII and are not affected.
+- One test-seam gate. `asdlc_test_seam` in `lib.sh` is the one place that reads a test-only value, and only when `ASDLC_TEST_FIXTURE_CHECK=1` and the value has the right shape. The trap scripts use it instead of their own gates. The test helpers are tidied, and new tests cover the key rule and the seam gate.
+
+### Upgrading
+
+- Nothing to do. No behaviour change otherwise.
+
 ## [1.25.0] - 2026-12-29
 
 The trap drafter can write only its draft, and a one-word ticket term no longer names an access-rules entry.

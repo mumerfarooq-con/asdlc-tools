@@ -13,7 +13,7 @@
 #       <record sha256>  the hash known-traps.sh gather printed (record sha256:<hex>)
 #       Each is sha256:<64 hex> or the bare 64 hex.
 #   It copies plans/<BUG>/trap/draft.md once to a temp file and does everything from that copy: the
-#   hash, the draft check (learn-lib.sh learn_draft_check, which also wants the id to be the next id
+#   hash, the draft check (learn-draft-lib.sh learn_draft_check, which also wants the id to be the next id
 #   now) and the insert. The gather record is copied once the same way: its hash, its values and the
 #   since-gather check all come from that copy. Where the entry goes is learn_trap_insert_point's. It writes the entry block only (the heading and its four field lines, never the
 #   guard test), newest first: after the marker line and one blank line; with no marker, before the
@@ -28,7 +28,8 @@
 #   missing or not a regular file, or over 1 MiB; the file changed between its read and the mv.
 # Output: the WROTE line, ids, keys, hashes, fixed words and the path that passed the path rule; never a
 # byte of the draft, the ticket or either docs file.
-# Tests only, with ASDLC_TEST_FIXTURE_CHECK=1 (ignored otherwise):
+# Tests only, through asdlc_test_seam (lib.sh), the one gate: they act only with ASDLC_TEST_FIXTURE_CHECK=1
+# and a value of exactly 1 (ignored otherwise):
 #   ASDLC_TRAP_WRITE_TEST_SWAP=1  rewrites draft.md's Rule line just after the copy is taken
 #   ASDLC_TRAP_WRITE_TEST_RACE=1  appends a line to the known-traps file just before the re-check
 # Exit codes:
@@ -43,7 +44,7 @@ set -euo pipefail
 export LC_ALL=C
 _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$_sd/lib.sh"
-. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"     # the path rule, hashes, record, since-gather, draft check, parsers, insert point
+. "$ASDLC_SHARED_SCRIPTS/learn-draft-lib.sh"  # the path rule, hashes, record, since-gather, draft check, parsers, insert point (and learn-lib.sh)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_test_modes "trap-write.sh"
@@ -53,7 +54,6 @@ usage() { echo "usage: trap-write.sh <BUG> <draft sha256> <record sha256>" >&2; 
 die() { local c="$1"; shift; echo "trap-write.sh: $*" >&2; exit "$c"; }
 refuse() { die 2 "refusing: $*; nothing was written"; }
 die2() { refuse "$*"; }                                   # asdlc_plain_walk's die function
-test_hook() { [ "${ASDLC_TEST_FIXTURE_CHECK:-}" = 1 ] && [ "${1:-}" = 1 ]; }
 
 [ $# -eq 3 ] || usage
 BUG="$1"
@@ -103,7 +103,7 @@ DRAFT="$DIR/draft.md"
 asdlc_plain_file "$DRAFT" || refuse "no draft (a regular file) at $DRAFT"
 COPY="$WORK/draft"
 cat < "$DRAFT" > "$COPY" || die 1 "could not read the draft"
-if test_hook "${ASDLC_TRAP_WRITE_TEST_SWAP:-}"; then
+if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_SWAP flag)" ]; then
   awk 'NR == 5 { $0 = "Rule: swapped after the copy was taken" } 1' "$DRAFT" > "$WORK/swap" && cat "$WORK/swap" > "$DRAFT"
 fi
 [ "$(learn_hash "$COPY")" = "sha256:$DH" ] || refuse "the draft is not the one shown (its hash differs): run prepare again and confirm the new draft"
@@ -121,7 +121,7 @@ H0="$(learn_hash "$SNAP")" || die 1 "could not hash the known-traps file"
 dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
 [ -z "$dup" ] || refuse "an entry for $BUG exists already ($dup); one entry per bug"
 
-# Where the entry goes, by learn-lib.sh's own reading of the file (its fences and its marker).
+# Where the entry goes, by learn-draft-lib.sh's own reading of the file (its fences and its marker).
 where="$(learn_trap_insert_point "$SNAP")" || die 1 "could not read the known-traps file"
 [[ $where =~ ^([0-9]+)\ ([01])\ ([01])$ ]] || die 1 "could not find where the entry goes"
 KEEP="${BASH_REMATCH[1]}"; PRE="${BASH_REMATCH[2]}"; POST="${BASH_REMATCH[3]}"
@@ -142,7 +142,7 @@ NEW="$(mktemp "$KD/.known-traps.XXXXXX")" || die 1 "could not write in $KD"
 mode="$(stat -c %a "$KNOWN_TRAPS_PATH" 2>/dev/null || stat -f %Lp "$KNOWN_TRAPS_PATH" 2>/dev/null)" || mode=""
 if [[ $mode =~ ^[0-7]{3,4}$ ]]; then chmod "$mode" "$NEW" || die 1 "could not set the new file's mode"; fi
 
-if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
+if [ -n "$(asdlc_test_seam ASDLC_TRAP_WRITE_TEST_RACE flag)" ]; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD" && asdlc_plain_file "$KNOWN_TRAPS_PATH" &&
   [ "$(learn_hash "$KNOWN_TRAPS_PATH")" = "$H0" ] || refuse "the known-traps file changed while the entry was being written"
 mv -f "$NEW" "$KNOWN_TRAPS_PATH" || die 1 "could not replace the known-traps file"

@@ -19,6 +19,7 @@ def unesc: split("\\[") | join("[") | split("\\]") | join("]");
 def leads($m): sub("^\\s+"; "") | unesc | (($m | test("\\S")) and startswith($m));
 def ispipe: (.body | text | leads($m));
 def num: tostring | if test("\\A[0-9]+\\z") then . else error("bad id") end;
+# literal copy of ASDLC_KEY_RE (scripts/key-lib.sh): this text is joined into several programs, so it takes no --arg
 def key: if type == "string" and test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z") then . else error("bad key") end;
 def norm: text | split("\r\n") | join("\n") | split("\r") | join("\n") | split("\n")
   | map(sub("[ \t]+\\z"; ""))
