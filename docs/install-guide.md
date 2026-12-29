@@ -230,7 +230,7 @@ In the repo, start `claude` from the shell where you saved the tokens. Paste eac
 3. Reload plugins: `/reload-plugins`
 4. Set up the project: `/asdlc:jira-setup`
 
-`jira-setup` writes `.asdlc/jira.conf` and asks for each value it can't fill. It then creates `docs/access-rules.md` and `docs/known-traps.md`, makes one Jira and one Bitbucket test call, and checks that every status exists on the board. Have these answers ready:
+`jira-setup` writes `.asdlc/jira.conf` and asks for each value it can't fill. It then creates `docs/access-rules.md` and `docs/known-traps.md` (empty templates: you fill in the entries, and from 1.23.0 the planner cites the ones a ticket touches), makes one Jira and one Bitbucket test call, and checks that every status exists on the board. Have these answers ready:
 
 | Prompt | What to enter |
 |---|---|

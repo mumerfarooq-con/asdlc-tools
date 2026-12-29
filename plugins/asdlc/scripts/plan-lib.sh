@@ -15,6 +15,7 @@ MARKER_RE='^<!-- (asdlc|jira-run:approval)[ \t]*$'
 PROGRESS='<!-- asdlc:progress -->'
 _pld="${BASH_SOURCE[0]%/*}"; [ "$_pld" != "${BASH_SOURCE[0]}" ] || _pld=.   # dirname without a process
 . "$_pld/fp-sources.sh"   # FP_SOURCES, fp_source_ok
+. "$_pld/learn-lib.sh"   # the access-rules and known-traps parsers and the match (validate's W1-W4)
 
 die() { echo "$2" >&2; exit "$1"; }
 
@@ -345,7 +346,7 @@ plan_topics_value() {
 }
 
 # The one section walk (headings, HTML comments, blank lines, table rows with the "\|" cell split, hint
-# lines), shared by validate_part, slices_part and msw_items. WALK_AWK is awk source to prepend after
+# lines), shared by validate_part, slices_part, msw_items and plan_section_lines. WALK_AWK is awk source to prepend after
 # ISHINT_AWK (awk "$ISHINT_AWK$WALK_AWK"'...'); a program calls walk($0) for EVERY line, in order, and acts on
 # the kind it returns:
 #   comment   inside or opening an HTML comment (never a heading or content)
@@ -658,6 +659,163 @@ plan_ticket_examples() {
   printf '%s\n' "${out#EXAMPLES }"
 }
 
+# ---- validate warnings W1-W4: the access-rules and known-traps files (warn only, never INVALID) ----
+# plan_section_lines <section, lower-case>: the text lines of that "## " section of the approved part on
+# stdin (HTML comments, hint lines and blank lines left out). The one section walk (WALK_AWK).
+plan_section_lines() {
+  awk -v want="$1" "$ISHINT_AWK$WALK_AWK"'
+    { k = walk($0); if (k == "heading") { cur = W_SEC; next }
+      if (cur == want && (k == "text" || k == "trow" || k == "thead")) print $0 }'
+}
+
+# learn__cited <needle> word|text: the text on stdin holds the needle, case-insensitive (status 0 or 1).
+# word: the needle is no part of a longer name (T-0031 does not satisfy T-003); text: a plain substring.
+learn__cited() {
+  N="$1" M="$2" awk '
+    BEGIN { n = tolower(ENVIRON["N"]); w = (ENVIRON["M"] == "word"); L = length(n) }
+    { h = tolower($0); pos = 1
+      while (L > 0 && (i = index(substr(h, pos), n)) > 0) {
+        s = pos + i - 1
+        b = (s > 1) ? substr(h, s - 1, 1) : ""; a = substr(h, s + L, 1)
+        if (!w || (b !~ /[a-z0-9_-]/ && a !~ /[a-z0-9_-]/)) { found = 1; exit }
+        pos = s + 1
+      } }
+    END { exit !found }'
+}
+
+# learn__header_value <impact.md> <key>: the value of the header line "<key>: <value>" (the lines above
+# and including "Sensitive topics:", never the hit lines below); empty when there is no such line.
+learn__header_value() {
+  LC_ALL=C awk -v key="$2" '
+    { if (index($0, key ": ") == 1) { print substr($0, length(key) + 3); exit }
+      if (index($0, "Sensitive topics: ") == 1) exit }' "$1"
+}
+
+# learn__words <text>: the words of letters (2 to 40) in a comma or "|" separated list, lower-cased,
+# as a comma list. "none" and anything else are dropped.
+learn__words() {
+  printf '%s\n' "${1%% | *}" | LC_ALL=C tr 'A-Z,' 'a-z\n' | LC_ALL=C awk '
+    { gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 ~ /^[a-z][a-z]+$/ && length($0) <= 40 && $0 != "none" && !($0 in seen)) {
+        seen[$0] = 1; printf "%s%s", (c++ ? "," : ""), $0 } } END { print "" }'
+}
+
+# learn_warnings <ID>: warnings on stderr, always status 0. It runs only for a plan whose impact.md has
+# the "Known traps matched:" header line (a scan from 1.23.0 on), so earlier plans stay quiet. It does not
+# use the display lines: it recomputes the match over plans/<ID>/terms.txt and the current docs
+# (learn_match). The plan is in $plan; run from the main checkout. Nothing of the plan or the docs but
+# ids, headings of the docs files and the one access topic word reaches stderr.
+#   W1 a known trap matches the terms and its id is not in Context used
+#   W2 an access-rules entry matches the terms and its heading is not in Context used
+#   W3 the plan's Topics names an access topic, no access-rules heading is cited in Context used, and no
+#      open question says "access rules missing for"
+#   W4 a task names a file where an entry's access check lives, and no task names the access-rules file
+learn_warnings() {
+  local id="$1" imp="plans/$1/impact.md" terms="plans/$1/terms.txt" top conf apath tpath
+  local sens acct approved ctx oq changes cut=0 hit w tmp hits pairs rc
+  [ -f "$imp" ] && [ ! -L "$imp" ] && [ -f "$terms" ] && [ ! -L "$terms" ] || return 0
+  [ -n "$(learn__header_value "$imp" "Known traps matched")" ] || return 0
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top="$PWD"
+  conf="$( ( ASDLC_CONF_OPTIONAL=1; . "$_pld/../jira/scripts/lib.sh"; asdlc_load_conf
+             printf '%s\n%s\n' "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" ) 2>/dev/null )" || cut=1
+  if [ "$cut" -eq 0 ]; then
+    apath="${conf%%$'\n'*}"; tpath="${conf#*$'\n'}"
+    learn_path_ok "$apath" "$top" || apath=""
+    learn_path_ok "$tpath" "$top" || tpath=""
+  fi
+  sens="$(learn__words "$(learn__header_value "$imp" "Sensitive topics")")"
+  acct="$(learn__words "$(learn__header_value "$imp" "Access topics")")"
+  approved="$(body_of "$plan" | approved_part)" || approved=""
+  ctx="$(printf '%s\n' "$approved" | plan_section_lines "context used")"
+  oq="$(printf '%s\n' "$approved" | plan_section_lines "open questions")"
+  changes="$(printf '%s\n' "$approved" | plan_section_lines "changes")"
+  if [ "$cut" -eq 0 ] && [ -n "$tpath" ]; then       # W1
+    hits="$(learn_match "$terms" "$sens" "$top/$tpath" traps all)" || cut=1
+    if [ "$cut" -eq 0 ]; then
+      while IFS= read -r hit; do
+        w="${hit%%$'\t'*}"; [ -n "$w" ] || continue
+        printf '%s\n' "$ctx" | learn__cited "$w" word ||
+          echo "warn: Context used: known trap $w matches this change's terms but is not cited" >&2
+      done <<EOT
+$hits
+EOT
+    fi
+  fi
+  if [ "$cut" -eq 0 ] && [ -n "$apath" ]; then       # W2
+    hits="$(learn_match "$terms" "$sens" "$top/$apath" access all)" || cut=1
+    if [ "$cut" -eq 0 ]; then
+      while IFS= read -r hit; do
+        w="${hit%%$'\t'*}"; [ -n "$w" ] || continue
+        printf '%s\n' "$ctx" | learn__cited "$w" text ||
+          echo "warn: Context used: access-rules entry \"$w\" matches this change's terms but is not cited" >&2
+      done <<EOT
+$hits
+EOT
+    fi
+  fi
+  if [ "$cut" -eq 0 ] && [ -n "$acct" ]; then        # W3
+    tmp="$(mktemp "${TMPDIR:-/tmp}/learn-topics.XXXXXX")" || tmp=""
+    if [ -n "$tmp" ]; then
+      plan_topics_value <<EOT | head -n 1 | head -c 4096 > "$tmp"
+$approved
+EOT
+      if [ -s "$tmp" ]; then
+        rc=0; hit="$("$LEARN_CORE" --topic-hits "$acct" "$tmp" 2>/dev/null)" || rc=$?
+        [ "$rc" -eq 0 ] || cut=1
+      else
+        hit=""
+      fi
+      rm -f "$tmp"
+    else
+      cut=1; hit=""
+    fi
+    if [ -n "$hit" ]; then
+      w="${hit#*$'\t'}"; w="${w%%$'\n'*}"
+      hits=0
+      if [ -n "$apath" ]; then
+        while IFS= read -r pairs; do
+          [ -n "$pairs" ] || continue
+          printf '%s\n' "$ctx" | learn__cited "${pairs%%$'\t'*}" text && { hits=1; break; }
+        done <<EOT
+$(learn_access "$top/$apath")
+EOT
+      fi
+      if [ "$hits" -eq 0 ] && ! printf '%s\n' "$oq" | learn__cited "$LEARN_ASK_MISSING" text; then
+        echo "warn: Risk names the access topic \"$w\" but no access-rules entry is cited and no open question says \"$LEARN_ASK_MISSING <thing>\"" >&2
+      fi
+    fi
+  fi
+  if [ "$cut" -eq 0 ] && [ -n "$apath" ]; then      # W4
+    pairs="$(learn_access "$top/$apath")"
+    hits="$(printf '%s\n' "$changes" | PAIRS="$pairs" APATH="$apath" LC_ALL=C awk '
+      BEGIN { np = split(ENVIRON["PAIRS"], P, "\n"); ap = ENVIRON["APATH"]; task = 0 }
+      { s = $0
+        if (s ~ /^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+[0-9]/) { t = s; sub(/^###[ \t]+[Tt][Aa][Ss][Kk][ \t]+/, "", t); match(t, /^[0-9]+/); task = substr(t, 1, RLENGTH) + 0; next }
+        # Only the files a task changes count: its "Files:" line, not a path named in passing ("x.py has no diff").
+        if (s !~ /^[ \t]*([-*+][ \t]*)?(\*\*)?[Ff][Ii][Ll][Ee][Ss](\*\*)?[ \t]*:/) next
+        gsub(/[^A-Za-z0-9._\/-]/, " ", s); nt = split(s, T, " ")
+        for (i = 1; i <= nt; i++) {
+          sub(/[.,;:)]+$/, "", T[i]); if (T[i] == "") continue
+          if (T[i] == ap) upd = 1
+          if (task == 0) continue
+          for (j = 1; j <= np; j++) {
+            nf = split(P[j], F, "\t"); head = F[1]; nc = split(F[nf], C, ",")
+            for (c = 1; c <= nc; c++) if (C[c] == T[i] && !((task SUBSEP j) in seen)) {
+              seen[task SUBSEP j] = 1; out[++no] = task "\t" head "\t" T[i] } } } }
+      END { if (!upd) for (k = 1; k <= no; k++) print out[k] }')" || cut=1
+    if [ "$cut" -eq 0 ]; then
+      while IFS= read -r hit; do
+        [ -n "$hit" ] || continue
+        w="${hit#*$'\t'}"
+        echo "warn: Changes: Task ${hit%%$'\t'*} changes ${w#*$'\t'}, where the access check for \"${w%%$'\t'*}\" lives, and no task updates $apath" >&2
+      done <<EOT
+$hits
+EOT
+    fi
+  fi
+  [ "$cut" -eq 0 ] || echo "warn: the access-rules and known-traps match could not run" >&2
+  return 0
+}
+
 # VALID (0) or INVALID (20) on stdout; the problems go to stderr. Checks only the approved part.
 do_validate() {
   local id="" has=0 rc=0
@@ -673,6 +831,8 @@ do_validate() {
     m_ex="$(body_of "$plan" | approved_part | msw_items | grep -c '^EX-' || true)"
     if [ "$m_ex" -lt "$n_ex" ]; then echo "warn: Tests: the ticket lists $n_ex examples, the plan has $m_ex Example: lines" >&2; fi
   fi
+  # Warnings only: an ignored known trap or access-rules entry, a missing access question (learn_warnings).
+  if [ "$has" -eq 1 ]; then learn_warnings "$id" || true; fi
   if [ "$rc" -eq 0 ]; then echo VALID; return 0; fi
   echo INVALID; return 20
 }

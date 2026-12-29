@@ -496,8 +496,11 @@ asdlc_split_csv() { printf '%s' "$1" | tr ',' '\n' | while IFS= read -r i || [ -
 # The merged topic list on one line: the built-in words, then SENSITIVE_TOPICS in config order, lower-cased,
 # de-duplicated. A word must be 2 to 40 letters; each bad project word gets one stderr line and is left out
 # (status 2, the good words still printed). More than 100 words: the first 100 printed, status 2.
+# "asdlc_topics project" prints only the project's words (the list without the built-in ones); the
+# warnings and the status are the same.
 asdlc_topics() {
-  local LC_ALL=C out="" seen="," w lw rc=0 n=0 shown raw lowered nl=$'\n'
+  local LC_ALL=C out="" seen="," w lw rc=0 n=0 shown raw lowered nl=$'\n' only=""
+  [ "${1:-}" != "project" ] || only=1
   # One list for the built-in words and the project's, split on commas; one tr lowers all of it
   # (it keeps the line structure, so the words and their lower-case forms pair up line by line).
   raw="${ASDLC_TOPICS_BUILTIN}${nl}${SENSITIVE_TOPICS:-}"; raw="${raw//,/$nl}"
@@ -512,7 +515,9 @@ asdlc_topics() {
     fi
     case "$seen" in *",$lw,"*) continue ;; esac
     if [ "$n" -ge 100 ]; then echo "SENSITIVE_TOPICS: more than 100 words, the rest are ignored" >&2; rc=2; break; fi
-    seen="$seen$lw,"; n=$((n + 1)); out="$out${out:+,}$lw"
+    seen="$seen$lw,"; n=$((n + 1))
+    if [ -n "$only" ]; then case ",$ASDLC_TOPICS_BUILTIN," in *",$lw,"*) continue ;; esac; fi
+    out="$out${out:+,}$lw"
   done 3<<<"$raw" 4<<<"$lowered"
   printf '%s\n' "$out"
   return "$rc"

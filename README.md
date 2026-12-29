@@ -163,6 +163,8 @@ Each approved ticket gets its own `feature/<KEY>-<slug>` branch, a Bitbucket PR 
 
 Since 1.18.0 each ticket is also checked against a bug or feature template (`jira-setup.sh templates` copies them to `.asdlc/ticket-templates/` for your team's wording). In the default `warn` mode the ticket is planned and each gap becomes an open question; `strict` (since 1.20.0) plans nothing for an incomplete ticket: it posts one questions comment (you confirm it) and moves the ticket to Needs info, and a human answer in a comment brings it back; turn it on only after a Jira admin adds the status and `jira-setup.sh check` has confirmed it with a Jira login. Since 1.19.0 a ticket blocked by an unfinished one gets a stub instead of a plan and is re-checked on every run. See [The ticket check](plugins/asdlc/jira/README.md#the-ticket-check).
 
+Since 1.23.0 the planner also reads two per-project files, `docs/access-rules.md` (what grants access to what) and `docs/known-traps.md` (bugs that looked safe); you fill them, and the plan must cite the entries that apply. See [Access rules and known traps](plugins/asdlc/jira/README.md#access-rules-and-known-traps-since-1230).
+
 #### Parallel builds
 
 Since 1.15.0 two or more sessions can build different approved plans at once. Open a second Claude Code session in the same main checkout and run `/asdlc:jira-run` in each (or `--key PROJ-142` to pick the plan). Each session claims the next plan nobody else holds.

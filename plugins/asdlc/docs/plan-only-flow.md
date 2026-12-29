@@ -38,7 +38,7 @@ in step 5; every other change to it is the planner's.
    - If it replies `RESCAN`, run `${CLAUDE_PLUGIN_ROOT}/scripts/impact-scan.sh <ID>` again (pass 2,
      no `--reset`); if it exits non-zero, report its message and STOP. Otherwise invoke step `plan` once more. A second `RESCAN` is not allowed: report it and STOP.
 5. Invoke `plan-critic` (`run_in_background: false`) with only these paths: the plan, the PRD (`context.md` for a Jira ticket),
-   `./plans/<ID>/impact.md`, the access-rules and known-traps paths from impact.md's header, and
+   `./plans/<ID>/impact.md`, the access-rules and known-traps paths from impact.md's header (leave out one marked `(refused)`), and
    `./plans/<ID>/changes.md` on a re-plan that has one. Pass nothing else, and never the
    planner's notes. Insert its rows, unchanged, into the plan's "Critic notes" table with Edit
    (replace the placeholder row if the table has one). Do not touch any other line. Neither caller

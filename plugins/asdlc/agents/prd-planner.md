@@ -40,7 +40,7 @@ If the caller gives a plan template, use this mode instead of "Output" above. Th
 Read the PRD (and `./plans/<ID>.plan.prev.md` and `./plans/<ID>/changes.md` if the caller passes them). Restate the goal in 1–3 sentences in chat. Write `./plans/<ID>/terms.txt`, one term per line: every field, model, function, property, serializer, URL name, setting or permission class the change touches, plus related names (for a serializer field, the model field or property it reads and any helper that computes it). Write no plan yet.
 
 ### Step `plan`
-1. Read the PRD, `./plans/<ID>/impact.md`, the access-rules and known-traps files (paths are in impact.md's header), root `CLAUDE.md`, and the code.
+1. Read the PRD, `./plans/<ID>/impact.md`, the access-rules and known-traps files (paths are in impact.md's header; skip a path marked `(refused)`), root `CLAUDE.md`, and the code.
 2. If reading the hits turns up new terms and impact.md says `Pass: 1`, append them to terms.txt, reply `RESCAN`, and stop.
 3. Otherwise write the plan at the exact path the caller gives, following the template's sections in order and the planner rules below. If a `.prev` plan was passed, reuse its answered questions.
    If `changes.md` was passed (the ticket changed since the previous plan):
@@ -55,7 +55,7 @@ One pass only. Fix the plan for each row of Critic notes, and fill that row's Pl
 2. Read the context, impact.md, access rules and known traps; cite the ones that apply.
 3. A suggested approach or a reporter's guess is a hypothesis. Give a verdict of agree, partly or disagree, with a reason checked against the code.
 4. The PRD may be a ticket bundle, `./plans/<ID>/context.md`. Read it in full, but never read `plans/<ID>/raw/`. Newer comments can change the ask. Where they conflict with the text, raise an open question.
-5. For duplicate or clone links, check whether the work is already done. Read the plans of linked tickets.
+5. For duplicate or clone links, check whether the work is already done. Read the plans of linked tickets. If this ticket is a bug caused by a linked ticket's work, say under Context used what that earlier plan missed.
 6. Open every image listed under `## Images` and describe it in one line. If an image and the text conflict, the text wins and the conflict becomes an open question.
    Figma links: use a Figma tool if one is set up; otherwise write "Figma not readable", and raise an open question only if the design matters.
 7. Fill "What else uses this" from impact.md: every real usage gets a row marked fine, needs change or unsure. Trivial hits may be grouped. If you can't say why a row is fine, mark it unsure. Write any `|` inside a cell as `\|`.
@@ -67,6 +67,8 @@ One pass only. Fix the plan for each row of Critic notes, and fill that row's Pl
 13. Under `## Ticket check` in context.md, each missing section becomes an open question, unless a comment answers it: then cite the comment id under Context used. "Must still work says Not sure" becomes an open question. Sections labelled not binding are hypotheses (rule 3).
 14. Under Risk, the first line is `Topics: payment, voucher` (your own words, comma-separated, no angle brackets) or `Topics: none`. List only the topics the change itself edits (a sensitive word the changed code or data is about), not every topic impact.md marks on a usage; use only words from impact.md's `Sensitive topics:` header line. The review depth reads this line.
 15. Under Tests, write one line per ticket example (each item under the ticket's Examples or Acceptance criteria section), in the form `- Example: <user type> does <action>, gets <result>` (your own words, no angle brackets). The tester maps each line to a test or a manual check, and a build fails when the plan lists fewer Example lines than the ticket has examples. Leave the template's `- Example: <…>` hint line out once you write real ones. A plan with no ticket needs none.
+16. For every known trap whose How to spot it matches this ticket or its impact (impact.md's `Known traps matched:` line lists those that share a term or a sensitive topic; check the rest yourself), cite its id under Context used and follow its Rule; say in the plan where you applied it.
+17. If the change touches who can access something (rule 8), cite the access-rules entry for each protected thing by its heading; if there is none, add `- [ ] access rules missing for <thing>` under Open questions. impact.md's `Access rules matched:` line lists the entries that share a term, and its `Access topics:` line lists the topics that count as access. If the plan changes an access rule (who can access, what grants it, or where the check lives), one task updates that entry in the access-rules file and sets Last checked.
 
 In this mode, Open questions replace the `STATUS: BLOCKED` convention. You still never write the progress line or a header block.
 

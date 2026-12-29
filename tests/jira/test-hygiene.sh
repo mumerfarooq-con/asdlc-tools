@@ -11,6 +11,11 @@ words="develop"
 [ -n "${ASDLC_HYGIENE_WORDS:-}" ] && words="$words|$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')"
 hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)"   # the shipped ticket templates are checked too
 assert_eq "$hits" "" "project-specific words"
+# tests/ too, for the local words only (the built-in "develop" is a plain word in tests)
+if [ -n "${ASDLC_HYGIENE_WORDS:-}" ]; then
+  hits="$(grep -rnIiwE "$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')" "$ROOT/tests" || true)"
+  assert_eq "$hits" "" "project-specific words in tests/"
+fi
 hits="$( { grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P" --exclude-dir=templates; grep -rnIE '[a-z0-9-]+\.atlassian\.net' "$P/jira/templates/tickets"; } | grep -vE 'your-team|example' || true)"
 assert_eq "$hits" "" "real Jira site URLs"
 
@@ -20,7 +25,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/learn-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1970,10 +1975,11 @@ ident_hits() {  # <csv of words> <dir>...  -> "file:line" per hit
 }
 
 t "the word check also catches a word inside a name (user_<word>, <Word>Service, plurals), over both plugins and shared/ (one matcher)"
-IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared"
+IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared $ROOT/tests"
 assert_contains "$IDENT_DIRS" "$ROOT/shared" "shared/ is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/ovo" "Ovo is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/asdlc" "asdlc is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/tests" "tests/ is in the pass"
 IT="$(mktemp -d)"; SANDBOXES+=("$IT")
 printf 'let user_voucher = 1\n' > "$IT/a.txt"; printf 'new VoucherService()\n' > "$IT/b.txt"; printf 'prevoucher voucherx\n' > "$IT/c.txt"; printf 'vouchers\n' > "$IT/d.txt"
 mkdir -p "$IT/shared"; printf 'x_voucher_y\n' > "$IT/shared/f.txt"
@@ -2033,7 +2039,7 @@ t "M5 S2-1: the must-still-work scripts: one section walk, one item reader, one 
 msl="$(cat "$P/scripts/msw-lib.sh")"; plib="$(cat "$P/scripts/plan-lib.sh")"
 assert_not_contains "$(head -n1 "$P/scripts/msw-lib.sh")" "#!" "msw-lib.sh is sourced, not run"
 assert_eq "$(grep -rlF 'function walk(' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||")" "scripts/plan-lib.sh" "the section walk is defined once"
-assert_eq "$(printf '%s\n' "$plib" | grep -v '^#' | grep -c '\$WALK_AWK')" "3" "validate_part, slices_part and msw_items all use it"
+assert_eq "$(printf '%s\n' "$plib" | grep -v '^#' | grep -c '\$WALK_AWK')" "4" "validate_part, slices_part, msw_items and plan_section_lines all use it"
 assert_eq "$(printf '%s\n' "$plib" | awk '/^(validate_part|slices_part|msw_items)\(\) *\{/ {on=1} on && /incom/ {n++} /^}/ {on=0} END {print n+0}')" "0" "validate_part, slices_part and msw_items do not walk HTML comments themselves"
 assert_eq "$(grep -rlE '^msw_check\(\)|^msw_items\(\)' "$P/scripts" "$P/jira/scripts" | sed "s|^$P/||" | LC_ALL=C sort | tr '\n' ' ')" "scripts/msw-lib.sh scripts/plan-lib.sh " "the check is in msw-lib.sh and the item reader in plan-lib.sh, once each"
 assert_contains "$(cat "$P/scripts/must-still-work.sh")" '. "$HERE/msw-lib.sh"' "must-still-work.sh sources the library"

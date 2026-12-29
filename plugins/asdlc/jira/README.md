@@ -28,7 +28,9 @@ Run `/asdlc:jira-setup` from the repo's main checkout (not a git worktree). Comm
   configured status exists in the project's workflow. With no Jira token (MCP only) the token
   checks and the REST calls become warnings that list what you lose, and the Jira connector is
   checked instead (the tool is present, you are signed in, the project returns tickets);
-- creates `docs/access-rules.md` and `docs/known-traps.md` from templates if missing.
+- creates `docs/access-rules.md` and `docs/known-traps.md` from templates if missing. A path the config gives for either
+  that is not a plain relative `.md` path (no `..`, no symbolic link, not under `.git`, `plans`, `.claude` and the like) is
+  refused with a `FAIL`, and nothing is written; `check` also counts each file's entries and warns about a missing field. See [Access rules and known traps](#access-rules-and-known-traps-since-1230).
 
 Tokens never go in the config. The Jira token is optional when the Atlassian MCP connector is
 connected (see [Transport](#transport)); the Bitbucket token is needed unless you use a Bitbucket
@@ -150,6 +152,48 @@ key and cert files such as `*.pem` and `*.key`, SSH keys, `.netrc`, `.npmrc`, `.
 searched, in any root and whatever `IMPACT_EXCLUDE` says, because hit lines are copied into
 impact.md. If a search itself fails, the scan stops with exit 2 and writes no impact.md. It allows
 two passes per plan; `--reset` starts over for a re-plan.
+
+The header of impact.md also tells the planner which entries of the two per-project files apply (1.23.0):
+- `Access rules: <path> (present|missing|refused) | Known traps: <path> (...)`: a path the path rule refuses
+  (see `learn-lib.sh`) is shown as `(refused)` and never read, and the default is not used in its place.
+- `Known traps matched: T-003 (badge_level), T-001 (topic badge)` and `Access rules matched: HD downloads (badge_level); ...`:
+  the entries that share a term with the change (`(<term>)`, the term meets an identifier made of its parts)
+  or a sensitive topic that both the entry and a term name (`(topic <word>)`). The matcher is the same one that
+  marks topic words in hits. At most 20 are listed, then `(+<n> more)`; a heading is shown without `;` and `|`
+  and cut to 80 bytes. With nothing to list the value is `none`, `(file missing)`, `(path refused)` or
+  `(could not be read)` (the match failed); none of these stops the scan.
+- `Access topics: access, permission, <SENSITIVE_TOPICS words>`: the topics that count as access.
+
+## Access rules and known traps (since 1.23.0)
+
+Two per-project files hold what the code cannot say. Both are plain Markdown, committed, and made from templates by `jira-setup.sh docs`.
+
+- `docs/access-rules.md` (`ACCESS_RULES_PATH`): one entry per protected thing. Fields: who can access it, what grants it, where the check lives (`file:function`), what the screen shows it as, and when it was last checked. A change made for display should not quietly change who gets in.
+- `docs/known-traps.md` (`KNOWN_TRAPS_PATH`): one entry per escaped bug or near miss, newest first, ids never reused (`## T-003 | 2026-01-15 | PROJ-7 (caused by PROJ-3)`). Fields: Trap, How to spot it, Rule, Test.
+
+A human fills and confirms every entry. An agent may draft one, but nothing is written without a human. Both files ship empty: filling them is your job, and the first entry is worth more than a perfect file. Entries are the `## ` headings after the marker line in the template, outside code fences.
+
+### What the planner and critic do
+- The scan matches the change's terms against the entries (see *Impact scan*, the three header lines). A term meets an entry when the entry names it as an identifier made of the term's parts (`badge_level` matches `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`), or when a sensitive topic (your `SENSITIVE_TOPICS` words and the built-in ones) is named by both the entry and a term. A term that more than 2 entries name counts for none of them: a core model name such as `Course` says nothing about which entry the change touches. On the access rules the topics `access` and `permission` do not count either, because every entry is about them. Only the entry's `Trap:` and `How to spot it:` values (traps), or its heading and the `What grants it:`, `Where the check lives:` and `Also shown on screen as:` values (access rules), are matched, never the field names or the `Rule:`.
+- The planner cites each known trap that applies by id, and follows its Rule. For a change that touches who can access something it cites the access-rules entry by heading. With no entry, it adds the open question `access rules missing for <thing>`. A plan that changes an access rule has a task that updates the entry.
+- The plan critic checks both (a missing citation is a should-fix).
+
+### The validate warnings
+`/asdlc:plan validate <ID>` prints four warnings. They never make a plan INVALID.
+- **Known trap not cited:** a trap matches the terms in `plans/<ID>/terms.txt` and its id is not in Context used. The id must stand alone (`T-0031` does not cite `T-003`).
+- **Access-rules entry not cited:** an entry matches and its heading is not in Context used.
+- **No access question:** the plan's Topics names one of impact.md's `Access topics:`, Context used cites no heading of the access-rules file, and no open question says `access rules missing for <thing>`. An empty access-rules file still warns.
+- **Check file changed, rules file not:** a task's `Files:` line names a file where an entry says the check lives (the whole path), and no task's `Files:` line names the access-rules file. A path named elsewhere in a task ("x.py has no diff") does not count.
+
+They run only for a plan whose impact.md has the `Known traps matched:` line, so a plan scanned before 1.23.0 stays quiet. They read only impact.md's header (down to `Sensitive topics:`), recompute the match over the current files, and print only ids, headings and the one topic word. If the match cannot run, one line says so.
+
+### The setup check
+`jira-setup.sh check` counts each file's entries (`docs/access-rules.md exists (2 entries)`) and warns about an entry with a missing or empty field, a bad heading or date, or a repeated heading or id. A file with no entries warns `no entries yet: filling it is a human task`.
+
+### The path rule
+Every script that reads or writes either file asks one function, `learn_path_ok` in `learn-lib.sh`. A path must be relative, made of letters, digits, `.`, `_`, `-` and `/`, and end in `.md`. No `..`, no `.` or empty part, no symbolic link in any part, and not under `.worktrees`, `plans`, `prds`, `.asdlc` or `.github`, with no `.git` or `.claude` part at any depth, and not named `CLAUDE.md` or `AGENTS.md` at any depth (all compared without regard to case, for case-folding file systems). The two keys must name different files. A refused value is shown `(refused)`, never read, and the default is not used in its place. `jira-setup.sh` fails on it and writes nothing.
+
+The planner prompts take the path only from impact.md's header, which is already checked. The reviewer prompts keep their own prose copy of the allowed characters: they read `.asdlc/jira.conf` at the merge base with `git show`, and a script on the working tree cannot vouch for that content. Their rule is a looser base of the script's: a reviewer may read a path the scripts refuse, never the reverse. A test keeps the two character rules equal.
 
 ## The ticket context
 Planning a Jira ticket starts with `jira-context.sh fetch <KEY>` (over MCP or REST, see
@@ -1128,6 +1172,7 @@ confirm a merge or empty the review queue.
   tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
   `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `must-still-work.sh` — `init <plan> [--all-slices] | check <plan> | files <plan>` (shared `scripts/`; the rules are in `msw-lib.sh`, sourced, which `run-state.sh stage` calls too: it refuses with exit 23 unless the check is `MSW PASS`). `init` writes `plans/<ID>/must-still-work.md`: a header comment (plan, slice, a hash of the items) and one row per item of the approved plan's Must still work section (`MSW-<n>`), plus one per `Example:` bullet of Tests (`EX-<n>`) on the last slice (`--all-slices` always), each with a hint in its Test and Result cells; it prints `ITEMS <n>: <m> must still work, <e> examples`, refuses a plan with no items or more than 50 (exit 2), and exits 10 under another session's claim. `check` prints `MSW PASS <n> items: <t> tested, <m> manual` or `MSW FAIL <k> of <n>: no test <ids>; failing <ids>; bad row <ids>; examples <m> of <x>` (both exit 0; ids and counts only): a row is tested when its Test cell is `<path>::<name>` (the file exists in the build tree, is not a symbolic link, and the name is on a definition line of it) with Result `pass`, manual when it is `manual: <steps>` with Result `manual`, failing with Result `fail`; a table whose header, rows or Item cells differ from what `init` writes is a bad row; on the last slice the plan must also list at least as many `Example:` lines as the ticket has examples. `files` prints the test paths the table names. The tree is the one the plan's build claim records, else the repository root.
+- `learn-lib.sh` — sourced library (shared `scripts/`), never run: the one path rule for `ACCESS_RULES_PATH` and `KNOWN_TRAPS_PATH` (`learn_path_ok`, `learn_paths_ok`), the entry parsers (`learn_traps`, `learn_trap_ids`, `learn_access`, `learn_count`, the two `_check` functions) and `learn_match`, which meets a ticket's terms with the entries through `impact-core.sh --topic-hits`. `jira-setup.sh`, `tree-lib.sh` and the later impact and validate steps all use it; its header is the specification.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
   `/asdlc:plan approve`, never pre-approved. The only writer of the approval hash: a plan is
   `RUNNABLE` only after it ran. Refuses invalid and STALE plans, and an approved plan whose header or
@@ -1188,7 +1233,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `jira-notify.sh --questions-adf <KEY>` | `0` prints the ADF body (the call on stderr), or `ALREADY_POSTED <id>` on stdout with no request; `1` config, `JIRA_BASE_URL` unset or refused, marker, bad key, or the request could not be written; `2` no pending questions, no session or a bad setup (never "already posted") |
 | `jira-notify.sh --watchers <KEY>` | `0` done, or "watchers skipped" with no Jira login; `1` `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; checked with or without a login), bad key, or `NOTIFY_ACCOUNT_IDS` unset |
 | `jira-people.sh [PROJECT] [filter]` | `0` listed (also when nobody matches); `1` a setup problem (no config, `JIRA_BASE_URL` unset or refused, `JIRA_EMAIL` or `JIRA_TOKEN` unset, no project key and none given), or Jira refused the call |
-| `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config; `2` in a linked git worktree, or unknown subcommand |
+| `jira-setup.sh init [--force]` / `docs` | `0` done (init leaves an existing config unless `--force`); `1` no subcommand, or (docs) no config, or a docs path the path rule refuses; `2` in a linked git worktree, or unknown subcommand |
 | `jira-setup.sh check` | `0` all checks passed (warnings allowed); `1` at least one `FAIL` line, or no config; `2` in a linked git worktree |
 | `jira-sprints.sh [PROJECT]` | `0` listed; `1` a setup problem (as `jira-people.sh`), no board found, or no sprint list (not a Scrum board, or the call failed) |
 | `jira-transition.sh <KEY> <status>` (REST) | `0` moved, or already in that status; `1` error (config, bad key or status alias, Jira refused the call), or no transition to that status (lists the ones available); `3` NOT MOVED: the status read back is not the target |
