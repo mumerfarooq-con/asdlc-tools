@@ -67,6 +67,16 @@ assert_contains "$code" "sed -n '2,6p' \"\$COPY\"" "the inserted lines are the c
 a="$(lnum 'cat < "$DRAFT" > "$COPY"')"; b="$(lnum 'ASDLC_TRAP_WRITE_TEST_SWAP')"; c="$(lnum 'learn_hash "$COPY"')"
 [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && ok || nok "copy ($a) < swap hook ($b) < hash ($c)"
 
+t "one copy of the record: read once, then hashed, read and compared from the copy"
+assert_eq "$(printf '%s\n' "$code" | grep -c '"$RECORD"' || true)" "2" "the record path: the plain-file check and the one read"
+assert_eq "$(printf '%s\n' "$code" | grep -c 'cat < "$RECORD" > "$REC"' || true)" "1" "the one read"
+assert_contains "$code" 'REC="$WORK/record"' "REC is the copy in the temp directory"
+a="$(lnum 'cat < "$RECORD" > "$REC"')"
+for s in '[ "$(learn_hash "$REC")" = "sha256:$RH" ]' 'learn_record_read "$REC"' 'learn_since_gather "$REC"' 'learn_draft_check "$COPY" "$REC"'; do
+  n="$(lnum "$s")"; [ -n "$n" ] && [ "$a" -lt "$n" ] && ok || nok "after the one read: $s"
+done
+[ "$(lnum 'WORK="$(mktemp -d')" -lt "$a" ] && ok || nok "the temp directory is made before the record is read"
+
 t "the checks come before the write, and the file is checked again just before the mv"
 for s in 'learn_paths_ok "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$PWD"' '[ "$(learn_hash "$REC")" = "sha256:$RH" ]' \
          'learn_since_gather "$REC" "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$PWD"' '[ "$H0" = "$LR_TRAPS_HASH" ]' \
@@ -90,28 +100,32 @@ for f in learn_paths_ok learn_path_ok learn_hash learn_record_read learn_since_g
   assert_contains "$code" "$f " "uses $f"
 done
 assert_eq "$(printf '%s\n' "$code" | grep -cE 'LEARN_PATH_RE|LEARN_DRAFT_AWK|asdlc trap draft|A-Za-z0-9\._/-|caused by' || true)" "0" "no path regex, draft format or heading format of its own"
-assert_contains "$code" '"$LEARN_AWK$WHERE_AWK"' "where the entry goes is read with the parsers' own program"
-assert_contains "$code" 'marker="$LEARN_TRAPS_MARKER"' "and the parsers' marker"
-# WHERE_AWK's END block uses what the parsers' END sets: keep those names and the entry heading rule in step.
+assert_contains "$code" 'where="$(learn_trap_insert_point "$SNAP")"' "where the entry goes is learn-lib's insert point"
+assert_eq "$(printf '%s\n' "$code" | grep -c 'LEARN_AWK\|_AWK=' || true)" "0" "no awk program of its own over the parsers"
+ip="$(awk 'index($0, "learn_trap_insert_point() {") == 1 {on = 1} on {print} on && /^}/ {exit}' "$LIB")"
+assert_contains "$ip" '"$LEARN_AWK$LEARN_WHERE_AWK"' "the insert point is read with the parsers' own program"
+assert_contains "$ip" 'marker="$LEARN_TRAPS_MARKER"' "and the parsers' marker"
+assert_contains "$ip" 'head -c 1048576' "and their 1 MiB limit"
+# LEARN_WHERE_AWK's END block uses what the parsers' END sets: keep those names and the entry heading rule in step.
 lawk="$(sed -n "/^LEARN_AWK='/,/^}'/p" "$LIB")"
+wawk="$(sed -n "/^LEARN_WHERE_AWK='/,/^}'/p" "$LIB")"
 for s in '{ s = $0; sub(/\r$/, "", s); L[NR] = s; n = NR }' 's = L[i]; fl[i] = infence' 'if (!fl[i] && trim(L[i]) == marker) { mk = i; break }' \
          'function trim(s)' 'if (s ~ /^##([ \t]|$)/) {'; do
   assert_contains "$lawk" "$s" "the parsers still set: $s"
 done
-assert_contains "$code" 'L[i] ~ /^##([ \t]|$)/' "the same entry heading rule"
-assert_eq "$(printf '%s\n' "$lawk" | grep -cwE 'keep|pre|post|first|nl' || true)" "0" "WHERE_AWK's own names are not the parsers'"
+assert_contains "$wawk" 'L[i] ~ /^##([ \t]|$)/' "the same entry heading rule"
+assert_eq "$(printf '%s\n' "$lawk" | grep -cwE 'keep|pre|post|first|nl' || true)" "0" "LEARN_WHERE_AWK's own names are not the parsers'"
 
 t "trap-write.sh prints only fixed shapes on stdout"
 outs="$(printf '%s\n' "$code" | grep -E '(^|[^a-z_])(echo|printf|print) ' | grep -v '>&2' | grep -vF "printf '\\n'" || true)"
 want="$(cat <<'EOF_P'
 printf '%s\n' "$h"
 dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
-print keep " " pre " " post
 if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 echo "WROTE $LR_ID to $KNOWN_TRAPS_PATH"
 EOF_P
 )"
-assert_eq "$(printf '%s\n' "$outs" | sed 's/^[[:space:]]*//')" "$want" "the print statements (the hex check, the duplicate's id, where the entry goes, the race hook, the WROTE line)"
+assert_eq "$(printf '%s\n' "$outs" | sed 's/^[[:space:]]*//')" "$want" "the print statements (the hex check, the duplicate's id, the race hook, the WROTE line)"
 
 t "the README has the script line and the exit-code row"
 sl="$(grep -F -- '- `trap-write.sh` —' "$RM")"

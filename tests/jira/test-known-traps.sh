@@ -108,6 +108,17 @@ run "$KT" frob; assert_eq "$CODE" "2" "unknown subcommand"
 rm .asdlc/jira.conf
 run "$KT" next-id; assert_eq "$CODE" "1" "no config"
 
+t "--conf and --fixtures are test modes: refused outside tests, before anything is read"
+sandbox; mkdir docs
+for args in "next-id" "gather PROJ-7" "prepare PROJ-7 sha256:$(printf '%064d' 0)"; do
+  run env -u ASDLC_TEST_FIXTURE_CHECK "$KT" $args --conf .asdlc/jira.conf
+  assert_eq "$CODE/$OUT" "2/" "$args --conf"; assert_contains "$ERR" "known-traps.sh: refused: --fixtures and --conf are test modes" "$args --conf: says why"
+done
+run env -u ASDLC_TEST_FIXTURE_CHECK "$KT" next-id --fixtures "$SB"; assert_eq "$CODE/$OUT" "2/" "--fixtures"
+run env -u ASDLC_TEST_FIXTURE_CHECK ASDLC_FIXTURES="$SB" "$KT" next-id; assert_eq "$CODE/$OUT" "2/" "ASDLC_FIXTURES"
+run env -u ASDLC_TEST_FIXTURE_CHECK "$KT" next-id; assert_eq "$CODE/$OUT" "0/T-001" "no test mode: it runs"
+[ ! -e plans ] && ok || nok "a refusal wrote plans/"
+
 # ---- the badge incident ------------------------------------------------------------------------------
 t "the badge incident: gather with --fix, then the good draft prepares"
 base_repo; fix_branch
@@ -205,7 +216,7 @@ assert_contains "$OUT" "; fix diff 0 lines; no fix diff: the branch is gone or w
 base_repo; fix_branch; bug_plan done fix/PROJ-7
 git merge -q --ff-only fix/PROJ-7
 run "$KT" gather PROJ-7
-assert_contains "$OUT" "fix diff 0 lines; no fix diff:" "fast-forward: no merge commit to find"
+assert_contains "$OUT" "; fix diff 0 lines; no fix diff: the merge was not found in the last 500 commits of main; pass --fix <commit>; context fetched " "fast-forward: no merge commit to find, and the hint says so"
 base_repo; bug_plan done fix/PROJ-7
 run "$KT" gather PROJ-7
 assert_contains "$OUT" "fix diff 0 lines; no fix diff:" "the branch never existed here"
@@ -327,6 +338,31 @@ run "$KT" gather PROJ-7 --what; assert_eq "$CODE" "2" "an unknown option"
 [ ! -e plans/PROJ-7/trap ] && ok || nok "a refusal wrote trap/"
 mkdir "$TEST_TMP/nogit"; cd "$TEST_TMP/nogit"
 run "$KT" gather PROJ-7 --conf "$SB/.asdlc/jira.conf"; assert_eq "$CODE" "2" "not a git repository"
+
+t "gather and prepare refuse a missing known-traps file; gather refuses a bug that has an entry; nothing is written"
+base_repo
+mv docs/known-traps.md "$SB/kt"
+run "$KT" gather PROJ-7
+assert_eq "$CODE/$OUT" "2/" "gather: no known-traps file"
+assert_contains "$ERR" "the known-traps file (docs/known-traps.md) is missing: create it with /asdlc:jira-setup" "the jira-setup hint"
+[ ! -e plans/PROJ-7/trap ] && ok || nok "gather wrote trap/ for a missing known-traps file"
+mv "$SB/kt" docs/known-traps.md
+run "$KT" gather PROJ-7; REC="${OUT##*record }"; cp "$TFX/draft-good.md" "$DRAFT"
+mv docs/known-traps.md "$SB/kt"
+refused "prepare: no known-traps file" "is missing: create it with /asdlc:jira-setup"
+mv "$SB/kt" docs/known-traps.md
+accepted "the file back"
+cp plans/PROJ-7/trap/record "$TEST_TMP/rec"
+printf '\n## T-005 | 2026-12-20 | PROJ-7 (caused by PROJ-3)\nTrap: a\nHow to spot it: b\nRule: c\nTest: d\n' >> docs/known-traps.md
+run "$KT" gather PROJ-7
+assert_eq "$CODE/$OUT" "2/" "gather: an entry for the bug exists"
+assert_contains "$ERR" "refusing: an entry for PROJ-7 exists already (T-005); one entry per bug; nothing was written" "says which"
+cmp -s plans/PROJ-7/trap/record "$TEST_TMP/rec" && ok || nok "the record was rewritten"
+[ -f "$DRAFT" ] && ok || nok "the draft was removed"
+no_text "an entry exists"
+rm plans/PROJ-7/context.md
+run "$KT" gather PROJ-7; assert_eq "$CODE/$OUT" "2/" "refused before the no-context exit"
+run "$KT" gather PROJ-8; assert_eq "$CODE" "3" "another bug is not refused"
 
 # ---- prepare: the record and the tree ---------------------------------------------------------------------
 t "prepare: the record must be the one gather wrote"
@@ -497,6 +533,25 @@ bad_rec "a CR" '{ printf "%s\r\n", $0 }'
 bad_rec "a cause with a space" 'NR == 5 { $0 = "causes PROJ-3, PROJ-4" } 1'
 bad_rec "a path with a space" 'NR == 6 { $0 = "access-rules docs/a.md x missing" } 1'
 ln -s "$SB/r" "$SB/rs"; learn_record_read "$SB/rs" && nok "read through a symlink" || ok
+
+t "learn_draft_check: an id that is no longer the next one is refused (the second fence behind learn_since_gather)"
+sandbox; mkdir docs; cp "$TFX/docs/known-traps.md" docs/
+H="sha256:$(printf '%064d' 1)"
+learn_record_write "$SB/rec" PROJ-7 T-005 2026-12-29 PROJ-3 docs/access-rules.md missing docs/known-traps.md "$H" "$H" && ok || nok "record"
+cp "$TFX/draft-good.md" "$SB/d"
+rc=0; out="$(learn_draft_check "$SB/d" "$SB/rec" "$SB")" || rc=$?
+assert_eq "$rc/$out" "0/" "T-005 is the next id: clean"
+printf '\n## T-005 | 2026-12-28 | PROJ-8 (caused by unknown)\n' >> docs/known-traps.md
+rc=0; out="$(learn_draft_check "$SB/d" "$SB/rec" "$SB")" || rc=$?
+assert_eq "$rc/$out" "1/draft: T-005 is not the next id now (T-006)" "a T-005 added since: not the next id now"
+
+t "learn_trap_insert_point: where the block goes; nothing for a missing or linked file"
+assert_eq "$(learn_trap_insert_point "$TFX/docs/known-traps.md")" "$(m="$(grep -n 'Entries start below this line' "$TFX/docs/known-traps.md" | cut -d: -f1)"; echo "$((m + 1)) 0 1")" "after the marker and its blank line"
+printf '# Known traps\n' > "$SB/t.md"; assert_eq "$(learn_trap_insert_point "$SB/t.md")" "1 1 0" "no marker, no entry: at the end, a blank before"
+: > "$SB/e.md"; assert_eq "$(learn_trap_insert_point "$SB/e.md")" "0 0 0" "an empty file"
+ln -s "$SB/t.md" "$SB/l.md"
+assert_eq "$(learn_trap_insert_point "$SB/l.md"; echo "rc=$?")" "rc=1" "a symlink: nothing, status 1"
+assert_eq "$(learn_trap_insert_point "$SB/none.md"; echo "rc=$?")" "rc=1" "missing: nothing, status 1"
 
 t "learn_guard_path_ok: the path rule without the .md ending"
 sandbox; mkdir tests

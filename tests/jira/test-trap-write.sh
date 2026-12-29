@@ -172,8 +172,16 @@ since "a T-005 added by hand" "printf '\n## T-005 | 2026-12-29 | PROJ-8 (caused 
 t "one entry per bug: an entry for the bug already there is refused"
 base_repo
 printf '\n## T-005 | 2026-12-20 | PROJ-7 (caused by PROJ-3)\nTrap: a\nHow to spot it: b\nRule: c\nTest: d\n' >> "$TRAPS"
-ready T-006
-refused "an entry for PROJ-7 exists" "an entry for PROJ-7 exists already (T-005)" PROJ-7 "$DH" "$REC"
+run "$KT" gather PROJ-7
+assert_eq "$CODE/$OUT" "2/" "gather refuses first"; assert_contains "$ERR" "an entry for PROJ-7 exists already (T-005)" "gather says which"
+# The writer's own fence: a record gather would not write, made here, with the draft for it.
+mkdir -p plans/PROJ-7/trap
+( . "$SHARED/learn-lib.sh"
+  learn_record_write plans/PROJ-7/trap/record PROJ-7 T-006 2026-12-29 PROJ-3 docs/access-rules.md "$(learn_hash docs/access-rules.md)" \
+    "$TRAPS" "$(learn_hash "$TRAPS")" "$(learn_tree_fingerprint docs/access-rules.md "$TRAPS" "$PWD")" ) && ok || nok "the record"
+LC_ALL=C awk 'NR <= 2 { sub(/T-005/, "T-006") } 1' "$TFX/draft-good.md" > "$DRAFT"
+save
+refused "an entry for PROJ-7 exists" "an entry for PROJ-7 exists already (T-005)" PROJ-7 "sha256:$(sha "$DRAFT")" "sha256:$(sha plans/PROJ-7/trap/record)"
 
 # ---- where the entry goes ----------------------------------------------------------------------------
 t "no marker: before the first entry heading outside code fences"
@@ -244,8 +252,16 @@ assert_eq "$CODE/$OUT" "2/" "a symlinked middle directory"; assert_contains "$ER
 cmp -s "$W/realsub/known-traps.md" "$W/saved" && ok || nok "written through the linked directory"
 assert_eq "$(ls -a "$W/realsub" | grep -c '^\.known-traps\.' || true)" "0" "no temp file in the linked directory"
 TRAPS=docs/known-traps.md
-base_repo; rm "$TRAPS"; ready T-001
-run "$TW" PROJ-7 "$DH" "$REC"
+base_repo; rm "$TRAPS"
+run "$KT" gather PROJ-7
+assert_eq "$CODE/$OUT" "2/" "a missing file: gather refuses first"; assert_contains "$ERR" "create it with /asdlc:jira-setup" "with the jira-setup hint"
+# The writer's own fence: a record that says "missing" (gather no longer writes one), with the draft for it.
+mkdir -p plans/PROJ-7/trap
+( . "$SHARED/learn-lib.sh"
+  learn_record_write plans/PROJ-7/trap/record PROJ-7 T-001 2026-12-29 PROJ-3 docs/access-rules.md "$(learn_hash docs/access-rules.md)" \
+    "$TRAPS" missing "$(learn_tree_fingerprint docs/access-rules.md "$TRAPS" "$PWD")" ) && ok || nok "the record"
+LC_ALL=C awk 'NR <= 2 { sub(/T-005/, "T-001") } 1' "$TFX/draft-good.md" > "$DRAFT"
+run "$TW" PROJ-7 "sha256:$(sha "$DRAFT")" "sha256:$(sha plans/PROJ-7/trap/record)"
 assert_eq "$CODE/$OUT" "2/" "a missing file"; assert_contains "$ERR" "is missing or not a regular file" "says missing"
 [ ! -e "$TRAPS" ] && ok || nok "a missing file was created"
 base_repo; ready; mkdir -p .claude; cp "$TRAPS" .claude/known-traps.md; cp "$TRAPS" "$W/saved"

@@ -4,8 +4,9 @@
 # pre-approved" is one plain rule: no command's allowed-tools and no agent's tools may mention
 # trap-write.sh, and no pre-approved rule may cover it by prefix (tests/jira/test-hygiene.sh and
 # tests/jira/test-pins-trap-write.sh check this). /asdlc:jira-trap calls it only after the person says
-# yes, so the harness asks the human to confirm the call and shows the full hashes, which bind the
-# write to the draft they were shown and to the gather record.
+# yes; in the default permission mode the harness then asks the human to confirm the call and shows the
+# full hashes, which bind the write to the draft they were shown and to the gather record (a bypass
+# mode asks nothing, and the hashes still bind it).
 # Usage:
 #   trap-write.sh <BUG> <draft sha256> <record sha256>
 #       <draft sha256>   the hash known-traps.sh prepare printed (DRAFT T-<n> <BUG> sha256:<hex>)
@@ -13,7 +14,8 @@
 #       Each is sha256:<64 hex> or the bare 64 hex.
 #   It copies plans/<BUG>/trap/draft.md once to a temp file and does everything from that copy: the
 #   hash, the draft check (learn-lib.sh learn_draft_check, which also wants the id to be the next id
-#   now) and the insert. It writes the entry block only (the heading and its four field lines, never the
+#   now) and the insert. The gather record is copied once the same way: its hash, its values and the
+#   since-gather check all come from that copy. Where the entry goes is learn_trap_insert_point's. It writes the entry block only (the heading and its four field lines, never the
 #   guard test), newest first: after the marker line and one blank line; with no marker, before the
 #   first entry heading outside code fences; with neither, at the end. The write is atomic (a temp file
 #   in the same directory, then mv), and the file's hash is checked again just before the mv. Then:
@@ -41,7 +43,7 @@ set -euo pipefail
 export LC_ALL=C
 _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$_sd/lib.sh"
-. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"     # the path rule, hashes, record, since-gather, draft check, parsers
+. "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"     # the path rule, hashes, record, since-gather, draft check, parsers, insert point
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_test_modes "trap-write.sh"
@@ -79,11 +81,17 @@ case "$rc" in
   *) refuse "ACCESS_RULES_PATH and KNOWN_TRAPS_PATH name the same file" ;;
 esac
 
-# The record gather wrote, unchanged, for this bug.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/trap-write.XXXXXX")" || die 1 "could not make a temp directory"
+NEW=""
+trap 'rm -rf "$WORK"; [ -z "$NEW" ] || rm -f "$NEW"' EXIT
+
+# The record gather wrote, unchanged, for this bug: one copy, hashed, read and compared.
 DIR="plans/$BUG/trap"
 asdlc_plain_walk "$DIR" die2
-REC="$DIR/record"
-plain_file "$REC" || refuse "no record for $BUG: run gather first"
+RECORD="$DIR/record"
+plain_file "$RECORD" || refuse "no record for $BUG: run gather first"
+REC="$WORK/record"
+cat < "$RECORD" > "$REC" || die 1 "could not read the record"
 [ "$(learn_hash "$REC")" = "sha256:$RH" ] || refuse "the record is not the one gather wrote (its hash differs)"
 learn_record_read "$REC" && [ "$LR_BUG" = "$BUG" ] || refuse "the record is not a record for $BUG"
 
@@ -97,10 +105,6 @@ esac
 
 plain_file "$KNOWN_TRAPS_PATH" || refuse "the known-traps file ($KNOWN_TRAPS_PATH) is missing or not a regular file"
 [ "$(( $(wc -c < "$KNOWN_TRAPS_PATH") ))" -le "$KT_MAX" ] || refuse "the known-traps file is over 1 MiB"
-
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/trap-write.XXXXXX")" || die 1 "could not make a temp directory"
-NEW=""
-trap 'rm -rf "$WORK"; [ -z "$NEW" ] || rm -f "$NEW"' EXIT
 
 # One copy of the draft: what is hashed and checked is what is inserted.
 DRAFT="$DIR/draft.md"
@@ -125,25 +129,8 @@ H0="$(learn_hash "$SNAP")" || die 1 "could not hash the known-traps file"
 dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
 [ -z "$dup" ] || refuse "an entry for $BUG exists already ($dup); one entry per bug"
 
-# Where the entry goes, by learn-lib.sh's own reading of the file (its fences and its marker): this END
-# block runs after the parsers' END, which has set L[] (the lines, CR dropped), n, fl[] (in a fence or a
-# fence line) and mk (the marker's line, 0 when none). Prints "<lines kept> <blank before> <blank after>".
-WHERE_AWK='
-END {
-  keep = 0; pre = 0; post = 0; nl = n + 0
-  if (mk) {
-    if (mk < nl && trim(L[mk + 1]) == "") keep = mk + 1; else { keep = mk; pre = 1 }
-  } else {
-    first = 0
-    for (i = 1; i <= nl; i++) if (!fl[i] && L[i] ~ /^##([ \t]|$)/) { first = i; break }
-    if (first) { keep = first - 1; if (keep > 0 && trim(L[keep]) != "") pre = 1 }
-    else { keep = nl; if (nl > 0 && trim(L[nl]) != "") pre = 1 }
-  }
-  if (keep < nl) post = 1
-  print keep " " pre " " post
-}'
-where="$(head -c "$KT_MAX" "$SNAP" | tr '\0' ' ' | awk -v op=where -v kind=traps -v marker="$LEARN_TRAPS_MARKER" "$LEARN_AWK$WHERE_AWK")" ||
-  die 1 "could not read the known-traps file"
+# Where the entry goes, by learn-lib.sh's own reading of the file (its fences and its marker).
+where="$(learn_trap_insert_point "$SNAP")" || die 1 "could not read the known-traps file"
 [[ $where =~ ^([0-9]+)\ ([01])\ ([01])$ ]] || die 1 "could not find where the entry goes"
 KEEP="${BASH_REMATCH[1]}"; PRE="${BASH_REMATCH[2]}"; POST="${BASH_REMATCH[3]}"
 NL_END=1   # the kept part ends in a newline: it does unless it is the whole file and that lacks a last one

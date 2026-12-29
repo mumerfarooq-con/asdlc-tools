@@ -110,6 +110,14 @@
 #   learn_next_id <traps file>
 #       T-<n>: the largest id learn_trap_ids finds (a near miss and a hand edit count, a fenced example
 #       does not) plus 1, at least 3 digits (T-001 for a missing or empty file). Status 0.
+#   learn_trap_insert_point <traps file>
+#       where a new entry block goes, by the parsers' own reading of the file (their fences, their
+#       marker, their entry heading rule): one line "<kept> <before> <after>". The new file is the first
+#       <kept> lines, a blank line when <before> is 1, the block, a blank line when <after> is 1, then
+#       the rest. Newest first: after the marker line and one blank line (the blank is added when the
+#       marker has none after it); with no marker, before the first entry heading outside code fences;
+#       with neither, at the end. Status 1 (nothing printed) for a missing, linked or non-regular file,
+#       or when awk fails.
 #   learn_hash <file>
 #       sha256:<64 hex> of the file's bytes; "missing" when nothing is at the path. Status 1 (nothing
 #       printed) for a symbolic link, a directory or anything else that is not a regular file.
@@ -527,6 +535,30 @@ EOF_IDS
   printf 'T-%03d\n' $((max + 1))
 }
 
+# The insert point's END block runs after the parsers' END, which has set L[] (the lines, CR dropped),
+# n, fl[] (in a fence or a fence line) and mk (the marker's line, 0 when none); with op=where the
+# parsers print nothing. Its own names (keep, pre, post, first, nl) are none of the parsers'.
+LEARN_WHERE_AWK='
+END {
+  keep = 0; pre = 0; post = 0; nl = n + 0
+  if (mk) {
+    if (mk < nl && trim(L[mk + 1]) == "") keep = mk + 1; else { keep = mk; pre = 1 }
+  } else {
+    first = 0
+    for (i = 1; i <= nl; i++) if (!fl[i] && L[i] ~ /^##([ \t]|$)/) { first = i; break }
+    if (first) { keep = first - 1; if (keep > 0 && trim(L[keep]) != "") pre = 1 }
+    else { keep = nl; if (nl > 0 && trim(L[nl]) != "") pre = 1 }
+  }
+  if (keep < nl) post = 1
+  print keep " " pre " " post
+}'
+learn_trap_insert_point() {  # <traps file>
+  local f="${1-}"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  head -c 1048576 "$f" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
+    LC_ALL=C awk -v op=where -v kind=traps -v marker="$LEARN_TRAPS_MARKER" "$LEARN_AWK$LEARN_WHERE_AWK" 2>/dev/null
+}
+
 learn__sha() {  # stdin -> <64 hex>; status 1 when no tool gave one
   local LC_ALL=C o=""
   if command -v sha256sum >/dev/null 2>&1; then o="$(sha256sum 2>/dev/null)" || o=""
@@ -768,6 +800,7 @@ learn_draft_check() {  # <draft> <record> [<root>]
     if ! learn_guard_path_ok "$p" "$root"; then out="${out:+$out$nl}draft: \"Path:\" is refused by the path rule"
     elif [ -e "$root/$p" ] && [ ! -f "$root/$p" ]; then out="${out:+$out$nl}draft: \"Path:\" is not a regular file"; fi
   fi
+  # The second fence behind learn_since_gather: a known-traps file edited after gather is refused there.
   nx="$(learn_next_id "$root/$LR_TRAPS_PATH")"
   [ "$nx" = "$LR_ID" ] || out="${out:+$out$nl}draft: $LR_ID is not the next id now ($nx)"
   [ -n "$out" ] || return 0

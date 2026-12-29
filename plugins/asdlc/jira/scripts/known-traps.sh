@@ -24,26 +24,34 @@
 #       The allowed causes are the saved ticket's "caused by" links (jira-context.sh links) and --cause.
 #       With neither, "unknown" is the one allowed cause and the cause part reads "no cause link in the
 #       context fetched <date>; pass --cause <KEY> if it was linked later". With no fix diff the fix part
-#       reads "fix diff 0 lines; no fix diff: the branch is gone or was squash-merged; pass --fix <commit>".
-#       With no saved context it writes nothing and says why (exit 3 or 4); it never fetches.
+#       reads "fix diff 0 lines; no fix diff: the branch is gone or was squash-merged; pass --fix <commit>",
+#       or, when the branch is merged into TARGET_BRANCH but no merge commit of it is on the searched
+#       line (a fast-forward, or older than the window), "fix diff 0 lines; no fix diff: the merge was
+#       not found in the last 500 commits of <TARGET_BRANCH>; pass --fix <commit>".
+#       It refuses (exit 2, nothing written) when the known-traps file is missing (create it with
+#       /asdlc:jira-setup) or already has an entry for <BUG> (one entry per bug). With no saved context
+#       it writes nothing and says why (exit 3 or 4); it never fetches.
 #   known-traps.sh prepare <BUG> <record sha256>
 #       checks plans/<BUG>/trap/draft.md against the record whose hash gather printed, and prints
 #         DRAFT T-<n> <BUG> sha256:<hex>      (the hash of the draft bytes it checked)
 #       It refuses when the record's hash differs, when a docs file or the working tree changed since
 #       gather ("files changed since gather: <the access-rules file, the known-traps file, the working
 #       tree>"; plans/ and prds/ never count), or when the draft breaks its format (one "draft: <problem>"
-#       line each). <record sha256> is sha256:<64 hex> or the bare 64 hex.
-# Shared options: --conf <file> | --fixtures <dir>
-# Output: ids, keys, counts, dates, hashes, fixed words and paths that passed the path rule; never a
-# byte of the ticket, a plan, the diff, the draft or either docs file. Messages go to stderr.
+#       line each), or when the known-traps file is missing. <record sha256> is sha256:<64 hex> or the
+#       bare 64 hex.
+# Shared options: --conf <file> | --fixtures <dir> (refused unless ASDLC_TEST_FIXTURE_CHECK=1)
+# Output: ids, keys, counts, dates, hashes, fixed words, TARGET_BRANCH's name and paths that passed the
+# path rule; never a byte of the ticket, a plan, the diff, the draft or either docs file. Messages go
+# to stderr.
 # Tests only: ASDLC_TRAP_TODAY=<YYYY-MM-DD> sets gather's date when ASDLC_TEST_FIXTURE_CHECK=1.
 # Exit codes:
 #   0 printed
 #   1 no config, or a step that should not fail did (git, a hash, a write)
-#   2 refused, nothing written: usage, a bad key, --cause not a key, --fix not a commit or starting
-#     with -, a docs path the path rule refuses, a symlinked plans/<BUG> or trap/ (or a file in it), not
-#     a git repository; prepare also: no record, the record's hash, files changed since gather, draft
-#     problems
+#   2 refused, nothing written: usage, a bad key, --conf or --fixtures outside tests, --cause not a
+#     key, --fix not a commit or starting with -, a docs path the path rule refuses, the known-traps
+#     file missing (gather and prepare), a symlinked plans/<BUG> or trap/ (or a file in it), not a git
+#     repository; gather also: an entry for <BUG> in the known-traps file; prepare also: no record, the
+#     record's hash, files changed since gather, draft problems
 #   3 gather: no plan file and no context (fetch the ticket, then gather again)
 #   4 gather: a plan file and no context (re-plan it, or run again after it is planned)
 set -euo pipefail
@@ -52,6 +60,7 @@ _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"     # the path rule, next id, hashes, fingerprint, record, draft check
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
+asdlc_refuse_test_modes "known-traps.sh"
 
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
 JC="$_sd/jira-context.sh"
@@ -62,7 +71,7 @@ die() { local c="$1"; shift; echo "known-traps.sh: $*" >&2; exit "$c"; }
 die2() { die 2 "refusing: $*; nothing was written"; }   # asdlc_plain_walk's die function
 walk_fail() { exit 1; }                                 # only ever runs in a subshell
 is_key() { ( LC_ALL=C; asdlc_is_key "${1-}" ) && [ "${#1}" -le 64 ]; }
-plain_file() { ( asdlc_plain_walk "$1" walk_fail ) >/dev/null 2>&1 && [ -f "$1" ]; }   # no symlink on the way
+plain_file() { ( asdlc_plain_walk "$1" walk_fail ) >/dev/null 2>&1 && [ -f "$1" ] && [ ! -L "$1" ]; }   # no symlink on the way
 plan_of() {  # <KEY>: plans/<KEY>.plan.md, else plans/<KEY>.plan.prev.md, else none
   if plain_file "plans/$1.plan.md"; then echo "plans/$1.plan.md"
   elif plain_file "plans/$1.plan.prev.md"; then echo "plans/$1.plan.prev.md"
@@ -72,7 +81,7 @@ plan_of() {  # <KEY>: plans/<KEY>.plan.md, else plans/<KEY>.plan.prev.md, else n
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || TOP=""
 [ -z "$TOP" ] || cd "$TOP"
 
-need_paths() {  # both docs paths pass the path rule and differ
+need_paths() {  # both docs paths pass the path rule and differ, and the known-traps file is there
   local rc=0
   learn_paths_ok "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$PWD" || rc=$?
   case "$rc" in
@@ -81,6 +90,10 @@ need_paths() {  # both docs paths pass the path rule and differ
     2) die 2 "KNOWN_TRAPS_PATH is refused by the path rule (refused); nothing was read or written" ;;
     *) die 2 "ACCESS_RULES_PATH and KNOWN_TRAPS_PATH name the same file; nothing was read or written" ;;
   esac
+  # The writer refuses a missing file, so stop here, before a drafter runs for a write that cannot happen.
+  if [ ! -e "$KNOWN_TRAPS_PATH" ] && [ ! -L "$KNOWN_TRAPS_PATH" ]; then
+    die 2 "refusing: the known-traps file ($KNOWN_TRAPS_PATH) is missing: create it with /asdlc:jira-setup (jira-setup.sh docs); nothing was written"
+  fi
 }
 
 # --- next-id ---------------------------------------------------------------------------------------
@@ -148,9 +161,9 @@ merged_by() {  # <tip> <target sha>
   git merge-base --is-ancestor "$tip" "$m^2" 2>/dev/null || return 1
   printf '%s\n' "$m"
 }
-fix_diff() {  # <bug> <fix commit or ""> <trap dir>: writes <trap dir>/fix.diff or removes it; sets FIX_FOUND, FIX_LINES
+fix_diff() {  # <bug> <fix commit or ""> <trap dir>: writes <trap dir>/fix.diff or removes it; sets FIX_FOUND, FIX_LINES, FIX_MISS
   local bug="$1" fsha="$2" dir="$3" plan branch="" tip tsha m tmp sz
-  FIX_FOUND=0; FIX_LINES=0
+  FIX_FOUND=0; FIX_LINES=0; FIX_MISS=0
   load_globs
   tmp="$(mktemp "$dir/.fix.XXXXXX")" || die 1 "could not write in $dir"
   if [ -n "$fsha" ]; then
@@ -167,6 +180,7 @@ fix_diff() {  # <bug> <fix commit or ""> <trap dir>: writes <trap dir>/fix.diff 
       elif m="$(merged_by "$tip" "$tsha")"; then
         diff_to "$tmp" "$m^1" "$m" || { rm -f "$tmp"; die 1 "git diff failed for the merge"; }
         FIX_FOUND=1
+      else FIX_MISS=1   # merged, but no merge commit of it on the searched line
       fi
     fi
   fi
@@ -229,6 +243,9 @@ cmd_gather() {
   need_paths
   dir="plans/$bug/trap"
   asdlc_plain_walk "$dir" die2
+  # One entry per bug: the writer refuses a second one, so refuse before anything is fetched or drafted.
+  k="$(learn_traps "$KNOWN_TRAPS_PATH" | LC_ALL=C awk -F '\t' -v b="$bug" '$3 == b && !f { print $1; f = 1 }')"
+  [ -z "$k" ] || die2 "an entry for $bug exists already ($k); one entry per bug"
 
   # The plan comes first: with no saved context, say what to do and write nothing (never fetch over a plan).
   if ! plain_file "plans/$bug/context.md"; then
@@ -273,6 +290,7 @@ EOF_LINKS
   rm -f "$dir/draft.md"
   fix_diff "$bug" "$fsha" "$dir"
   if [ "$FIX_FOUND" = 1 ]; then fpart="fix diff $FIX_LINES lines"
+  elif [ "$FIX_MISS" = 1 ]; then fpart="fix diff 0 lines; no fix diff: the merge was not found in the last $MERGE_WINDOW commits of $TARGET_BRANCH; pass --fix <commit>"
   else fpart="fix diff 0 lines; no fix diff: the branch is gone or was squash-merged; pass --fix <commit>"; fi
 
   tmp="$(mktemp "$dir/.inputs.XXXXXX")" || die 1 "could not write in $dir"

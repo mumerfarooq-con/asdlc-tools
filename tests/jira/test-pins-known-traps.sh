@@ -16,12 +16,17 @@ t "known-traps.sh: a run script with the usage, the output lines and the exit co
 assert_eq "$(head -n1 "$KTS")" "#!/usr/bin/env bash" "shebang"
 assert_eq "$(grep -c '^set -euo pipefail' "$KTS")" "1" "strict mode"
 assert_eq "$(grep -c '^asdlc_home_from_plan_tree || exit 2' "$KTS")" "1" "moves to the main checkout once"
+assert_eq "$(grep -c '^asdlc_refuse_test_modes "known-traps.sh"' "$KTS")" "1" "--conf and --fixtures refused outside tests"
+a="$(grep -n '^asdlc_init ' "$KTS" | cut -d: -f1)"; b="$(grep -n '^asdlc_refuse_test_modes ' "$KTS" | cut -d: -f1)"
+[ -n "$a" ] && [ "$b" = $((a + 1)) ] && ok || nok "the test-mode refusal right after asdlc_init ($a, $b)"
 for u in "known-traps.sh next-id" "known-traps.sh gather <BUG> [--cause <KEY>] [--fix <commit>]" "known-traps.sh prepare <BUG> <record sha256>" \
          "GATHER <BUG>: next T-<n>; cause <k> (<m> with a plan); related <r>; fix diff <l> lines; context fetched <date>; record sha256:<hex>" \
          "DRAFT T-<n> <BUG> sha256:<hex>" "pass --cause <KEY> if it was linked later" "pass --fix <commit>" "files changed since gather"; do
   assert_contains "$hdr" "$u" "header: $u"
 done
-for c in "#   0 printed" "#   1 no config" "#   2 refused" "#   3 gather: no plan file and no context" "#   4 gather: a plan file and no context"; do
+assert_contains "$hdr" "not found in the last 500 commits of <TARGET_BRANCH>; pass --fix <commit>" "header: the merge-window hint"
+for c in "#   0 printed" "#   1 no config" "#   2 refused" "--conf or --fixtures outside tests" "the known-traps
+#     file missing" "an entry for <BUG> in the known-traps file" "#   3 gather: no plan file and no context" "#   4 gather: a plan file and no context"; do
   assert_contains "$ec" "$c" "Exit codes: $c"
 done
 assert_contains "$(grep '^usage()' "$KTS")" "next-id | gather <BUG> [--cause <KEY>] [--fix <commit>] | prepare <BUG> <record sha256>" "usage()"
@@ -39,6 +44,14 @@ assert_eq "$(printf '%s\n' "$code" | grep -cE 'asdlc_http|curl|mcp-request|jira-
 assert_contains "$(fn cmd_gather "$KTS")" 'if ! plain_file "plans/$bug/context.md"; then' "gather looks for the context before anything is written"
 assert_contains "$(fn cmd_gather "$KTS")" 'exit 4' "a plan with no context is 4"
 assert_contains "$(fn cmd_prepare "$KTS")" 'files changed since gather: $out' "prepare names what changed"
+assert_contains "$(fn need_paths "$KTS")" 'is missing: create it with /asdlc:jira-setup' "gather and prepare refuse a missing known-traps file"
+assert_eq "$(printf '%s\n' "$code" | grep -c '^  need_paths$')" "2" "need_paths runs in gather and prepare"
+g="$(fn cmd_gather "$KTS")"
+d="$(printf '%s\n' "$g" | grep -nF 'exists already ($k); one entry per bug' | cut -d: -f1)"; x="$(printf '%s\n' "$g" | grep -nF 'if ! plain_file "plans/$bug/context.md"' | cut -d: -f1)"
+[ -n "$d" ] && [ -n "$x" ] && [ "$d" -lt "$x" ] && ok || nok "the one-entry-per-bug refusal comes before the context check ($d, $x)"
+assert_contains "$g" 'learn_traps "$KNOWN_TRAPS_PATH"' "the duplicate check reads the entries with learn_traps"
+assert_contains "$g" 'the merge was not found in the last $MERGE_WINDOW commits of $TARGET_BRANCH' "a merge-window miss says so"
+assert_eq "$(grep -c '^plain_file() {.*\[ -f "$1" \] && \[ ! -L "$1" \]' "$KTS")" "1" "plain_file refuses a symlink, as trap-write.sh's does"
 assert_contains "$(fn merged_by "$KTS")" 'git rev-list --first-parent -n "$MERGE_WINDOW"' "the merged-branch rule searches the first-parent line"
 assert_contains "$code" 'MERGE_WINDOW=500' "over the last 500 commits"
 assert_contains "$code" 'FIX_MAX=307200' "the fix diff is cut at 300 KB"
@@ -59,7 +72,8 @@ for f in "learn_next_id <traps file>" "learn_hash <file>" "learn_tree_fingerprin
          "learn_draft_check <draft> <record> [<root>]" "learn_guard_path_ok <path> [<root>]" "asdlc trap record v1" "<!-- asdlc trap draft v1 | bug <BUG> | id T-<n> -->"; do
   assert_contains "$lh" "$f" "header: $f"
 done
-for f in learn_next_id learn_hash learn_tree_fingerprint learn_record_write learn_record_read learn_since_gather learn_draft_check learn_guard_path_ok; do
+assert_contains "$lh" "learn_trap_insert_point <traps file>" "header: learn_trap_insert_point"
+for f in learn_next_id learn_hash learn_tree_fingerprint learn_record_write learn_record_read learn_since_gather learn_draft_check learn_guard_path_ok learn_trap_insert_point; do
   assert_eq "$(grep -c "^$f() {" "$LIB")" "1" "$f defined once"
 done
 awkp="$(sed -n "/^LEARN_DRAFT_AWK='/,/^}'/p" "$LIB")"
