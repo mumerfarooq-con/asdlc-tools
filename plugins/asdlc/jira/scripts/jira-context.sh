@@ -9,6 +9,9 @@
 #   jira-context.sh check <plan>                   # the stale check: FRESH (0), STALE (17), UNCHECKED (21)
 #   jira-context.sh meta <KEY>                     # read-only, no network: <issue_type><TAB><labels_csv> from the saved raw/ issue
 #                                                  # (REST or MCP); safe characters only, 200 bytes at most; an empty line when nothing is saved
+#   jira-context.sh links <KEY>                    # read-only, no network: at most 10 lines "CAUSE <KEY> <plan>" / "RELATED <KEY> <plan>"
+#                                                  # from the saved raw/ issue's links (REST or MCP); <plan> is plans/<KEY>.plan.md,
+#                                                  # else plans/<KEY>.plan.prev.md, else none; no link phrase or summary is printed
 #   jira-context.sh transport                      # no network: transport=<auto, mcp or rest> mcp_server=<name> rest_ready=yes|no(<why>)
 #   jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment
 #                                                  # open a capture request; prints the MCP call to make
@@ -30,6 +33,7 @@
 #   fingerprint  0 printed; 1 the marker; 2 usage, or malformed data
 #   check        0 FRESH, 17 STALE, 21 UNCHECKED, 2 not applicable
 #   meta         0 always (an empty line when nothing is saved); 2 usage
+#   links        0 always (nothing printed when nothing is saved); 2 usage
 #   transport    0 printed; 2 usage, bad JIRA_TRANSPORT or ASDLC_JIRA_MCP_SERVER
 #   mcp-request  0 opened; 1 the marker, no config, JIRA_BASE_URL unset or refused (not https://<host>,
 #                a host not allowed: the REST rule), the request could not be written; 2 usage,
@@ -42,7 +46,7 @@ _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
 . "$_sd/context-lib.sh"                 # JQ_COMMON, JQ_FACTS, comments_all, asdlc_fingerprint, snapshot
 . "$_sd/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file, ticket_template_validate: the sections and the Ticket check block
-case "${1:-}" in fingerprint|check|transport|meta) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
+case "${1:-}" in fingerprint|check|transport|meta|links) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
 
 # The stale check must never end without a verdict: any exit that did not come through
 # unchecked/refuse/a verdict (a bad config, a failed command) is UNCHECKED, never a silent pass.
@@ -56,7 +60,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
-usage() { echo "usage: jira-context.sh fetch <KEY> [--source ${BUILD_SOURCES// /|}] | build <KEY> --source ${BUILD_SOURCES// /|} | fingerprint <rawdir> | check <plan> | meta <KEY> | transport | mcp-request <KEY> --for fetch|check|transition|comment" >&2; exit 2; }
+usage() { echo "usage: jira-context.sh fetch <KEY> [--source ${BUILD_SOURCES// /|}] | build <KEY> --source ${BUILD_SOURCES// /|} | fingerprint <rawdir> | check <plan> | meta <KEY> | links <KEY> | transport | mcp-request <KEY> --for fetch|check|transition|comment" >&2; exit 2; }
 fail() { echo "$*" >&2; exit "${FAIL_CODE:-1}"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 oneline() { tr -d '\000-\037' | cut -c1-200; }  # a reason must stay on one line
@@ -663,6 +667,52 @@ cmd_meta() {
   printf '%s\n' "$out" | LC_ALL=C head -n1 | LC_ALL=C cut -b1-199
 }
 
+# --- links -----------------------------------------------------------------------------------
+# The saved issue's cause and related links, for the known-traps flow: keys and plan paths only.
+# Reads plans/<KEY>/raw/ as meta does (issue.json for REST, the MCP view of mcp-issue.json). A link's
+# phrase is the one that reads from this ticket: the type's inward phrase for an inwardIssue, its
+# outward phrase for an outwardIssue ("PROJ-7 is caused by PROJ-3"). A phrase that contains "caused by"
+# is a CAUSE, one that is "relates to" a RELATED (case-insensitive); every other link is left out.
+# Each key must be a ticket key. CAUSE lines come first, each line once, at most 10 lines. The plan is
+# plans/<KEY>.plan.md, else plans/<KEY>.plan.prev.md (a regular file, not a symlink), else "none".
+# The phrase and the summaries never leave jq. Anything missing, symlinked or unreadable prints nothing.
+cmd_links() {
+  [ $# -eq 1 ] && asdlc_is_key "$1" || usage
+  local key="$1" raw="plans/$1/raw" src d="" file kind k plan n=0 out=""
+  links_none() { [ -z "$d" ] || rm -rf "$d"; exit 0; }
+  asdlc_plain_walk "$raw" links_none
+  [ ! -L "$raw/fetch.json" ] && [ ! -L "$raw/mcp-issue.json" ] || links_none
+  src="$(raw_source "$raw" 2>/dev/null)" || links_none
+  if [ "$src" = mcp ]; then
+    d="$(mktemp -d)"; mcp_view "$raw" "$d/view" >/dev/null 2>&1 || links_none
+    file="$d/view/issue.json"
+  else file="$raw/issue.json"; fi
+  [ -f "$file" ] && [ ! -L "$file" ] || links_none
+  out="$(LC_ALL=C jq -r --arg k "$key" 'select(.key == $k)
+      | [(.fields.issuelinks | if type == "array" then .[] else empty end) | objects
+         | (if (.inwardIssue | type) == "object" then [((.type | objects | .inward | strings) // ""), .inwardIssue.key]
+            elif (.outwardIssue | type) == "object" then [((.type | objects | .outward | strings) // ""), .outwardIssue.key]
+            else empty end) as $l
+         | ($l[0] | ascii_downcase) as $p
+         | (if ($p | contains("caused by")) then "CAUSE" elif $p == "relates to" then "RELATED" else empty end) as $kind
+         | ($l[1] | strings | select(length <= 64 and test("\\A[A-Z][A-Z0-9_]*-[0-9]+\\z"))) as $lk
+         | "\($kind) \($lk)"]
+      | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
+      | (map(select(startswith("CAUSE "))) + map(select(startswith("RELATED "))))[:10][]' "$file" 2>/dev/null)" || links_none
+  [ -z "$d" ] || rm -rf "$d"
+  while IFS=' ' read -r kind k; do
+    case "$kind" in CAUSE|RELATED) ;; *) continue ;; esac
+    ( LC_ALL=C; asdlc_is_key "$k" ) || continue
+    plan=none
+    if [ -f "plans/$k.plan.md" ] && [ ! -L "plans/$k.plan.md" ]; then plan="plans/$k.plan.md"
+    elif [ -f "plans/$k.plan.prev.md" ] && [ ! -L "plans/$k.plan.prev.md" ]; then plan="plans/$k.plan.prev.md"; fi
+    printf '%s %s %s\n' "$kind" "$k" "$plan"
+    n=$((n + 1)); [ "$n" -lt 10 ] || break
+  done <<EOF_LINKS
+$out
+EOF_LINKS
+}
+
 # --- transport -------------------------------------------------------------------------------
 # What jira-run step 0 needs, with no network: the configured transport, the MCP server name and
 # whether a REST login is ready. Whether the server's tools are in the session is for the model
@@ -705,6 +755,7 @@ case "$sub" in
   check)       cmd_check "$@" ;;
   mcp-request) cmd_mcp_request "$@" ;;
   meta)        cmd_meta "$@" ;;
+  links)       cmd_links "$@" ;;
   transport)   cmd_transport "$@" ;;
   *)           usage ;;
 esac
