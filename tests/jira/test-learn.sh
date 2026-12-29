@@ -240,6 +240,46 @@ assert_eq "$(m 'plain' "" "$D/m2.md")" "T-201${TAB}term${TAB}plain" "the value o
 assert_eq "$(m 'level2' "" "$D/m2.md")" "" "a term with a digit is skipped"
 assert_eq "$(m '# a comment\n\n   \na' "" "$D/m2.md")" "" "comments, blanks and one-letter terms"
 
+t "learn_match route (a): on the access rules a term of one identifier part names no entry"
+acc() {  # <grants text>... : an access doc with one entry each (One, Two...)
+  local n=0 x names="One Two Three Four Five"
+  printf '<!-- Entries start below this line. -->\n'
+  for x in "$@"; do n=$((n + 1)); printf '\n## %s\nWho can access: x\nWhat grants it: %s\nWhere the check lives: y\nAlso shown on screen as: none\nLast checked: 2026-01-01\n' "$(echo $names | cut -d' ' -f$n)" "$x"; done
+}
+acc 'Gadget email join HTML' 'my_quota OrderLineItem' 'HTTPServer is-visible a.b' 'e_mail' > "$D/m9.md"
+for w in Gadget email join HTML gadget; do
+  assert_eq "$(m "$w" "" "$D/m9.md" access all)" "" "$w names nothing on access"
+  assert_eq "$(m "$w" "" "$D/m9.md" access)" "" "$w names nothing on access (the capped run too)"
+done
+assert_eq "$(m 'my_quota' "" "$D/m9.md" access all)" "Two${TAB}term${TAB}my_quota" "my_quota (two parts)"
+assert_eq "$(m 'OrderLineItem' "" "$D/m9.md" access all)" "Two${TAB}term${TAB}OrderLineItem" "OrderLineItem (camel)"
+assert_eq "$(m 'HTTPServer' "" "$D/m9.md" access all)" "Three${TAB}term${TAB}HTTPServer" "HTTPServer (acronym then word)"
+assert_eq "$(m 'is-visible' "" "$D/m9.md" access all)" "Three${TAB}term${TAB}is-visible" "is-visible"
+assert_eq "$(m 'a.b' "" "$D/m9.md" access all)" "Three${TAB}term${TAB}a.b" "a.b"
+assert_eq "$(m 'email\ne_mail' "" "$D/m9.md" access all)" "One${TAB}term${TAB}e_mail
+Four${TAB}term${TAB}e_mail" "email listed first does not hide e_mail"
+assert_eq "$(m 'Gadget\nmy_quota' "" "$D/m9.md" access all)" "Two${TAB}term${TAB}my_quota" "a one-part term beside a real one"
+assert_eq "$(m '_Gadget_' "" "$D/m9.md" access all)" "" "edge separators do not make a second part"
+acc 'iOS' 'McDonald' > "$D/m12.md"
+acc 'badge_level' > "$D/m13.md"
+acc 'Gadget my_quota my_role' 'Gadget my_quota my_role' 'Gadget my_role' > "$D/m14.md"
+assert_eq "$(m 'iOS\nMcDonald' "" "$D/m12.md" access all)" "One${TAB}term${TAB}iOS
+Two${TAB}term${TAB}McDonald" "iOS and McDonald (lower to upper inside one word) count as multi-part"
+assert_eq "$(m 'badge level' "" "$D/m13.md" access all)" "One${TAB}term${TAB}badgelevel" "a spaced term on access: the space is a separator, so two parts"
+# A skipped one-part word and the cap: Gadget is skipped and counts for no entry; my_quota meets exactly
+# LEARN_TERM_ENTRIES_MAX (2) entries and is still named, my_role meets 3 and names none.
+assert_eq "$(m 'Gadget\nmy_quota\nmy_role' "" "$D/m14.md" access all)" "One${TAB}term${TAB}my_quota
+Two${TAB}term${TAB}my_quota" "a skipped one-part word does not count toward the entry cap"
+acc 'badge_x' > "$D/m10.md"
+assert_eq "$(m 'badge' "badge" "$D/m10.md" access all)" "One${TAB}topic${TAB}badge" "a one-part term that is also a topic still matches through route (b)"
+
+t "learn_match route (a): known-trap entries keep matching one-part terms, limited to access"
+entries 'Gadget email join HTML' 'my_quota' > "$D/m11.md"
+for w in Gadget email join HTML; do
+  assert_eq "$(m "$w" "" "$D/m11.md" traps all)" "T-101${TAB}term${TAB}$w" "$w names the trap"
+done
+assert_eq "$(m 'my_quota' "" "$D/m11.md" traps all)" "T-102${TAB}term${TAB}my_quota" "a two-part term too"
+
 t "learn_match route (b): a shared topic, the term and the entry both name it"
 assert_eq "$(m 'badge_color' "access,badge" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "badge_color meets badge_level through badge"
 assert_eq "$(m 'badge_color' "access" "$FX/known-traps.md")" "" "the topic is not in the list"
@@ -251,13 +291,16 @@ assert_eq "$(m 'a_b_c_d_badge' "badge" "$FX/known-traps.md")" "T-003${TAB}topic$
 assert_eq "$(m 'a_b_c_d_e' "" "$FX/known-traps.md")" "" "and not through route (a)"
 
 t "learn_match on the access rules: heading, grants, check and screen text, keys never"
+{ printf '<!-- Entries start below this line. -->\n'
+  printf '## HD downloads\nWho can access: members\nWhat grants it: the level\nWhere the check lives: x\nAlso shown on screen as: the header_label\nLast checked: 2026-02-01\n\n'
+  printf '## Live_chat\nWho can access: staff\nWhat grants it: a staff_flag\nWhere the check lives: y\nAlso shown on screen as: none\nLast checked: 2026-02-02\n'; } > "$D/a4.md"
 assert_eq "$(m 'badge_level' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}badge_level" "the grants text"
 assert_eq "$(m 'can_download_hd' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}can_download_hd" "the check text"
-assert_eq "$(m 'header' "" "$FX/access-rules.md" access)" "HD downloads${TAB}term${TAB}header" "the screen text"
-assert_eq "$(m 'live' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TAB}live" "the heading"
+assert_eq "$(m 'header_label' "" "$D/a4.md" access)" "HD downloads${TAB}term${TAB}header_label" "the screen text"
+assert_eq "$(m 'live_chat' "" "$D/a4.md" access)" "Live_chat${TAB}term${TAB}live_chat" "the heading"
 assert_eq "$(m 'who_can_access\naccess\nlast_checked\nwhere' "" "$FX/access-rules.md" access)" "" "a field key (Who can access:) is not text"
 assert_eq "$(m 'badge_color' "badge" "$FX/access-rules.md" access)" "HD downloads${TAB}topic${TAB}badge" "route (b) on an access entry"
-assert_eq "$(m 'staff' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TAB}staff" "the Who-can-access value is not text, the grants value is"
+assert_eq "$(m 'staff\nstaff_flag' "" "$D/a4.md" access)" "Live_chat${TAB}term${TAB}staff_flag" "the Who-can-access value is not text, the grants value is"
 { printf '<!-- Entries start below this line. -->\n'
   printf '## Reports\nWho can access: staff\nWhat grants it: report_access and report_permission\nWhere the check lives: x\nAlso shown on screen as: y\nLast checked: 2026-01-01\n'; } > "$D/a3.md"
 assert_eq "$(m 'access_level\npermission_set' "access,permission" "$D/a3.md" access)" "" "route (b) on the access rules: access and permission do not count"
@@ -356,5 +399,29 @@ sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
 JIRA_TOKEN=x run "$SETUP" check
 assert_contains "$OUT" "ok    docs/access-rules.md exists (0 entries)" "access count"
 assert_contains "$OUT" "warn  docs/known-traps.md has no entries yet: filling it is a human task" "empty traps"
+
+t "one key rule: the bash check, the awk twin, the causes list and the shared helpers agree on the samples"
+K64="$(printf 'A%.0s' $(seq 1 62))-1"; K65="$(printf 'A%.0s' $(seq 1 63))-1"
+ISKEY_AWK="$(printf '%s\n' "$LEARN_AWK" | grep -E '^function iskey')"
+for k in PROJ-1 A_B-12 proj-1 PROJ- -1 PROJ1 PROJ-1x "PROJ-1 " "$K64" "$K65" "Ä-1" ""; do
+  if LC_ALL=C bash -c '[[ $1 =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && [ ${#1} -le 64 ]' _ "$k"; then want=0; else want=1; fi
+  asdlc_is_key64 "$k"; assert_eq "$?" "$want" "asdlc_is_key64 [$k]"
+  learn__key_ok "$k"; assert_eq "$?" "$want" "learn__key_ok [$k]"
+  LC_ALL=C awk -v s="$k" "$ISKEY_AWK BEGIN { exit !iskey(s) }"; assert_eq "$?" "$want" "awk iskey [$k]"
+  if [ "${#k}" -le 64 ]; then learn__causes_ok "$k"; assert_eq "$?" "$want" "causes list, one key [$k]"; fi
+done
+learn__causes_ok "PROJ-1,A_B-2"; assert_eq "$?" "0" "causes list: two keys"
+learn__causes_ok "PROJ-1,proj-2"; assert_eq "$?" "1" "causes list: a bad second key"
+asdlc_hex_of "sha256:$(printf 'a%.0s' $(seq 1 64))" >/dev/null; assert_eq "$?" "0" "asdlc_hex_of: sha256: form"
+assert_eq "$(asdlc_hex_of "$(printf 'a%.0s' $(seq 1 64))")" "$(printf 'a%.0s' $(seq 1 64))" "asdlc_hex_of: bare form is printed"
+asdlc_hex_of "$(printf 'A%.0s' $(seq 1 64))" >/dev/null; assert_eq "$?" "1" "asdlc_hex_of: upper case refused"
+asdlc_hex_of "$(printf 'a%.0s' $(seq 1 63))" >/dev/null; assert_eq "$?" "1" "asdlc_hex_of: 63 hex refused"
+sandbox; mkdir real; : > real/f; ln -s real link; ln -s real/f lf
+asdlc_plain_file real/f; assert_eq "$?" "0" "asdlc_plain_file: a regular file"
+asdlc_plain_file lf; assert_eq "$?" "1" "asdlc_plain_file: a symlinked file"
+asdlc_plain_file link/f; assert_eq "$?" "1" "asdlc_plain_file: a symlink on the way"
+asdlc_plain_file real; assert_eq "$?" "1" "asdlc_plain_file: a directory"
+asdlc_plain_file real/nope; assert_eq "$?" "1" "asdlc_plain_file: absent"
+asdlc_plain_file real/../real/f; assert_eq "$?" "1" "asdlc_plain_file: a '..' part"
 
 finish

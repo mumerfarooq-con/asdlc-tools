@@ -81,12 +81,14 @@ assert_contains "$(cat "$EG")" 'if [ -n "$DENY" ]; then printf '"'"'%s\n'"'"' "$
 assert_contains "$(cat "$EG")" 'exit 0   # fail open: anything but a deliberate DENY lets the edit through' "the fail-open line"
 assert_contains "$(cat "$EG")" '[ "$DONE" = 1 ] || echo "asdlc edit guard: internal error' "an exit not made through allow warns"
 assert_eq "$(sed -n '/^allow_warn()/,$p' "$EG" | grep -v '^[[:space:]]*#' | grep -c 'exit 0')" "1" "every later allow goes through allow or allow_warn (both set DONE)"
-assert_eq "$(grep -v '^[[:space:]]*#' "$EG" | grep -c 'exit 2')" "2" "exit 2 in code: the trap's line and the one after DENY="
+assert_eq "$(grep -v '^[[:space:]]*#' "$EG" | grep -c 'exit 2')" "3" "exit 2 in code: the trap's line, refuse() (the drafter rule) and the one after DENY="
 assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$EG")" "0" "the guard makes no network calls"
 assert_contains "$(cat "$EG")" 'asdlc_conf_parse "$CONF"' "the config goes through the parser"
 assert_eq "$(grep -cE '^[[:space:]]*(\.|source)[[:space:]]+"?\$CONF' "$EG")" "0" "the config is never sourced"
-fast="$(grep -n '^\[ -f "\$CONF" \] || allow$' "$EG" | cut -d: -f1)"; firstjq="$(grep -n 'jq' "$EG" | grep -v '^[0-9]*:#' | head -n1 | cut -d: -f1)"
-[ -n "$fast" ] && [ -n "$firstjq" ] && [ "$fast" -lt "$firstjq" ] && ok || nok "the no-config exit comes before jq ($fast, $firstjq)"
+fast="$(grep -n '^\[ -f "\$CONF" \] || allow$' "$EG" | cut -d: -f1)"
+# outside the drafter branch (the function drafter_guard, which runs only for an input that holds "trap-drafter")
+firstjq="$(awk '/^drafter_guard\(\) \{/ {skip = 1} skip && /^\}/ {skip = 0; next} !skip && /jq/ && !/^[[:space:]]*#/ {print NR; exit}' "$EG")"
+[ -n "$fast" ] && [ -n "$firstjq" ] && [ "$fast" -lt "$firstjq" ] && ok || nok "the no-config exit comes before jq outside the drafter branch ($fast, $firstjq)"
 assert_contains "$(cat "$P/jira/scripts/lib.sh")" 'EDIT_GUARD="off"' "EDIT_GUARD defaults to off"
 
 t "the file reader and the secret pattern live once, in review-lib.sh (W-2)"
@@ -358,13 +360,14 @@ assert_contains "$(cat "$P/agents/prd-planner.md")" "context.md" "planner mentio
 assert_contains "$(cat "$P/agents/prd-planner.md")" "changes.md" "planner mentions changes.md"
 assert_contains "$(cat "$P/agents/plan-critic.md")" "changes.md" "critic checks changes.md"
 
-t "commands pre-approve exactly the expected Atlassian MCP tools: the reads and transitionJiraIssue, never a write, a worklog or a whole server (D-M8)"
+t "commands pre-approve exactly the expected Atlassian MCP tools: the reads and transitionJiraIssue (jira-run), the one getJiraIssue read (jira-trap), never a write, a worklog or a whole server (D-M8)"
 EXPECT_MCP="mcp__claude_ai_Atlassian__getJiraIssue mcp__claude_ai_Atlassian__getTransitionsForJiraIssue mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql mcp__claude_ai_Atlassian__transitionJiraIssue"
 for cf in "$P"/commands/*.md; do
   cn="$(basename "$cf" .md)"
   fm="$(sed -n '/^---$/,/^---$/p' "$cf" | grep '^allowed-tools:' || true)"
   got="$(printf '%s' "$fm" | tr ',' '\n' | sed 's/^ *//; s/^allowed-tools: *//; s/ *$//' | grep -E '^mcp__' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   if [ "$cn" = jira-run ]; then assert_eq "$got" "$EXPECT_MCP" "jira-run's pre-approved MCP tools"
+  elif [ "$cn" = jira-trap ]; then assert_eq "$got" "mcp__claude_ai_Atlassian__getJiraIssue" "jira-trap pre-approves exactly the getJiraIssue read"
   else assert_eq "$got" "" "$cn pre-approves no MCP tool"; fi
   for bad in addCommentToJiraIssue editJiraIssue createJiraIssue Worklog worklog createIssueLink; do assert_not_contains "$fm" "$bad" "$cn pre-approves $bad"; done
   # every mcp__ rule names a tool (mcp__<server>__<tool>): no bare server rule, no wildcard

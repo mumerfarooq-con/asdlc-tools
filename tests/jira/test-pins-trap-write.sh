@@ -86,7 +86,7 @@ for s in 'learn_paths_ok "$ACCESS_RULES_PATH" "$KNOWN_TRAPS_PATH" "$PWD"' '[ "$(
 done
 r="$(lnum '[ "$(learn_hash "$KNOWN_TRAPS_PATH")" = "$H0" ] || refuse')"; race="$(lnum 'ASDLC_TRAP_WRITE_TEST_RACE')"; mv="$(lnum 'mv -f "$NEW" "$KNOWN_TRAPS_PATH"')"
 [ -n "$r" ] && [ "$race" -lt "$r" ] && [ "$r" -eq $((mv - 1)) ] && ok || nok "race hook ($race) < re-check ($r) < mv ($mv), the re-check right before"
-assert_contains "$code" 'learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD" && plain_file "$KNOWN_TRAPS_PATH" &&' "the re-check walks the path again"
+assert_contains "$code" 'learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD" && asdlc_plain_file "$KNOWN_TRAPS_PATH" &&' "the re-check walks the path again"
 assert_contains "$code" 'KD="${KNOWN_TRAPS_PATH%/*}"' "the temp file is in the same directory"
 assert_contains "$code" "trap 'rm -rf \"\$WORK\"; [ -z \"\$NEW\" ] || rm -f \"\$NEW\"' EXIT" "temp files removed on every way out"
 
@@ -119,13 +119,12 @@ assert_eq "$(printf '%s\n' "$lawk" | grep -cwE 'keep|pre|post|first|nl' || true)
 t "trap-write.sh prints only fixed shapes on stdout"
 outs="$(printf '%s\n' "$code" | grep -E '(^|[^a-z_])(echo|printf|print) ' | grep -v '>&2' | grep -vF "printf '\\n'" || true)"
 want="$(cat <<'EOF_P'
-printf '%s\n' "$h"
 dup="$(learn_traps "$SNAP" | awk -F '\t' -v b="$BUG" '$3 == b { print $1; exit }')"
 if test_hook "${ASDLC_TRAP_WRITE_TEST_RACE:-}"; then printf 'raced\n' >> "$KNOWN_TRAPS_PATH"; fi
 echo "WROTE $LR_ID to $KNOWN_TRAPS_PATH"
 EOF_P
 )"
-assert_eq "$(printf '%s\n' "$outs" | sed 's/^[[:space:]]*//')" "$want" "the print statements (the hex check, the duplicate's id, the race hook, the WROTE line)"
+assert_eq "$(printf '%s\n' "$outs" | sed 's/^[[:space:]]*//')" "$want" "the print statements (the duplicate's id, the race hook, the WROTE line)"
 
 t "the README has the script line and the exit-code row"
 sl="$(grep -F -- '- `trap-write.sh` —' "$RM")"
@@ -135,7 +134,7 @@ assert_contains "$sl" 'It prints `WROTE T-<n> to <path>`' "the output line"
 assert_contains "$(cat "$RM")" '| `trap-write.sh <BUG> <draft sha256> <record sha256>` (human only) | `0` written, prints `WROTE T-<n> to <path>`;' "exit-code row"
 
 t "no private plan ids in the files of this change"
-assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|C[0-9]+\))' "$TWS" "$ROOT/tests/jira/test-trap-write.sh" "$ROOT/tests/jira/test-pins-trap-write.sh" | grep -v 'grep -nE' || true)" "" "private ids"
+assert_eq "$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|C[0-9]+\))' "$TWS" "$ROOT/tests/jira/test-trap-write.sh" "$ROOT/tests/jira/trap-common.sh" "$ROOT/tests/jira/test-pins-trap-write.sh" | grep -v 'grep -nE' || true)" "" "private ids"
 assert_eq "$(grep -F 'trap-write' "$RM" "$ROOT/tests/jira/test-hygiene.sh" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "README and hygiene lines"
 
 finish

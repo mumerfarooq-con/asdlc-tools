@@ -2,7 +2,7 @@
 description: Draft a known-traps entry and a guard test for an escaped bug; the entry is written only after you confirm it
 argument-hint: "<BUG_KEY> [--cause <KEY>] [--fix <commit>]"
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh transport), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh mcp-request:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/known-traps.sh gather:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/known-traps.sh prepare:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Read
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh transport), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh fetch:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh mcp-request:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/known-traps.sh gather:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/known-traps.sh prepare:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claimed:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh claim:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh release:*), Read, mcp__claude_ai_Atlassian__getJiraIssue
 ---
 
 # /asdlc:jira-trap
@@ -29,8 +29,8 @@ draft, the known-traps file or the access-rules file yourself.
 - **Every agent runs in the foreground.** Start every agent with `run_in_background: false` and wait for it in the same turn; never end a turn on an agent (why: `${CLAUDE_PLUGIN_ROOT}/docs/foreground-agents.md`). This covers the `trap-drafter` agent, each time it runs.
 - Atlassian MCP rule: call an Atlassian MCP tool ONLY with the args a script printed (or that the capture hook's receipt tells you
   to use), unchanged, and never read its raw output. This command makes no Jira write: never call a tool that comments, edits,
-  creates, transitions or logs work. No MCP tool is pre-approved here, so in the default permission mode I am asked for
-  each read. (The capture protocol is
+  creates, transitions or logs work. The one read, `mcp__claude_ai_Atlassian__getJiraIssue`, is pre-approved here (as in
+  `/asdlc:jira-run`); every write stays forbidden and unapproved. (The capture protocol is
   written once, in `jira/README.md` under "Capture protocol".)
 
 ## 1. Config and transport
@@ -81,7 +81,9 @@ It writes `plans/<BUG>/trap/` (the drafter's `inputs.md`, `fix.diff` and the gat
 ## 3. Draft
 Run the `trap-drafter` agent (`run_in_background: false`) with only the path `plans/<BUG>/trap/inputs.md`. It reads the files listed
 there and writes one file, `plans/<BUG>/trap/draft.md`. Its Write is not pre-approved, so in the default permission mode I am asked
-to allow it (an accept-edits, auto or bypass mode may not ask): that is the only file it may write.
+to allow it (an accept-edits, auto or bypass mode may not ask): that is the only file it may write. The plugin's edit guard
+refuses any other drafter write (the known-traps and access-rules files included) while it runs; a hook that times out or is
+killed does not block, so step 4's check and `git diff` stay the backstop.
 - `TRAP DRAFTED T-<n>` → keep its `Note:` lines for step 7; go to step 4.
 - `TRAP BLOCKED — <reason>` → report the reason and STOP: nothing is written.
 

@@ -28,14 +28,14 @@ Access rules matched: HD downloads (badge_level)
 Access topics: access, permission, badge
 Sensitive topics: access, permission, payment, billing, pii, secret, migration, badge | Sensitive paths: $(grep -o 'Sensitive paths: .*' plans/PROJ-1/impact.md | cut -c18-)" "header lines, exact"
 t "a shared topic alone (route b) is listed as 'topic <word>'; two entries are joined with ';'"
-printf 'badge_color\nstaff\n' > plans/PROJ-1/terms.txt
+printf 'badge_color\nchat_view\n' > plans/PROJ-1/terms.txt
 run "$SCAN" PROJ-1 --reset
 M="$(cat plans/PROJ-1/impact.md)"
 assert_contains "$M" "
 Known traps matched: T-003 (topic badge)
 " "trap by topic"
 assert_contains "$M" "
-Access rules matched: HD downloads (topic badge); Live chat (staff)
+Access rules matched: HD downloads (topic badge); Live chat (chat_view)
 " "two access entries"
 t "no match: none; no files: (file missing); no config: Access topics has no project words"
 printf 'nothingmatches\n' > plans/PROJ-1/terms.txt
@@ -94,11 +94,11 @@ Access topics: access, permission, badge
 assert_contains "$M" "## \`badge_level\`" "the scan body is there"
 t "a heading is shown cleaned: no ; or |, 80 bytes at most"
 repo
-printf '<!-- Entries start below this line. -->\n\n## Q;A | live %090d\nWho can access: x\nWhat grants it: a zorbflag\nWhere the check lives: a/b.py\nAlso shown on screen as: none\nLast checked: 2026-01-01\n' 0 > docs/access-rules.md
-printf 'zorbflag\n' > plans/PROJ-1/terms.txt
+printf '<!-- Entries start below this line. -->\n\n## Q;A | live %090d\nWho can access: x\nWhat grants it: a zorb_flag\nWhere the check lives: a/b.py\nAlso shown on screen as: none\nLast checked: 2026-01-01\n' 0 > docs/access-rules.md
+printf 'zorb_flag\n' > plans/PROJ-1/terms.txt
 run "$SCAN" PROJ-1
 line="$(grep '^Access rules matched:' plans/PROJ-1/impact.md)"
-assert_eq "$line" "Access rules matched: QA  live $(printf '%090d' 0 | cut -c1-71) (zorbflag)" "cleaned and cut"
+assert_eq "$line" "Access rules matched: QA  live $(printf '%090d' 0 | cut -c1-71) (zorb_flag)" "cleaned and cut"
 
 t "the topic reader: lib.sh alone knows the built-in list; the scan asks it for the project's words"
 assert_contains "$(cat "$P/scripts/impact-scan.sh")" "asdlc_topics project" "the new argument"

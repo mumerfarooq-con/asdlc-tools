@@ -357,6 +357,7 @@ ASDLC_PR_MARKER='[asdlc] '
 ASDLC_HR_PREFIX='[asdlc] Human review:'
 
 # Jira issue keys, and the marker that tags the pipeline's own comments.
+# asdlc_is_key has no length cap; asdlc_is_key64 (scripts/learn-lib.sh) caps a key at 64 bytes. The two contracts differ.
 asdlc_is_key() { [[ ${1:-} =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]]; }
 asdlc_need_marker() {
   case "${PIPELINE_COMMENT_MARKER:-}" in

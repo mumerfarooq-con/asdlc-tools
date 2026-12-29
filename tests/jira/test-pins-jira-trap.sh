@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pins for /asdlc:jira-trap and its trap-drafter agent: the command is human-invoked, pre-approves an exact list
-# (never trap-write.sh, an MCP tool, Write or Edit), gathers before it claims and fetches, claims only a plan nobody
+# (never trap-write.sh, Write or Edit; the one MCP tool is the getJiraIssue read), gathers before it claims and fetches, claims only a plan nobody
 # holds, shows the draft with its hash prefix before the human-only write, and writes only on the human's yes. The
 # drafter reads, searches and writes its one draft file, with no shell and no edit.
 . "$(dirname "$0")/helpers.sh"
@@ -17,18 +17,21 @@ before() {  # <a> <b> <what>: the first line holding a comes before the first ho
   if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then ok; else nok "$3 (lines ${a:-none} and ${b:-none})"; fi
 }
 
-t "front matter: human-invoked, the exact pre-approvals, no MCP tool, no Write or Edit"
+t "front matter: human-invoked, the exact pre-approvals, the one MCP read, no Write or Edit"
 assert_file "$CMD"
 assert_contains "$fm" "disable-model-invocation: true" "disable-model-invocation"
 assert_eq "$(printf '%s\n' "$fm" | grep '^argument-hint:')" 'argument-hint: "<BUG_KEY> [--cause <KEY>] [--fix <commit>]"' "argument-hint"
 assert_eq "$(printf '%s\n' "$fm" | grep -c '^allowed-tools:')" "1" "one allowed-tools line"
 R='${CLAUDE_PLUGIN_ROOT}'
-expect="allowed-tools: Bash($R/jira/scripts/jira-conf.sh:*), Bash($R/jira/scripts/jira-context.sh transport), Bash($R/jira/scripts/jira-context.sh fetch:*), Bash($R/jira/scripts/jira-context.sh mcp-request:*), Bash($R/jira/scripts/known-traps.sh gather:*), Bash($R/jira/scripts/known-traps.sh prepare:*), Bash($R/scripts/plan-state.sh claimed:*), Bash($R/scripts/plan-state.sh claim:*), Bash($R/scripts/plan-state.sh release:*), Read"
+expect="allowed-tools: Bash($R/jira/scripts/jira-conf.sh:*), Bash($R/jira/scripts/jira-context.sh transport), Bash($R/jira/scripts/jira-context.sh fetch:*), Bash($R/jira/scripts/jira-context.sh mcp-request:*), Bash($R/jira/scripts/known-traps.sh gather:*), Bash($R/jira/scripts/known-traps.sh prepare:*), Bash($R/scripts/plan-state.sh claimed:*), Bash($R/scripts/plan-state.sh claim:*), Bash($R/scripts/plan-state.sh release:*), Read, mcp__claude_ai_Atlassian__getJiraIssue"
 assert_eq "$(printf '%s\n' "$fm" | grep '^allowed-tools:')" "$expect" "the exact allowed-tools"
 at="$(printf '%s\n' "$fm" | grep '^allowed-tools:' || true)"
-for w in trap-write mcp__ Write Edit Glob Grep 'Bash(git' Skill force-release 'known-traps.sh:*' 'known-traps.sh next-id' 'plan-state.sh:*' 'jira-context.sh:*' 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/:*)'; do
+for w in trap-write Write Edit Glob Grep 'Bash(git' Skill force-release 'known-traps.sh:*' 'known-traps.sh next-id' 'plan-state.sh:*' 'jira-context.sh:*' 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/:*)'; do
   assert_not_contains "$at" "$w" "allowed-tools has no [$w]"
 done
+assert_eq "$(printf '%s' "$at" | tr ',' '\n' | sed 's/^ *//; s/^allowed-tools: *//' | grep -c '^mcp__')" "1" "exactly one MCP rule"
+assert_eq "$(printf '%s' "$at" | tr ',' '\n' | sed 's/^ *//; s/^allowed-tools: *//' | grep '^mcp__')" "mcp__claude_ai_Atlassian__getJiraIssue" "the one MCP rule is the getJiraIssue read"
+for w in addComment editJira createJira transition Worklog; do assert_not_contains "$at" "$w" "no Jira write pre-approved [$w]"; done
 for rule in $(printf '%s' "$at" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(//; s/\)$//; s/:?\*$//' | tr ' ' '\001'); do
   rule="$(printf '%s' "$rule" | tr '\001' ' ')"
   case '${CLAUDE_PLUGIN_ROOT}/jira/scripts/trap-write.sh' in "$rule"*) nok "rule '$rule' covers trap-write.sh" ;; *) ok ;; esac
@@ -48,6 +51,15 @@ assert_contains "$c" 'Start every agent with `run_in_background: false` and wait
 runs="$(grep -F 'the `trap-drafter` agent' "$CMD" | grep -ciE '^(.*[^a-z])?run the `trap-drafter` agent' || true)"
 assert_eq "$runs" "3" "three drafter runs: the draft, a format retry, a change"
 assert_eq "$(grep -iF 'run the `trap-drafter` agent' "$CMD" | grep -vcF '(`run_in_background: false`)' || true)" "0" "every drafter run is in the foreground"
+assert_contains "$c" 'The one read, `mcp__claude_ai_Atlassian__getJiraIssue`, is pre-approved here' "step 0: the Jira read is pre-approved"
+assert_not_contains "$c" "No MCP tool is pre-approved here" "step 0: the old no-pre-approval sentence is gone"
+assert_contains "$c" "every write stays forbidden and unapproved" "step 0: the writes stay forbidden"
+st3="$(section '## 3. Draft' '## 4.')"
+assert_contains "$st3" "The plugin's edit guard
+refuses any other drafter write (the known-traps and access-rules files included) while it runs; a hook that times out or is
+killed does not block, so step 4's check and \`git diff\` stay the backstop." "step 3: the edit guard refuses other drafter writes, and its limit"
+assert_contains "$(cat "$AG")" "The plugin's edit guard refuses a write anywhere else." "the drafter knows the hook refuses other writes"
+assert_eq "$(jq -r '[.hooks.PreToolUse[] | select(.hooks[].command | contains("edit-guard.sh"))] | length' "$P/hooks/hooks.json")" "1" "hooks.json still runs edit-guard.sh on the edit tools"
 assert_contains "$c" "call an Atlassian MCP tool ONLY with the args a script printed" "the args-a-script-printed rule"
 assert_contains "$c" "never read its raw output" "the never-read-raw rule"
 assert_contains "$c" "This command makes no Jira write" "no Jira write"
@@ -195,8 +207,7 @@ assert_contains "$(cat "$P/README.md")" '`/asdlc:jira-trap <BUG>`' "the plugin R
 
 t "the release files say the same thing"
 assert_eq "$(grep -c '^## \[1.24.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.24.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.24.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.24.0"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.24.0" "1.24.0 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.24.0\]/,/^## \[1.23.0\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.24.0 has $h"; done
 for w in '/asdlc:jira-trap' '`known-traps.sh`' '`trap-write.sh`, human only' '`jira-context.sh links <KEY>`' '`trap-drafter`' 'commit the known-traps file'; do
@@ -204,6 +215,19 @@ for w in '/asdlc:jira-trap' '`known-traps.sh`' '`trap-write.sh`, human only' '`j
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the CHANGELOG entry"
 assert_eq "$(printf '%s\n' "$cl" | grep -nE '(^|[^A-Za-z0-9])C[0-9]+([^0-9]|$)' || true)" "" "no critic row ids in the CHANGELOG entry"
+
+t "release 1.25.0"
+assert_eq "$(grep -c '^## \[1.25.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.25.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.25.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.25.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.25.0\]/,/^## \[1.24.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Changed" "### Security note" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.25.0 has $h"; done
+for w in 'trap-drafter' 'fails closed' 'agent_type' 'does not block' 'getJiraIssue' 'single identifier part' '64 bytes' 'crafted draft' 'fingerprint re-check' 'Nothing to do'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.25.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.25.0 entry"
+assert_contains "$(cat "$ROOT/README.md")" "Since 1.25.0" "root README has the 1.25.0 paragraph"
+assert_contains "$(cat "$P/jira/README.md")" "The drafter's write scope (since 1.25.0)" "jira README describes the write scope"
 JR="$P/jira/README.md"
 assert_eq "$(grep -c '^## Drafting a known trap: /asdlc:jira-trap (since 1.24.0)$' "$JR")" "1" "README section"
 sec="$(sed -n '/^## Drafting a known trap/,/^## The ticket context/p' "$JR")"

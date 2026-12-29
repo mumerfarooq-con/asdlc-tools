@@ -35,23 +35,49 @@
 # the message then says to run plan-state.sh release <ID> if that build is over.
 #
 # Fast: no config, or no EDIT_GUARD=on, exits before jq, git or any claim is read; no claim
-# directory exits before git. No network, no writes.
+# directory exits before git. No network, no writes. (The drafter rule below runs first, but only
+# for an input that holds the text "trap-drafter".)
+#
+# The drafter rule (M6 S3), always on, whatever the config says and whether or not a build holds a claim:
+# a Write, Edit, MultiEdit or NotebookEdit by the trap-drafter agent (the input's agent_type is
+# "trap-drafter" or "<plugin>:trap-drafter", as in "asdlc:trap-drafter"; the main session's input has
+# none) is allowed only at <MAIN>/plans/<KEY>/trap/draft.md, and refused anywhere else, the docs files
+# and paths outside the project included. <MAIN> is the physical path of CLAUDE_PROJECT_DIR (else the
+# directory the hook runs in). Allowed iff both physical readings of the path (as written, and with "."
+# and ".." folded first) equal that file, <KEY> is a ticket key, none of plans, <KEY>, trap or draft.md
+# (below <MAIN>) is a symlink, draft.md is absent or a regular file, and plans/<KEY>/trap/record is a
+# regular file (only a gathered bug's draft is writable; another gathered bug's draft is allowed, and
+# the hash binding of the human-only writer covers that). One jq call, no lib.sh, no git.
+#   Fail mode: this rule fails CLOSED. Once the input names the drafter, an error of the guard (bad
+#   JSON, jq missing, a path it cannot resolve, any command that fails) refuses with one line. With bad
+#   JSON or no jq the input "names the drafter" only by the strict raw test of an "agent_type" key
+#   (a mention inside an edit's escaped content does not match), else the call falls through to the
+#   rules below, which fail open. With good JSON only jq's agent_type decides.
+#   Limits: it refuses when it runs. A hook that times out or is killed does not block (Claude Code's
+#   rule), and it needs a Claude Code that sends agent_type. The check of the gather fingerprint
+#   after the draft (known-traps.sh prepare) stays the backstop.
 #
 # Fail open: any error of its own (bad JSON, jq or git missing, a claim it cannot read, a failed
 # command under set -e) allows the edit with one warning line on stderr. The EXIT trap is the only
 # way out, and exit 2 happens only when DENY was set on purpose: a stray exit 2 from a sourced
-# helper (die 2) is an error, so it allows too. Edits never break because of the guard.
+# helper (die 2) is an error, so it allows too. Edits never break because of the guard (except the drafter rule above, which fails closed).
 #
 # Exit codes: 0 the edit is allowed (the cases above, and every error of the guard itself, with one
-# warning line); 2 refused, only when DENY was set (one line on stderr: the reason the model sees).
+# warning line, except an error in the drafter rule); 2 refused, only when DENY was set (one line on
+# stderr: the reason the model sees; the drafter rule also sets it when its own check fails).
 # The exit 3 below ends only the subshell that lists the claims (the project directory cannot be
 # entered); the guard then allows with a warning.
 set -euo pipefail
 
-DENY=""; DONE=0
+DENY=""; DENY_DRAFT=""; DONE=0; DRAFTER=0
+DRAFTER_RAW='"agent_type"[[:space:]]*:[[:space:]]*"([^"\\]*:)?trap-drafter"'
 guard_exit() {
   local rc=$?
   trap - EXIT
+  # A drafter call that ended without a decision (an error of the guard): fail closed.
+  if [ -z "$DENY" ] && [ "$DRAFTER" = 1 ] && [ "$DONE" != 1 ]; then
+    DENY="asdlc edit guard: could not check a trap drafter write (internal error, exit $rc); refused"
+  fi
   if [ -n "$DENY" ]; then printf '%s\n' "$DENY" >&2; exit 2; fi
   # Not through allow: an error. ($? alone is not enough: bash leaves it 0 after some fatal errors,
   # such as a sourced file that is missing.)
@@ -60,40 +86,8 @@ guard_exit() {
 }
 trap guard_exit EXIT
 allow() { DONE=1; exit 0; }                                                          # a decision: allowed
+refuse() { DENY="$1"; exit 2; }                                                      # a decision: refused
 allow_warn() { echo "asdlc edit guard: $1; the edit is allowed" >&2; DONE=1; exit 0; }   # <why>: fail open
-
-unset CDPATH
-PD="${CLAUDE_PROJECT_DIR:-$PWD}"
-CONF="$PD/.asdlc/jira.conf"
-# The fast path: no config, or no line that could set EDIT_GUARD=on, is the default (off).
-[ -f "$CONF" ] || allow
-grep -qE '^[[:space:]]*EDIT_GUARD[[:space:]]*=[[:space:]]*["'\'']?on' "$CONF" 2>/dev/null || allow
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The config is parsed against the allowlist (lib.sh), never sourced. Its warnings (an unknown key)
-# belong to the scripts that use it, not to every edit.
-. "$HERE/../jira/scripts/lib.sh"
-asdlc_conf_defaults
-asdlc_conf_parse "$CONF" 2>/dev/null
-[ "$EDIT_GUARD" = on ] || allow
-
-command -v jq >/dev/null 2>&1 || allow_warn "jq is not installed"
-IN="$(cat)"
-printf '%s' "$IN" | jq -e 'type == "object"' >/dev/null 2>&1 || allow_warn "could not read the hook input (not a JSON object)"
-SID="$(printf '%s' "$IN" | jq -r '.session_id // "" | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:80]' 2>/dev/null)" \
-  || allow_warn "could not read the hook input"
-ICWD="$(printf '%s' "$IN" | jq -j '.cwd // "" | tostring' 2>/dev/null)" || allow_warn "could not read the hook input"
-FP="$(printf '%s' "$IN" | jq -j '.tool_input.file_path // .tool_input.notebook_path // "" | tostring' 2>/dev/null)" \
-  || allow_warn "could not read the hook input"
-[ -n "$FP" ] || allow   # no path: nothing to guard (the tool itself refuses such a call)
-
-MAIN="$(cd "$PD" 2>/dev/null && pwd -P)" || allow_warn "the project directory $PD is not readable"
-# No claim directory at all: no build to guard (and no git call).
-compgen -G "$MAIN/plans/*/.run.lock" >/dev/null || allow
-command -v git >/dev/null 2>&1 || allow_warn "git is not installed"
-TOP="$(git -C "$MAIN" rev-parse --show-toplevel 2>/dev/null)" || allow   # not a checkout: not this layout
-TOP="$(cd "$TOP" 2>/dev/null && pwd -P)" || allow
-[ "$TOP" = "$MAIN" ] || allow   # the session is not at a checkout's top level: not this layout
 
 # norm_path <abs path>: "." , ".." and repeated slashes folded, lexically.
 norm_path() {
@@ -146,6 +140,99 @@ phys_path() {
   printf '%s\n' "${t:-/}"
 }
 under() { [ "$1" = "$2" ] || case "$1" in "$2"/*) return 0 ;; *) return 1 ;; esac; }   # <path> <dir>
+
+
+# The drafter rule (always on). Called only when the raw input holds the text "trap-drafter".
+# Fail closed: DRAFTER=1 makes guard_exit refuse on any error of this function that is not a decision.
+# One jq call, no lib.sh, no git.
+KEY_OK_HEAD="ABCDEFGHIJKLMNOPQRSTUVWXYZ"; KEY_OK_TAIL="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+drafter_guard() {
+  local f="" jrc=0 AT="" DCWD="" DFP="" DMAIN="" T="" LEX="" LN="" KEY="" pre num d1 d2 shown
+  if command -v jq >/dev/null 2>&1; then
+    f="$(printf '%s' "$IN" | jq -j 'if type == "object" then [(.agent_type // "" | tostring), (.cwd // "" | tostring), (.tool_input.file_path // .tool_input.notebook_path // "" | tostring)] | join("\u0001") + "\u0001." else empty end' 2>/dev/null)" || jrc=$?
+    if [ "$jrc" = 0 ]; then
+      f="${f%$'\001'.}"   # the sentinel keeps $(...) from stripping a trailing newline of file_path
+      [ -n "$f" ] || return 0   # valid JSON that is not an object: not a call we can attribute
+    else
+      printf '%s' "$IN" | grep -Eq "$DRAFTER_RAW" 2>/dev/null || return 0
+      refuse "asdlc edit guard: could not check a trap drafter write (bad hook input); refused"
+    fi
+  else
+    printf '%s' "$IN" | grep -Eq "$DRAFTER_RAW" 2>/dev/null || return 0
+    refuse "asdlc edit guard: could not check a trap drafter write (jq is not installed); refused"
+  fi
+  AT="${f%%$'\001'*}"; f="${f#*$'\001'}"; DCWD="${f%%$'\001'*}"; DFP="${f#*$'\001'}"
+  case "$AT" in trap-drafter|*:trap-drafter) ;; *) return 0 ;; esac
+  DRAFTER=1
+  shown="$(printf '%s' "$DFP" | LC_ALL=C tr -d '\000-\037\177' | head -c 200)"
+  DENY_DRAFT="asdlc edit guard: the trap drafter may write only plans/<KEY>/trap/draft.md; refused $shown"
+  [ -n "$DFP" ] || refuse "$DENY_DRAFT"
+  # A control byte (a trailing newline above all: the helpers below read paths through $(...), which strips it) is never a draft path.
+  case "$DFP" in *[[:cntrl:]]*) refuse "$DENY_DRAFT" ;; esac
+  DMAIN="$(cd "${CLAUDE_PROJECT_DIR:-$PWD}" 2>/dev/null && pwd -P)" || refuse "asdlc edit guard: could not check a trap drafter write (the project directory is not readable); refused"
+  case "$DFP" in
+    /*) ;;
+    *) case "$DCWD" in /*) DFP="$DCWD/$DFP" ;; *) DFP="${CLAUDE_PROJECT_DIR:-$PWD}/$DFP" ;; esac ;;
+  esac
+  T="$(phys_path "$DFP")" || refuse "asdlc edit guard: could not check a trap drafter write (could not resolve the path); refused"
+  LN="$(norm_path "$DFP")"
+  LEX="$(phys_path "$LN")" || refuse "asdlc edit guard: could not check a trap drafter write (could not resolve the path); refused"
+  # Shape: <MAIN>/plans/<KEY>/trap/draft.md, both physical readings of the path
+  case "$T" in "$DMAIN"/plans/?*/trap/draft.md) ;; *) refuse "$DENY_DRAFT" ;; esac
+  KEY="${T#"$DMAIN"/plans/}"; KEY="${KEY%/trap/draft.md}"
+  # A ticket key: [A-Z][A-Z0-9_]*-[0-9]+, at most 64 bytes (the same rule as asdlc_is_key64 in scripts/learn-lib.sh;
+  # this hook sources no lib, so it keeps its own copy, and tests/jira/test-edit-guard-drafter.sh and test-learn.sh pin them together)
+  pre="${KEY%-*}"; num="${KEY##*-}"
+  [ "${#KEY}" -le 64 ] && [ "$pre" != "$KEY" ] && [ -n "$pre" ] && [ -n "$num" ] || refuse "$DENY_DRAFT"
+  case "$num" in *[!0123456789]*) refuse "$DENY_DRAFT" ;; esac
+  case "${pre:0:1}" in ["$KEY_OK_HEAD"]) ;; *) refuse "$DENY_DRAFT" ;; esac
+  case "$pre" in *[!"$KEY_OK_TAIL"]*) refuse "$DENY_DRAFT" ;; esac
+  [ "$T" = "$DMAIN/plans/$KEY/trap/draft.md" ] && [ "$LEX" = "$T" ] || refuse "$DENY_DRAFT"
+  # No symlink below <MAIN>, in the physical path or in the path as written (ancestors of <MAIN> may be links)
+  d1="$DMAIN/plans/$KEY/trap"
+  for d2 in "$DMAIN/plans" "$DMAIN/plans/$KEY" "$d1" "$T"; do [ ! -L "$d2" ] || refuse "$DENY_DRAFT"; done
+  case "$LN" in */plans/?*/trap/draft.md) ;; *) refuse "$DENY_DRAFT" ;; esac
+  d1="${LN%/trap/draft.md}"
+  for d2 in "${d1%/*}" "$d1" "$d1/trap" "$LN"; do [ ! -L "$d2" ] || refuse "$DENY_DRAFT"; done
+  # Only a gathered bug's draft is writable; an existing draft.md is a regular file
+  [ -f "$DMAIN/plans/$KEY/trap/record" ] && [ ! -L "$DMAIN/plans/$KEY/trap/record" ] || refuse "$DENY_DRAFT"
+  [ ! -e "$T" ] || [ -f "$T" ] || refuse "$DENY_DRAFT"
+  allow
+}
+unset CDPATH
+PD="${CLAUDE_PROJECT_DIR:-$PWD}"
+CONF="$PD/.asdlc/jira.conf"
+IN="$(cat)"   # the input is read once
+# The drafter rule comes first, whatever the config says; a plain substring test keeps every other edit off it.
+case "$IN" in *trap-drafter*) drafter_guard ;; esac
+# The fast path: no config, or no line that could set EDIT_GUARD=on, is the default (off).
+[ -f "$CONF" ] || allow
+grep -qE '^[[:space:]]*EDIT_GUARD[[:space:]]*=[[:space:]]*["'\'']?on' "$CONF" 2>/dev/null || allow
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The config is parsed against the allowlist (lib.sh), never sourced. Its warnings (an unknown key)
+# belong to the scripts that use it, not to every edit.
+. "$HERE/../jira/scripts/lib.sh"
+asdlc_conf_defaults
+asdlc_conf_parse "$CONF" 2>/dev/null
+[ "$EDIT_GUARD" = on ] || allow
+
+command -v jq >/dev/null 2>&1 || allow_warn "jq is not installed"
+printf '%s' "$IN" | jq -e 'type == "object"' >/dev/null 2>&1 || allow_warn "could not read the hook input (not a JSON object)"
+SID="$(printf '%s' "$IN" | jq -r '.session_id // "" | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:80]' 2>/dev/null)" \
+  || allow_warn "could not read the hook input"
+ICWD="$(printf '%s' "$IN" | jq -j '.cwd // "" | tostring' 2>/dev/null)" || allow_warn "could not read the hook input"
+FP="$(printf '%s' "$IN" | jq -j '.tool_input.file_path // .tool_input.notebook_path // "" | tostring' 2>/dev/null)" \
+  || allow_warn "could not read the hook input"
+[ -n "$FP" ] || allow   # no path: nothing to guard (the tool itself refuses such a call)
+
+MAIN="$(cd "$PD" 2>/dev/null && pwd -P)" || allow_warn "the project directory $PD is not readable"
+# No claim directory at all: no build to guard (and no git call).
+compgen -G "$MAIN/plans/*/.run.lock" >/dev/null || allow
+command -v git >/dev/null 2>&1 || allow_warn "git is not installed"
+TOP="$(git -C "$MAIN" rev-parse --show-toplevel 2>/dev/null)" || allow   # not a checkout: not this layout
+TOP="$(cd "$TOP" 2>/dev/null && pwd -P)" || allow
+[ "$TOP" = "$MAIN" ] || allow   # the session is not at a checkout's top level: not this layout
 
 # This session's live build claims, one "<ID> <tree>" per line (tree "-" when none is recorded). A
 # subshell: plan-lib's die and EXIT trap stay in it, and any failure there is a fail-open warning here.
