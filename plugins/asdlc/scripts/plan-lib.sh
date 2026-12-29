@@ -43,7 +43,7 @@ plan_base() { PLAN_BASE="${plan##*/}"; [ "$PLAN_BASE" = .plan.md ] || PLAN_BASE=
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}';
         else shasum -a 256 | awk '{print $1}'; fi; }
 
-has_block() { head -n1 "$1" 2>/dev/null | grep -qE "$MARKER_RE"; }
+has_block() { head -n1 "$1" 2>/dev/null | grep -E "$MARKER_RE" >/dev/null; }
 
 # True if the whole value matches the ERE. [[ =~ ]] anchors on the whole string, so a value
 # with a newline in it cannot pass by matching only its first line (grep would).
@@ -145,7 +145,7 @@ is_stub() {  # <file>
   t="$(hdr_get "$f" ticket)"
   [ -n "$t" ] || return 1
   [ "$(progress_count "$f")" -eq 0 ] || return 1
-  first="$(body_of "$f" | awk 'NF {print; exit}')"
+  first="$(body_of "$f" | awk 'NF && !d {print; d=1}')"
   [ "$first" = "# $t: stub ($k)" ] || return 1
   STUB_KIND="$k"
   return 0
@@ -756,7 +756,7 @@ EOT
   if [ "$cut" -eq 0 ] && [ -n "$acct" ]; then        # W3
     tmp="$(mktemp "${TMPDIR:-/tmp}/learn-topics.XXXXXX")" || tmp=""
     if [ -n "$tmp" ]; then
-      plan_topics_value <<EOT | head -n 1 | head -c 4096 > "$tmp"
+      plan_topics_value <<EOT | head -n 1 | head -c 4096 > "$tmp" || true
 $approved
 EOT
       if [ -s "$tmp" ]; then

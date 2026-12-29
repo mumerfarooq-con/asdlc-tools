@@ -29,7 +29,9 @@
 # asdlc_pid_lstart P   prints the start time of process P (empty, return 1, when it is gone), in UTC
 #                      and the C locale, so every session prints the same text whatever its TZ.
 # asdlc_pid_live P S   returns 0 when process P is running and its start time is still S, so a
-#                      reused PID never counts as the old session.
+#                      reused PID never counts as the old session. When ps cannot read P's start
+#                      time but kill -0 P succeeds, P counts as running (1.26.1: a failed process
+#                      table read never makes a live claim dead).
 # asdlc_host           prints this machine's name (uname -n).
 # asdlc_machine_id     prints a stable id of this machine: the IOPlatformUUID from ioreg (macOS),
 #                      else the first line of /etc/machine-id (Linux). Returns 1 and prints nothing
@@ -53,8 +55,16 @@ asdlc_pid_lstart() {
 
 asdlc_pid_live() {
   local now
-  now="$(asdlc_pid_lstart "$1")" || return 1
-  [ -n "$2" ] && [ "$now" = "$2" ]
+  [ -n "$2" ] || return 1
+  if ! now="$(asdlc_pid_lstart "$1")"; then
+    # An unreadable process table is not a dead process (1.26.1): ps can fail or print nothing under
+    # load for a process that runs. The process still answering kill -0 counts as live (a claim is
+    # then refused, never taken over); only a process that is really gone is not live.
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null
+    return
+  fi
+  [ "$now" = "$2" ]
 }
 
 # The command name of process $1, without its directory or arguments (empty when it is gone).

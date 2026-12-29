@@ -63,7 +63,7 @@ built() {
 }
 claim_dead() { awk -v d="$DEAD" '$1 == "pid:" {print "pid: " d; next} {print}' "plans/$1/.run.lock/owner" > "$SB/o.t" && mv "$SB/o.t" "plans/$1/.run.lock/owner"; }
 has_line() {  # <output> <line> [what]
-  if printf '%s\n' "$1" | grep -qxF -- "$2"; then ok; else nok "${3:-output} lacks the line [$2]: $1"; fi
+  if printf '%s\n' "$1" | grep -xF -- "$2" >/dev/null; then ok; else nok "${3:-output} lacks the line [$2]: $1"; fi
 }
 nlines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
 main_at() { printf '%s %s' "$(git -C "$SB" symbolic-ref -q HEAD || echo detached)" "$(git -C "$SB" rev-parse HEAD)"; }

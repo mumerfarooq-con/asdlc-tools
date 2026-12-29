@@ -481,7 +481,7 @@ cmd_build() {
   if [ "$PLAN_WAS" = STALE ]; then mv -f "plans/$KEY.plan.md" "plans/$KEY.plan.prev.md"; fi
   keep_changes=0
   if [ -f "$root/changes.md" ] && [ -f "plans/$KEY.plan.prev.md" ]; then
-    cfp="$(sed -n 's/^Approved fingerprint: //p' "$root/changes.md" | head -n1)"
+    cfp="$(sed -n '/^Approved fingerprint: /{s///p;q;}' "$root/changes.md")"
     pfp="$("$PS" get "plans/$KEY.plan.prev.md" ticket_fingerprint 2>/dev/null)" || pfp=""
     if [[ $cfp =~ ^sha256:[0-9a-f]{64}$ ]] && [ "$cfp" = "$pfp" ]; then keep_changes=1; fi
   fi
@@ -605,11 +605,11 @@ cmd_check() {
 
   if [ "$src" = mcp ]; then
     # An mcp plan is checked through MCP only; a REST token is not asked for and not used.
-    why="$( (need_jira_base; asdlc_need_marker) 2>&1 )" || unchecked "configuration problem: $(printf '%s' "$why" | head -n1 | oneline)"
+    why="$( (need_jira_base; asdlc_need_marker) 2>&1 )" || unchecked "configuration problem: $(printf '%s' "${why%%$'\n'*}" | oneline)"
     [ "${JIRA_TRANSPORT:-auto}" != rest ] ||
       unchecked "this plan was made over the Atlassian MCP and JIRA_TRANSPORT=rest forbids MCP; unset it, or /asdlc:plan replan $KEY to plan over REST"
   else
-    why="$( (asdlc_need_jira; asdlc_need_marker) 2>&1 )" || unchecked "configuration problem: $(printf '%s' "$why" | head -n1 | oneline)"
+    why="$( (asdlc_need_jira; asdlc_need_marker) 2>&1 )" || unchecked "configuration problem: $(printf '%s' "${why%%$'\n'*}" | oneline)"
   fi
 
   TMPD="$(mktemp -d)" || unchecked "no temp directory"

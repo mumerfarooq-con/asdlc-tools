@@ -68,7 +68,7 @@ lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # The one transition selector, for both transports: the id of the first transition whose
 # target status or own name is $TARGET (given the transitions JSON), empty if none.
-pick_transition() { jq -r --arg s "$TARGET" '.transitions[]? | select((.to.name==$s) or (.name==$s)) | .id' <<<"$1" | head -n1; }
+pick_transition() { jq -r --arg s "$TARGET" '.transitions[]? | select((.to.name==$s) or (.name==$s)) | .id' <<<"$1" | awk '!d {print; d=1}'; }
 list_transitions() { jq -r '.transitions[]? | "  - \(.name)  ->  \(.to.name)"' <<<"$1" >&2; }
 
 not_moved() {  # <status> : the one failure line, for both transports

@@ -650,7 +650,7 @@ case "$cmd" in
               if "$PS" release "$p" >/dev/null; then echo "$id: released this session's claim"
               else echo "warn: could not release this session's claim on $id" >&2; fi
             fi ;;
-        10) echo "skipped $id: another session holds its claim live — $(printf '%s' "$rx" | head -n1 | tr -cd '[:print:]')" ;;
+        10) echo "skipped $id: another session holds its claim live — $(printf '%s' "${rx%%$'\n'*}" | tr -cd '[:print:]')" ;;
         11) # No approval hash (a stamp hash, plan-lib.sh read_plan_hash): it was never approved, so the
             # approved part cannot have changed; say which.
             plan="$p"; read_plan_hash

@@ -196,7 +196,7 @@ blocker_check() {  # <issue.json>
   [ -n "$types" ] || return 0
   while IFS="$(printf '\t')" read -r t k c; do
     tl="$(asdlc_trim "$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]')")"
-    printf '%s\n' "$types" | grep -qxF -- "$tl" || continue
+    printf '%s\n' "$types" | grep -xF -- "$tl" >/dev/null || continue
     c="$(printf '%s' "$c" | tr '[:upper:]' '[:lower:]')"
     [ "$c" != done ] || continue
     if ! asdlc_is_key "$k"; then bad=1; continue; fi

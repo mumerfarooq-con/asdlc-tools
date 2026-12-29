@@ -59,10 +59,10 @@ while IFS= read -r m; do
 done < <(jq -r '.hooks[][].matcher' "$HJ")
 BBM="$(jq -r '.hooks.PostToolUse[] | select(.hooks[0].command | endswith(" bb")) | .matcher' "$HJ")"
 for s in mcp__bitbucket__createPR mcp__claude_ai_Bitbucket__x mcp__my-bitbucket-server__t mcp__BitBucket_x__t; do
-  printf '%s' "$s" | grep -qE "$BBM" && ok || nok "bb matcher misses server in $s"
+  printf '%s' "$s" | grep -E "$BBM" >/dev/null && ok || nok "bb matcher misses server in $s"
 done
 for s in mcp__claude_ai_Gmail__search mcp__claude_ai_Atlassian__getJiraIssue mcp__gmail__bitbucketThing mcp__x__Bitbucket__y; do
-  printf '%s' "$s" | grep -qE "$BBM" && nok "bb matcher takes $s" || ok
+  printf '%s' "$s" | grep -E "$BBM" >/dev/null && nok "bb matcher takes $s" || ok
 done
 assert_contains "$(sed -n '/^compgen/p' "$P/hooks/mcp-capture.sh")" "plans/*/.mcp/*/request.json" "the one-glob fast path (a ticket slot per session)"
 assert_eq "$(grep -cE 'curl|wget|asdlc_http' "$P/hooks/mcp-capture.sh")" "0" "the hook makes no network calls"
@@ -573,13 +573,13 @@ jr_tools="$(sed -n 's/^allowed-tools: //p' "$P/commands/jira-run.md" | tr ',' '\
 # The skills are jira-run's own Skill(asdlc:<name>) entries, so a new one is checked too.
 jr_skills="$(printf '%s\n' "$jr_tools" | sed -n 's/^Skill(asdlc:\([a-z0-9-]*\))$/\1/p')"
 for sk in implement-prd review-pr; do
-  printf '%s\n' "$jr_skills" | grep -qxF "$sk" && ok || nok "jira-run's Skill entries miss $sk (the list is not being read)"
+  printf '%s\n' "$jr_skills" | grep -xF "$sk" >/dev/null && ok || nok "jira-run's Skill entries miss $sk (the list is not being read)"
 done
 for sk in $jr_skills; do
   if [ -f "$P/commands/$sk.md" ]; then ok; else nok "jira-run runs Skill(asdlc:$sk) but commands/$sk.md is missing"; continue; fi
   while IFS= read -r rule; do
     [ -n "$rule" ] || continue
-    if printf '%s\n' "$jr_tools" | grep -qxF -- "$rule"; then ok; else nok "jira-run lacks $sk's pre-approval: $rule"; fi
+    if printf '%s\n' "$jr_tools" | grep -xF -- "$rule" >/dev/null; then ok; else nok "jira-run lacks $sk's pre-approval: $rule"; fi
   done <<EOF
 $(sed -n 's/^allowed-tools: //p' "$P/commands/$sk.md" | tr ',' '\n' | sed 's/^ *//')
 EOF
@@ -1645,7 +1645,9 @@ exit_codes_unlisted() {  # <script>
   para="$(awk '/^set -euo pipefail/ {exit} /^# Exit codes/ {on=1} on && !/^#/ {exit} on {print}' "$1")"
   [ -n "$para" ] || { echo "no '# Exit codes' header"; return 0; }
   codes="$(exit_codes_literal "$1")"
-  for n in $codes; do printf '%s' "$para" | grep -qE "(^|[^0-9.])$n([^0-9.]|\$)" || echo "$n"; done
+  # No grep -q here (1.26.1): it exits at the first match, the writer of a long header can then be killed by
+  # SIGPIPE, and under pipefail that reads as "no match" (a flake under load). Reading all input never does.
+  for n in $codes; do printf '%s' "$para" | grep -E "(^|[^0-9.])$n([^0-9.]|\$)" >/dev/null || echo "$n"; done
 }
 # Every script of both plugins (asdlc's impact-core.sh and ovo's are links to shared/scripts/impact-core.sh),
 # with one kind left out: the sourced libraries that never exit return a status, described at each
@@ -1672,7 +1674,33 @@ ec="$(mktemp)"; printf '#!/usr/bin/env bash\n# Exit codes: 0 done, 2 refused.\ns
 assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "1 7 " "a missing code is reported (and a commented one is not)"
 printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 2\n' > "$ec"
 assert_eq "$(exit_codes_unlisted "$ec")" "no '# Exit codes' header" "a script with no header is reported"
+# 1.26.1: a long header whose code is named first is still found (the match must not depend on a SIGPIPE race:
+# 300 KB is far over a pipe's buffer, so a reader that stopped at its first match would always kill the writer)
+{ printf '#!/usr/bin/env bash\n# Exit codes: 0 done, 18 over the cap.\n'; awk 'BEGIN {for (i = 0; i < 4000; i++) print "#   filler line of the header paragraph, long enough to fill a pipe: 0000000000000000"}'
+  printf 'set -euo pipefail\nexit 18\n'; } > "$ec"
+assert_eq "$(exit_codes_unlisted "$ec" | tr '\n' ' ')" "" "a code named first in a header over a pipe's buffer is found"
 rm -f "$ec"
+t "1.26.1: nothing under plugins/ or tests pipes into grep -q (it exits at its first match: SIGPIPE under pipefail flips the result)"
+# A producer piped into the quiet flag of grep can be killed by SIGPIPE once grep has its match, and under pipefail that
+# reads as "no match" (the 1.26.1 flakes). Read all the input instead (grep ... >/dev/null), or give grep a file or a
+# here-string. A justified exception is a line ending in "# pipe-q-ok: <why>". Comment-only lines are not code.
+PIPE_Q='\|[[:space:]]*(grep|egrep|fgrep|rg)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(-[A-Za-z]*q|--quiet|--silent)'
+pipe_q_lines() {  # <file>...: the code lines that pipe into a quiet grep, without an allow-list tag
+  grep -nHE -- "$PIPE_Q" "$@" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# pipe-q-ok: ' || true
+}
+pq_n=0
+for f in "$ROOT"/plugins/*/*.sh "$ROOT"/plugins/*/*/*.sh "$ROOT"/plugins/*/*/*/*.sh "$ROOT"/shared/scripts/*.sh "$ROOT"/tests/jira/*.sh "$ROOT"/tests/ovo/*.sh; do
+  [ -f "$f" ] || continue
+  pq_n=$((pq_n + 1))
+  assert_eq "$(pipe_q_lines "$f")" "" "${f#"$ROOT"/}: no pipe into grep -q"
+done
+[ "$pq_n" -ge 100 ] && ok || nok "the grep -q pin covered $pq_n files, want at least 100"
+pq="$(mktemp)"
+# The fixture is built from pieces (g, tag) so this line does not itself match the scan or carry the exception tag.
+g=grep; tag="# pipe-q-ok: tiny"
+printf 'x | %s -qE a\ny | %s -E -q b\nz | %s --quiet c\n# w | %s -q d\nv | %s -q e %s\n%s -q f file\n%s -q g <<<"$h"\nk | %s -E a >/dev/null\n' "$g" "$g" "$g" "$g" "$g" "$tag" "$g" "$g" "$g" > "$pq"
+assert_eq "$(pipe_q_lines "$pq" | cut -d: -f2 | tr '\n' ' ')" "1 2 3 " "the pin catches -qE, -E -q and --quiet, and skips comments, tagged lines, files, here-strings and a full read"
+rm -f "$pq"
 t "M4b S1-4: ticket-lib.sh is sourced and sets no options; the generic ticket templates ship"
 assert_not_contains "$(head -n1 "$P/jira/scripts/ticket-lib.sh")" "#!" "ticket-lib.sh is sourced, not run"
 assert_eq "$(grep -cE '^[[:space:]]*set -[euo]' "$P/jira/scripts/ticket-lib.sh")" "0" "ticket-lib.sh sets no shell options"
@@ -1723,7 +1751,7 @@ opener_writes="$({ sed -n '/^mcp_request_open()/,/^}/p' "$JS/mcp-lib.sh"
 assert_eq "$(printf '%s\n' "$hook_reads" | grep -c '^kind$')" "1" "the extraction finds the hook's kind read"
 [ "$(printf '%s\n' "$hook_reads" | wc -l)" -ge 9 ] && ok || nok "found only $(printf '%s\n' "$hook_reads" | wc -l) request fields in the hook"
 for fld in $hook_reads; do
-  printf '%s\n' "$opener_writes" | grep -qx "$fld" && ok || nok "the hook reads request field '$fld', which no opener writes"
+  printf '%s\n' "$opener_writes" | grep -x "$fld" >/dev/null && ok || nok "the hook reads request field '$fld', which no opener writes"
 done
 
 t "M4b S1-5: context.md carries the Ticket check and the sections; a bad override template is exit 4"

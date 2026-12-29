@@ -134,7 +134,7 @@ t "the transport functions never end the script (N-9): no exit in them"
 for fn in fetch_comments rest_read_issue source_read; do
   body="$(awk -v f="$fn" '$0 ~ "^" f "\\(\\)" {on=1} on {print} on && /^}/ {exit}' "$S/jira-context.sh")"
   assert_contains "$body" "$fn()" "found $fn"
-  if printf '%s\n' "$body" | grep -qE '(^|[^A-Za-z_-])exit([^A-Za-z_-]|$)'; then nok "$fn calls exit"; else ok; fi
+  if printf '%s\n' "$body" | grep -E '(^|[^A-Za-z_-])exit([^A-Za-z_-]|$)' >/dev/null; then nok "$fn calls exit"; else ok; fi
 done
 
 t "SF-2: the facts output holds exactly the six facts the fingerprint and the change report know (both sources)"

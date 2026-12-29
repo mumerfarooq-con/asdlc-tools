@@ -465,9 +465,9 @@ cp_read_env() {  # <tree>
   re_ok "$k" '^[A-Za-z0-9][A-Za-z0-9._-]*$' || return 0
   cp_key_of_plan "$k" || return 0
   CP_ENV=1; CP_ENV_KEY="$k"
-  CP_ENV_SUFFIX="$(sed -n 's/^ASDLC_TEST_DB_SUFFIX=//p' "$f" | head -n1)"
+  CP_ENV_SUFFIX="$(sed -n '/^ASDLC_TEST_DB_SUFFIX=/{s///p;q;}' "$f")"
   re_ok "$CP_ENV_SUFFIX" '^_[a-z0-9_]+$' || CP_ENV_SUFFIX=""
-  CP_ENV_PORT="$(sed -n 's/^ASDLC_TEST_PORT=//p' "$f" | head -n1)"
+  CP_ENV_PORT="$(sed -n '/^ASDLC_TEST_PORT=/{s///p;q;}' "$f")"
   re_ok "$CP_ENV_PORT" '^[0-9]{1,5}$' || CP_ENV_PORT=""
   CP_ENV_LINES="$(grep -E '^[A-Z][A-Z0-9_]*=' "$f" | grep -v '^ASDLC_' || true)"
 }
@@ -512,9 +512,9 @@ cp_tree() {
     0) CP_TREE="$(printf '%s\n' "$out" | sed -n 's/^T://p' | tail -n1)"
        CP_LEGACY="$(printf '%s\n' "$out" | sed -n 's/^L://p' | tail -n1)"
        CP_BRANCH="$(printf '%s\n' "$out" | sed -n 's/^B://p' | tail -n1)" ;;
-    1) CP_WHY="$(printf '%s\n' "$out" | head -n1)"     # without start-branch's advice: the plan is finished
+    1) CP_WHY="${out%%$'\n'*}"     # without start-branch's advice: the plan is finished
        CP_WHY="${CP_WHY%%; run-state.sh start-branch*}"; CP_WHY="${CP_WHY%% (run-state.sh start-branch*}" ;;
-    *) die 2 "$(printf '%s\n' "$out" | head -n1); nothing done" ;;
+    *) die 2 "${out%%$'\n'*}; nothing done" ;;
   esac
 }
 # Steps 2 and 3 for the plan worktree CP_TREE: CP_KEPT (a reason) keeps it, links included; else its links
@@ -528,7 +528,7 @@ cp_worktree() {
   fi
   tree_links_judge "$t"
   if [ -z "$CP_KEPT" ] && [ -n "$TREE_LINK_FILES" ]; then
-    CP_KEPT="$t/$(printf '%s' "$TREE_LINK_FILES" | head -n1) is a real file or directory at a WORKTREE_LINKS path, not a link to the main checkout"
+    CP_KEPT="$t/${TREE_LINK_FILES%%$'\n'*} is a real file or directory at a WORKTREE_LINKS path, not a link to the main checkout"
   fi
   if [ -z "$CP_KEPT" ]; then
     if st="$(git --no-optional-locks -C "$t" status --porcelain --untracked-files=normal 2>/dev/null)"; then
@@ -604,7 +604,7 @@ cleanup_plan() {
   if [ "$rc" = 0 ]; then
     printf '%s\n' "$out" | grep '^cleared ' || true
   else
-    echo "kept test env file $te/.asdlc/test.env: $(printf '%s\n' "$out" | head -n1 | tr -cd '[:print:]')"
+    echo "kept test env file $te/.asdlc/test.env: $(printf '%s' "${out%%$'\n'*}" | tr -cd '[:print:]')"
     CP_KEPT="its test env file was not cleared (above)"
     CP_FINAL=12       # with no worktree (or in legacy mode) too: the kept file is reported by the exit code
   fi

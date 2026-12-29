@@ -229,14 +229,21 @@ assert_contains "$(cat "$ROOT/README.md")" "Since 1.25.0" "root README has the 1
 assert_contains "$(cat "$P/jira/README.md")" "The drafter's write scope (since 1.25.0)" "jira README describes the write scope"
 t "release 1.26.0"
 assert_eq "$(grep -c '^## \[1.26.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.26.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.26.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.26.0"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.26.0" "1.26.0 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.26.0\]/,/^## \[1.25.0\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.26.0 has $h"; done
 for w in 'learn-draft-lib.sh' 'key-lib.sh' 'ASDLC_KEY_RE' 'LC_ALL=C' 'non-ASCII' 'asdlc_test_seam' 'Nothing to do'; do
   assert_contains "$cl" "$w" "CHANGELOG 1.26.0 names $w"
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.26.0 entry"
+t "release 1.26.1"
+assert_eq "$(grep -c '^## \[1.26.1\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.26.1 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.26.1" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.26.1"' "plugin.json version"
+cl="$(sed -n '/^## \[1.26.1\]/,/^## \[1.26.0\]/p' "$ROOT/CHANGELOG.md")"
+assert_contains "$cl" "### Fixed" "CHANGELOG 1.26.1 has ### Fixed"
+for w in 'kill -0' 'grep -q' 'SIGPIPE' 'pipefail'; do assert_contains "$cl" "$w" "CHANGELOG 1.26.1 names $w"; done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.26.1 entry"
 JR="$P/jira/README.md"
 assert_eq "$(grep -c '^## Drafting a known trap: /asdlc:jira-trap (since 1.24.0)$' "$JR")" "1" "README section"
 sec="$(sed -n '/^## Drafting a known trap/,/^## The ticket context/p' "$JR")"

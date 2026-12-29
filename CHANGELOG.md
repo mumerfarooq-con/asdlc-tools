@@ -4,6 +4,21 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.26.1] - 2026-12-29
+
+Two flaky checks in the test suite made deterministic; one of them was a real fail-open in the claim check.
+
+### Fixed
+
+- A process table that cannot be read no longer makes a live claim look dead. When `ps` failed or printed nothing for a session's process (it can, now and then, on a loaded machine), `asdlc_pid_live` said the process was gone, so a second session could take over a claim that was still held and both sessions then ran. It now asks `kill -0` as well: a process that still answers counts as running, and the claim is refused with exit 10. A process that is really gone is still dead, so crashed sessions are still taken over as before.
+- The test that checks every script's `# Exit codes` header no longer fails now and then on the longest header. It matched with `grep -q` behind a pipe; `grep -q` stops at its first match, the writer of the header could then be killed by SIGPIPE, and under `pipefail` that was read as "code missing". It reads all its input now. A new test with a header far over a pipe's buffer pins it.
+- The same early-exit trap is closed across the shell code. A producer piped into `grep -q` (or `head -n1`, or an `awk` that exits early) can be killed by SIGPIPE under `pipefail`, and the pipeline then reports failure although the answer was found. The product sites (the ticket-state, setup, review-mode, ticket-check and plan helpers, the edit guard, and the first-line reads in `gc-lib.sh`, `tree-lib.sh`, `run-state.sh`, `jira-transition.sh`, `jira-context.sh`, `trap-write.sh`, `learn-draft-lib.sh` and `impact-core.sh`) now read all their input, or read a file with `sed ...q`, or cut a variable. The same goes for every test site. A new hygiene check fails when any script under `plugins/` or `tests/` pipes into `grep -q`, unless the line says `# pipe-q-ok: <why>`.
+- The 20-sessions race tests print every racer's exit code and output when they fail, so a failure can be read from the log.
+
+### Upgrading
+
+Nothing to do.
+
 ## [1.26.0] - 2026-12-29
 
 An internal clean-up of the shell libraries. No change in what the commands do, except one small tightening of the key check.
