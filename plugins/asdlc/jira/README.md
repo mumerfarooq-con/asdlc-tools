@@ -1147,8 +1147,14 @@ confirm a merge or empty the review queue.
 - `jira-mine.sh` — list tickets to plan (`--key/--sprint/--status/--any-status/--anyone`). It
   prints key, summary, status, priority, type and labels, never the description. Over MCP it lists up to
   40 tickets per run (the connector's cap) against 50 over REST, and it warns when there are more.
-- `jira-context.sh` — `fetch <KEY> [--source <s>] | build <KEY> --source <s> | fingerprint <rawdir> | check <plan> | mcp-request | transport | meta <KEY>`:
-  the ticket context, the fingerprint and the stale check (see above).
+- `jira-context.sh` — `fetch <KEY> [--source <s>] | build <KEY> --source <s> | fingerprint <rawdir> | check <plan> | mcp-request | transport | meta <KEY> | links <KEY>`:
+  the ticket context, the fingerprint and the stale check (see above). `links <KEY>` reads the saved
+  `raw/` issue (REST or MCP), with no network and no config, and prints at most 10 lines
+  `CAUSE <KEY> <plan>` (a link whose phrase from this ticket contains "caused by", such as "is caused
+  by") or `RELATED <KEY> <plan>` (the phrase is "relates to"), cause lines first. `<plan>` is
+  `plans/<KEY>.plan.md`, else `plans/<KEY>.plan.prev.md`, else `none`. Only ticket keys are printed,
+  never a link phrase or summary; a malformed key is dropped, and a missing, symlinked or unreadable
+  `raw/` prints nothing.
 - `ticket-to-prd.sh` — **deprecated**, `jira-run` no longer uses it. One ticket → `./prds/<KEY>.md`
   (description only; no comments, parent or images).
 - `run-state.sh` — run registration, recovery and plan worktrees: `lock | unlock [<run-id>] | status |
@@ -1221,6 +1227,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `jira-context.sh fingerprint <rawdir>` | `0` prints `sha256:<hex>`; `1` bad `PIPELINE_COMMENT_MARKER`; `2` usage, or malformed data |
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
 | `jira-context.sh meta <KEY>` | `0` always (an empty line when nothing is saved); `2` usage |
+| `jira-context.sh links <KEY>` | `0` always (nothing printed when nothing is saved); `2` usage |
 | `jira-context.sh transport` | `0` printed; `2` usage, `JIRA_TRANSPORT` not auto/mcp/rest, or a bad `ASDLC_JIRA_MCP_SERVER` |
 | `jira-context.sh mcp-request <KEY> --for … [--tag <8 hex>]` | `0` request opened (`--tag`, for `--for comment` only, stores `questions_tag` in the request so `jira-notify.sh --from-mcp` records the comment id), prints the call; `1` request write failed, config missing, bad `PIPELINE_COMMENT_MARKER`, or `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; the same rule as REST and `jira-mine.sh --mcp-args`); `2` usage, bad server name, no session, a symbolic link in the path |
 | `jira-mine.sh [selection]` (REST) | `0` prints the ticket list (JSON); `1` config or the search failed; `2` unknown option |
