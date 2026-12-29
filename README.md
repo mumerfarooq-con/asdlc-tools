@@ -12,7 +12,7 @@ Two Claude Code plugins in one marketplace. This repository is both their source
 | Plugin | For | Commands |
 |---|---|---|
 | **[Ovo](plugins/ovo/README.md)** | Everyone, in the chat you already use. Zero setup. | `/ovo:impact` |
-| **[ASDLC](#asdlc)** | The full pipeline: approved plans, the Jira leg, a PR review council, a pre-delivery check. | `/asdlc:implement-prd`, `/asdlc:plan`, `/asdlc:jira-run`, `/asdlc:jira-setup`, `/asdlc:review-pr`, `/asdlc:review-tour`, `/asdlc:ship`, `/asdlc:merged`, `/asdlc:pdqc` |
+| **[ASDLC](#asdlc)** | The full pipeline: approved plans, the Jira leg, a PR review council, a pre-delivery check. | `/asdlc:implement-prd`, `/asdlc:plan`, `/asdlc:jira-run`, `/asdlc:jira-setup`, `/asdlc:jira-trap`, `/asdlc:review-pr`, `/asdlc:review-tour`, `/asdlc:ship`, `/asdlc:merged`, `/asdlc:pdqc` |
 
 ### Ovo: for everyone
 
@@ -65,6 +65,7 @@ The rest of this page is about ASDLC.
 | `/asdlc:plan approve\|replan\|validate <ID>` | Approves, re-plans or validates a plan file. Human-only: the model never runs it on its own. |
 | `/asdlc:jira-run` | **Jira leg.** Runs every plan you have approved (implement, open a Bitbucket PR, review, fix), then plans your new tickets and stops for approval. Flags: `--key` (since 1.13.0 it limits both phases to that ticket), `--sprint`, `--status`, `--plan-only`, `--execute-only`, `--reset-executing`. |
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
+| `/asdlc:jira-trap <BUG> [--cause <KEY>] [--fix <commit>]` | **Known traps.** After an escaped bug, drafts a known-traps entry (what looked safe, how to spot it, the rule, the test) and a guard test from the bug's context, the causing ticket's plan and the fix diff. Shows both, and writes the entry into your known-traps file only after you say yes; the guard test stays in the draft. Only you can run it. |
 | `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
 | `/asdlc:review-tour <PR id \| PR URL \| KEY>` | **Human review.** Walks you through the riskiest hunks of a PR, one behaviour question each, and records the hunks you answered. Never approves or merges. |
 | `/asdlc:ship [pr]` | **Ship.** Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
@@ -245,12 +246,13 @@ Every PR comment the plugin posts starts with `[asdlc] `. Details, exit codes an
 
 ### Subagents
 
-All 17 subagents ship inside the asdlc plugin.
+All 18 subagents ship inside the asdlc plugin.
 
 | Workflow | Subagents |
 |---|---|
 | PRD Implementor | `prd-planner`, `plan-critic`, `prd-executor`, `prd-reviewer`, `prd-tester` |
 | PR Review | `pr-reviewer`, `pr-reviewer-security`, `pr-reviewer-correctness`, `pr-reviewer-architecture`, `pr-review-chair`, `review-brief` |
+| Known traps | `trap-drafter` |
 | PDQC | `inspector-contract-consistency`, `inspector-error-edge`, `inspector-documentation`, `inspector-maintainability-debt`, `inspector-operability`, `qa-chair` |
 
 ### Examples
