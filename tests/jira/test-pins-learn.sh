@@ -8,7 +8,8 @@ t "learn-lib.sh is sourced, not run, and sets no shell option"
 assert_not_contains "$(head -n1 "$LIB")" "#!" "no shebang"
 assert_eq "$(grep -cE '^[[:space:]]*(set -[euxo]|set \+[euxo]|trap )' "$LIB" || true)" "0" "no set or trap line"
 assert_eq "$(bash -c ". '$LIB'; echo \$-")" "$(bash -c 'echo $-')" "sourcing leaves the shell options alone"
-assert_eq "$(bash -c ". '$LIB'; trap -p | wc -l | tr -d ' '")" "0" "and sets no trap"
+# Compared with a bare shell: a runner may start bash with a signal ignored, which trap -p lists.
+assert_eq "$(bash -c ". '$LIB'; trap -p")" "$(bash -c 'trap -p')" "and sets no trap"
 [ ! -x "$LIB" ] && ok || nok "learn-lib.sh is executable"
 
 t "the marker constants are the templates' lines; the open-question words are one string"
