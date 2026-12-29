@@ -198,6 +198,7 @@ entries() {  # <how to spot it text>... : a traps doc with one valid entry each 
 }
 
 t "learn_match route (a): a term meets an identifier made of its parts"
+LEARN_TERM_ENTRIES_MAX=99   # these docs name one term in every entry; the cap has its own block below
 entries 'badge_level' 'BadgeLevel' 'badge_levels' 'badge_level_id' 'badgelevelx' 'BADGE_LEVEL' 'the badge level text' 'badge-level' 'a Badge, then Level' > "$D/m1.md"
 assert_eq "$(m 'badge_level' "" "$D/m1.md" traps all)" "T-101${TAB}term${TAB}badge_level
 T-102${TAB}term${TAB}badge_level
@@ -207,6 +208,21 @@ T-106${TAB}term${TAB}badge_level
 T-108${TAB}term${TAB}badge_level" "badge_level: forms that match (not badgelevelx, not words apart)"
 assert_eq "$(m 'BadgeLevel' "" "$D/m1.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 T-103 T-104 T-106 T-108 " "the term in camel case"
 assert_eq "$(m 'badge level' "" "$D/m1.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 T-103 T-104 T-106 T-108 " "a term of two words: the same word"
+LEARN_TERM_ENTRIES_MAX=2
+
+t "learn_match route (a): a term that meets more than LEARN_TERM_ENTRIES_MAX entries names none of them"
+assert_eq "$LEARN_TERM_ENTRIES_MAX" "2" "the cap"
+entries 'course_id' 'course_id and refund_total' 'course_id' > "$D/m3.md"
+assert_eq "$(m 'course_id' "" "$D/m3.md" traps all)" "" "three entries: none"
+assert_eq "$(m 'refund_total' "" "$D/m3.md" traps all)" "T-102${TAB}term${TAB}refund_total" "one entry"
+assert_eq "$(m 'course_id\nrefund_total' "" "$D/m3.md" traps all)" "T-102${TAB}term${TAB}refund_total" "an entry still matches through another term"
+entries 'course_id' 'course_id, CourseId, course_ids' 'x' > "$D/m4.md"
+assert_eq "$(m 'course_id' "" "$D/m4.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 " "two entries: both (an entry naming it three times counts once)"
+entries 'CourseReviewAdmin' 'Course' 'Course' > "$D/m7.md"
+assert_eq "$(m 'Course\nCourseReviewAdmin' "" "$D/m7.md" traps all)" "T-101${TAB}term${TAB}CourseReviewAdmin" "a capped word does not hide a narrower one on the same token"
+entries 'course_id badge_x' 'course_id' 'course_id' > "$D/m5.md"
+assert_eq "$(m 'course_id' "badge" "$D/m5.md" traps all)" "" "route (b) needs a term that names the topic"
+assert_eq "$(m 'course_id\nbadge_color' "badge" "$D/m5.md" traps all)" "T-101${TAB}topic${TAB}badge" "a capped entry still matches through route (b)"
 
 t "learn_match route (a): not a match"
 { printf '<!-- Entries start below this line, newest first. -->\n'
@@ -237,10 +253,17 @@ assert_eq "$(m 'live' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TA
 assert_eq "$(m 'who_can_access\naccess\nlast_checked\nwhere' "" "$FX/access-rules.md" access)" "" "a field key (Who can access:) is not text"
 assert_eq "$(m 'badge_color' "badge" "$FX/access-rules.md" access)" "HD downloads${TAB}topic${TAB}badge" "route (b) on an access entry"
 assert_eq "$(m 'staff' "" "$FX/access-rules.md" access)" "Live chat${TAB}term${TAB}staff" "the Who-can-access value is not text, the grants value is"
+{ printf '<!-- Entries start below this line. -->\n'
+  printf '## Reports\nWho can access: staff\nWhat grants it: report_access and report_permission\nWhere the check lives: x\nAlso shown on screen as: y\nLast checked: 2026-01-01\n'; } > "$D/a3.md"
+assert_eq "$(m 'access_level\npermission_set' "access,permission" "$D/a3.md" access)" "" "route (b) on the access rules: access and permission do not count"
+assert_eq "$(m 'report_x' "report" "$D/a3.md" access)" "Reports${TAB}topic${TAB}report" "another topic does"
+entries 'report_access' > "$D/m6.md"
+assert_eq "$(m 'access_level' "access" "$D/m6.md")" "T-101${TAB}topic${TAB}access" "on the traps they do"
 
 t "learn_match: at most 20 entries, then (+n more); all lists every one"
 { printf '<!-- Entries start below this line, newest first. -->\n'
   for i in $(seq 101 125); do printf '## T-%s | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: t\nHow to spot it: badge_level\nRule: r\nTest: x\n' "$i"; done; } > "$D/m25.md"
+LEARN_TERM_ENTRIES_MAX=99
 R="$(m 'badge_level' "" "$D/m25.md")"
 assert_eq "$(printf '%s\n' "$R" | wc -l | tr -d ' ')" "21" "20 and the last line"
 assert_eq "$(printf '%s\n' "$R" | tail -n 1)" "(+5 more)" "the rest"
@@ -249,6 +272,7 @@ assert_eq "$(m 'badge_level' "" "$D/m25.md" traps all | wc -l | tr -d ' ')" "25"
 assert_eq "$(m 'badge_level' "" "$D/m25.md" traps all | grep -c more || true)" "0" "no more-line with all"
 R="$(printf 'badge_level\n' > "$TT"; learn_match "$TT" "" "$D/m25.md" traps all; echo "rc=$?")"
 assert_eq "$(printf '%s\n' "$R" | tail -n 1)" "rc=0" "status"
+LEARN_TERM_ENTRIES_MAX=2
 
 t "learn_match: a missing, linked or odd file is no match (status 0); wrong arguments are status 2"
 printf 'badge_level\n' > "$TT"

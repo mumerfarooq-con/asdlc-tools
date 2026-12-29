@@ -14,6 +14,7 @@
 #   LEARN_ASK_MISSING    'access rules missing for'  (the open question's words: planner rule, critic
 #                        check, template and the validate warning all say it this way)
 #   LEARN_SHOWN_MAX      20  (learn_match lists at most this many entries, then "(+<n> more)")
+#   LEARN_TERM_ENTRIES_MAX 2 (route (a): a term that meets more entries than this names none of them)
 #   LEARN_CORE           the path of impact-core.sh (a test may point it elsewhere after sourcing)
 #
 # Paths. No output; a refused value is never read and the default is never used in its place.
@@ -76,8 +77,12 @@
 #       letters (a term with a digit is skipped); an entry token that contains _ - or . is first joined
 #       in camel case (badge_level_id -> BadgeLevelId, because the matcher splits at _), then the
 #       matcher's 1 to 3 consecutive parts rule applies. So the term badge_level matches badge_level,
-#       BadgeLevel, badge_levels and badge_level_id, not badgelevelx.
+#       BadgeLevel, badge_levels and badge_level_id, not badgelevelx. A term that meets more than
+#       LEARN_TERM_ENTRIES_MAX entries of <doc> counts for none of them: a core model name (Course) that
+#       most entries name says nothing about which one the change touches. Such an entry can still match
+#       through another term or route (b).
 #     Route (b), a shared topic: a word of <topics csv> that the entry's text names AND some term names.
+#       On the access rules the topics access and permission do not count: every entry is about them.
 #     Output, to stdout: one line per matched entry, in the file's order, tab separated:
 #         <key> <kind> <what>
 #       <key>   the trap's id (T-003), or the access entry's heading (printable ASCII)
@@ -100,6 +105,7 @@ LEARN_ACCESS_MARKER='<!-- Entries start below this line. -->'
 LEARN_TRAPS_MARKER='<!-- Entries start below this line, newest first. -->'
 LEARN_ASK_MISSING='access rules missing for'
 LEARN_SHOWN_MAX=20
+LEARN_TERM_ENTRIES_MAX=2
 _ll="${BASH_SOURCE[0]%/*}"; [ "$_ll" != "${BASH_SOURCE[0]}" ] || _ll=.
 LEARN_CORE="$_ll/impact-core.sh"
 if ! declare -F asdlc_plain_walk >/dev/null 2>&1; then
@@ -341,7 +347,8 @@ LEARN_TERM_AWK='
 # The join. Stdin: tagged lines, in this order: M (entry number of each token line), W (word, term), A
 # (route a: token line, word), B (route b: token line, topic), T (topics the terms name: token line,
 # topic), E (entry: key, text). Prints the matches, or exits 3 on a line that is not what the matcher
-# prints. -v cap (0 = all), ntok, ntt.
+# prints. -v cap (0 = all), ntok, ntt, tmax (LEARN_TERM_ENTRIES_MAX), skipb (",access,permission," on the
+# access rules, else empty: route (b) topics that do not count).
 LEARN_JOIN_AWK='
 function badn(v, max) { return (v !~ /^[0-9]+$/ || v + 0 < 1 || v + 0 > max) }
 BEGIN { FS = "\t" }
@@ -349,11 +356,14 @@ $1 == "M" { M[++nm] = $2; next }
 $1 == "W" { WT[$2] = $3; next }
 $1 == "A" {
   if (NF != 3 || badn($2, ntok) || $3 !~ /^[A-Za-z]+$/ || !(tolower($3) in WT)) { bad = 1; next }
-  e = M[$2 + 0]; if (!(e in WA)) WA[e] = tolower($3); next
+  e = M[$2 + 0]; w = tolower($3)
+  if (!((e, w) in EW)) { EW[e, w] = 1; DF[w]++; WS[e] = WS[e] w "," }
+  next
 }
 $1 == "B" {
   if (NF != 3 || badn($2, ntok) || $3 !~ /^[A-Za-z]+$/) { bad = 1; next }
   e = M[$2 + 0]; w = tolower($3)
+  if (index(skipb, "," w ",")) next
   if (index(BL[e], "," w ",") == 0) BL[e] = (BL[e] == "" ? "," : BL[e]) w ","
   next
 }
@@ -367,8 +377,9 @@ END {
   shown = 0; extra = 0
   for (i = 1; i <= ne; i++) {
     line = ""
-    if (i in WA) line = K[i] "\tterm\t" WT[WA[i]]
-    else if (i in BL) {
+    nw = split(WS[i], A, ",")
+    for (j = 1; j <= nw; j++) if (A[j] != "" && DF[A[j]] <= tmax) { line = K[i] "\tterm\t" WT[A[j]]; break }
+    if (line == "" && (i in BL)) {
       nb = split(BL[i], B, ","); 
       for (j = 1; j <= nb; j++) if (B[j] != "" && (B[j] in TT)) { line = K[i] "\ttopic\t" B[j]; break }
     }
@@ -393,17 +404,27 @@ learn_match() {  # <terms file> <topics csv> <doc> traps|access [all]
 }
 
 learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
-  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t'
+  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t' skipb="" over
   [ "$mode" = all ] || cap="$LEARN_SHOWN_MAX"
+  [ "$kind" = access ] && skipb=",access,permission,"
   learn__awk text "$kind" "$doc" > "$t/entries"
   : > "$t/raw"; : > "$t/cam"; : > "$t/map"; : > "$t/words"; : > "$t/tt"; : > "$t/ra"; : > "$t/rb"; : > "$t/rt"
   LC_ALL=C awk -F'\t' -v rawf="$t/raw" -v camf="$t/cam" -v mapf="$t/map" "$LEARN_TOK_AWK" "$t/entries" || return 1
   head -c 1048576 "$terms" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
     LC_ALL=C awk -v wordsf="$t/words" -v ttf="$t/tt" "$LEARN_TERM_AWK" || return 1
   csv="$(LC_ALL=C awk -F'\t' '{ printf "%s%s", (NR > 1 ? "," : ""), $1 }' "$t/words")"
-  if [ -n "$csv" ] && [ -s "$t/cam" ]; then
+  # The matcher reports one word per token, the first in list order, so a capped word (Course) would
+  # hide a narrower one on the same token (CourseReviewAdmin). Drop the capped words and match again
+  # until none is left to drop; the list only shrinks, so this ends.
+  while [ -n "$csv" ] && [ -s "$t/cam" ]; do
     "$LEARN_CORE" --topic-hits "$csv" "$t/cam" > "$t/ra" 2>/dev/null || return 1
-  fi
+    over="$(LC_ALL=C awk -F'\t' -v tmax="$LEARN_TERM_ENTRIES_MAX" 'NR == FNR { M[NR] = $1; next }
+      !((M[$1], $2) in S) { S[M[$1], $2] = 1; if (++DF[$2] == tmax + 1) printf ",%s", $2 }' "$t/map" "$t/ra")"
+    [ -n "$over" ] || break
+    csv="$(printf '%s\n' "$csv" | LC_ALL=C awk -v over="$over," '{ n = split($0, W, ","); o = ""
+      for (i = 1; i <= n; i++) if (!index(over, "," W[i] ",")) o = o (o == "" ? "" : ",") W[i]; print o }')"
+    : > "$t/ra"
+  done
   if [ -n "$topics" ] && [ -s "$t/raw" ] && [ -s "$t/tt" ]; then
     "$LEARN_CORE" --topic-hits "$topics" "$t/raw" > "$t/rb" 2>/dev/null || return 1
     "$LEARN_CORE" --topic-hits "$topics" "$t/tt" > "$t/rt" 2>/dev/null || return 1
@@ -412,7 +433,8 @@ learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
   {
     sed "s/^/M$tab/" "$t/map"; sed "s/^/W$tab/" "$t/words"; sed "s/^/A$tab/" "$t/ra"
     sed "s/^/B$tab/" "$t/rb"; sed "s/^/T$tab/" "$t/rt"; sed "s/^/E$tab/" "$t/entries"
-  } | LC_ALL=C awk -v cap="$cap" -v ntok="$ntok" -v ntt="$ntt" "$LEARN_JOIN_AWK" > "$t/out" || jrc="${PIPESTATUS[1]}"
+  } | LC_ALL=C awk -v cap="$cap" -v ntok="$ntok" -v ntt="$ntt" -v tmax="$LEARN_TERM_ENTRIES_MAX" \
+    -v skipb="$skipb" "$LEARN_JOIN_AWK" > "$t/out" || jrc="${PIPESTATUS[1]}"
   [ "$jrc" -eq 0 ] || return 1
   cat "$t/out"
   return 0

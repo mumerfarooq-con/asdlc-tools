@@ -52,8 +52,13 @@ assert_eq "$hits" "" "private ids"
 assert_eq "$(grep -nE '(Task [0-9]|S[0-9] Task)' "$LIB" || true)" "" "learn-lib.sh names no plan task"
 assert_eq "$(sed -n '/learn-lib.sh/p' "$P/jira/README.md" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "README line"
 
+t "the docs give the term cap the library uses"
+assert_eq "$LEARN_TERM_ENTRIES_MAX" "2" "the cap"
+assert_contains "$(cat "$P/jira/README.md")" "A term that more than $LEARN_TERM_ENTRIES_MAX entries name counts for none of them" "README"
+assert_contains "$(cat "$ROOT/CHANGELOG.md")" "A term that more than $LEARN_TERM_ENTRIES_MAX entries name counts for none of them" "CHANGELOG"
+
 t "the release files say the same thing"
-assert_eq "$(grep -c '^## \[1.23.0\] - 2026-12-28$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.23.0 entry"
+assert_eq "$(grep -c '^## \[1.23.0\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.23.0 entry"
 assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.23.0"' "plugin.json version"
 cl="$(sed -n '/^## \[1.23.0\]/,/^## \[1.22.2\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.23.0 has $h"; done

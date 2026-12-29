@@ -4,13 +4,13 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
-## [1.23.0] - 2026-12-28
+## [1.23.0] - 2026-12-29
 
 The planner and the plan critic now act on two per-project files, the access rules and the known traps.
 
 ### Added
 
-- **Three impact.md header lines.** `Known traps matched:` and `Access rules matched:` list the entries that share a term with the change, or a sensitive topic that both the entry and a term name (the term `badge_level` meets `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`). At most 20 are listed, then `(+<n> more)`. `Access topics:` lists the topics that count as access: `access`, `permission` and your `SENSITIVE_TOPICS` words. `asdlc_topics project` prints only the project's words. A missing file, a refused path or a failed match is said in the line, and the scan still finishes.
+- **Three impact.md header lines.** `Known traps matched:` and `Access rules matched:` list the entries that share a term with the change, or a sensitive topic that both the entry and a term name (the term `badge_level` meets `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`). A term that more than 2 entries name counts for none of them, and on the access rules the topics `access` and `permission` do not count: on 20 real plans this cut the access warnings from 152 to 48. At most 20 are listed, then `(+<n> more)`. `Access topics:` lists the topics that count as access: `access`, `permission` and your `SENSITIVE_TOPICS` words. `asdlc_topics project` prints only the project's words. A missing file, a refused path or a failed match is said in the line, and the scan still finishes.
 - **Four validate warnings**, warn only (a plan never becomes INVALID):
   - W1: a known trap that matches the change's terms is not cited in Context used.
   - W2: an access-rules entry that matches the change's terms is not cited in Context used.
