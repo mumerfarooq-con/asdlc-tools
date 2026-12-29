@@ -127,25 +127,28 @@ for g in $(printf '%s' "$fm" | grep -oE 'Bash\(git worktree[^)]*\)' | tr ' ' '_'
   assert_eq "$g" "Bash(git_worktree_list_--porcelain)" "jira-run's git worktree grant is exactly git worktree list --porcelain"
 done
 
-# Plan approval (plan-approve.sh; plan-state.sh no longer has approve), clearing another run's lock and dropping
-# another session's plan claim (plan-state.sh force-release) are human-only.
+# Plan approval (plan-approve.sh; plan-state.sh no longer has approve), clearing another run's lock, dropping
+# another session's plan claim (plan-state.sh force-release) and writing a known-trap entry (trap-write.sh) are
+# human-only.
 # Permission rules match by prefix, so check every command, and check that no pre-approved
 # subcommand is a prefix of a human-only one ("unlock:*" must not cover "unlock-force" etc.).
-t "no command pre-approves plan approval, force-unlock or force-release, even by prefix"
+t "no command pre-approves plan approval, force-unlock, force-release or trap-write, even by prefix"
 for cmdfile in "$P"/commands/*.md; do
   name="$(basename "$cmdfile" .md)"
   fm="$(sed -n '/^---$/,/^---$/p' "$cmdfile")"
   assert_not_contains "$fm" "plan-state.sh:*" "$name: blanket plan-state"
   assert_not_contains "$fm" "plan-state.sh approve" "$name: plan-state approve"
   assert_not_contains "$fm" "plan-approve" "$name: plan-approve.sh"
+  assert_not_contains "$fm" "trap-write" "$name: trap-write.sh"
   assert_not_contains "$fm" "run-state.sh:*" "$name: blanket run-state"
   assert_not_contains "$fm" "run-state.sh force-unlock" "$name: force-unlock"
   assert_not_contains "$fm" "force-release" "$name: force-release"
   assert_not_contains "$fm" "git commit" "$name: git commit"
   assert_not_contains "$fm" "git push" "$name: git push"
-  # a pre-approved "plan-approve.sh..." rule of any kind, or a bare scripts/ directory rule, would cover it
+  # a pre-approved "plan-approve.sh..." or "trap-write.sh..." rule of any kind, or a bare scripts/ directory rule, would cover it
   for rule in $(printf '%s' "$fm" | grep -oE 'Bash\([^)]*\)' | sed -E 's/^Bash\(//; s/\)$//; s/:?\*$//'); do
     case '${CLAUDE_PLUGIN_ROOT}/scripts/plan-approve.sh' in "$rule"*) nok "$name: rule '$rule' covers plan-approve.sh" ;; *) ok ;; esac
+    case '${CLAUDE_PLUGIN_ROOT}/jira/scripts/trap-write.sh' in "$rule"*) nok "$name: rule '$rule' covers trap-write.sh" ;; *) ok ;; esac
   done
   for pair in "plan-state.sh:approve" "run-state.sh:force-unlock" "plan-state.sh:force-release"; do
     script="${pair%%:*}"; human="${pair#*:}"
