@@ -80,7 +80,7 @@ repo "SENSITIVE_TOPICS=badge"
 cp "$FIXTURES/learn/access-rules.md" docs/access-rules.md; cp "$FIXTURES/learn/known-traps.md" docs/known-traps.md
 P2="$TEST_TMP/plug"; rm -rf "$P2"; mkdir -p "$P2"
 cp -R "$ROOT/plugins/asdlc/." "$P2/"; rm "$P2/scripts/impact-core.sh"
-printf '#!/bin/bash\ncase " $* " in *" --topic-hits "*) exit 2 ;; esac\nexec "%s/shared/scripts/impact-core.sh" "$@"\n' "$ROOT" > "$P2/scripts/impact-core.sh"
+printf '#!/bin/bash\ncase " $* " in *" --topic-hits "*|*" --topic-hits-all "*) exit 2 ;; esac\nexec "%s/shared/scripts/impact-core.sh" "$@"\n' "$ROOT" > "$P2/scripts/impact-core.sh"
 chmod +x "$P2/scripts/impact-core.sh"
 printf 'badge_level\n' > plans/PROJ-1/terms.txt
 run "$P2/scripts/impact-scan.sh" PROJ-1

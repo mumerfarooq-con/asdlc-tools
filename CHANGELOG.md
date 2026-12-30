@@ -4,6 +4,32 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.27.0] - 2026-12-30
+
+A reviewer brief without Jira, one line for a high tier in every mode, and the known traps in every review.
+
+### Added
+
+- **`/asdlc:review-pr --brief`.** After an `APPROVE`, a reviewer brief for any PR or local branch, with no Jira: what a person must check, tests first. It works in every depth and costs one more agent. `--brief-plan plans/<ID>.plan.md` gives the plan to compare the change with, and implies `--brief`; without a plan the brief says so. The brief is written to `plans/<id>/review-brief.md` and is posted as a PR comment only after you confirm (GitHub, or Bitbucket over REST). Otherwise it stays local, and review-pr says so. Without `--brief`, an approved review ends with a one-line hint, and `/asdlc:implement-prd` suggests `--brief-plan` in its last line. The brief needs a review id like `42` or `feat-x`; an id that starts with `.`, `-` or `_` skips it with a one-line reason.
+- **The known-traps step, in every review.** Before any reviewer runs, `review-traps.sh` matches the names the diff adds against the project's known-traps file. It reads the file at the merge base, so a PR cannot remove a trap from its own review, and it needs no Jira config. The reviewers get the matched entries and check the diff against each Rule. A broken Rule is a finding tagged `[trap: T-<n>]`, at least MAJOR. In the council it does not force `REQUEST_CHANGES` on its own; in solo and the security depth any MAJOR already does. The chair never reads the entries. The run prints `Known traps: <k> matched (<n> entries)`.
+- **`jira-setup.sh check` looks up each known trap's `Test:` line.** It warns when the line is not `<path>::<test name>`, when the path is refused, when the file is missing, or when the file has no definition line for the name. A test marked `(lands with <KEY>'s fix)` is said to be maybe not there yet. These are warnings only.
+- **`/asdlc:merged` suggests `/asdlc:jira-trap`** for a merged bug with a "caused by" link, with the merge commit to pass as `--fix`. It reads only the ticket that `/asdlc:jira-run` saved, through the new `jira-context.sh trap-hint <KEY>`. A bug that already has a known-traps entry gets no suggestion. It never runs the command: a person does.
+- `review-brief.sh diff --id <ID>` and `check --id <ID>`: the brief's script takes a review id as well as a ticket key. `review-brief.sh diff --id` and `review-traps.sh` each print one warning when `plans/<id>/` is not git-ignored.
+- `/asdlc:review-pr --no-hints`: no brief hint and no tier-high lines. `/asdlc:jira-run` passes it and prints its own line.
+
+### Changed
+
+- **One line for a high tier, in every mode.** The report, the brief, `/asdlc:review-pr` and `/asdlc:jira-run` now say: `Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour.` The old line asked for a teammate's approval on Bitbucket, which did not fit a GitHub PR or a person working alone. On an `APPROVE` with tier high, review-pr also prints `APPROVE with tier high: no blocking defects found; a person must still read the rows before merge.`
+- **The report says what the tier means**, under its tier line: `The tier says where a person must look, not whether this review found defects.`
+- **review-pr gets the tier from `review-report.sh` in every depth**, after the verdict, checked against the diff. It relays the tier, the reasons and any warning, never the report's own wording. A tier it cannot read is `high`.
+- **A docs-only change is tier skim, checked against the diff.** When every changed path is a doc, `review-report.sh must-read --diff` makes the tier `skim` (docs-only), whatever the report says, with a warning. A doc is a file ending in `.md`, `.rst` or `.adoc`, except `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `GEMINI.md`, anything under `.claude/`, `.github/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.kiro/`, `.continue/`, `.asdlc/`, `commands/`, `agents/`, `skills/`, `hooks/` or `prompts/`, the two review checklists, and the access-rules and known-traps files. A symbolic link or a submodule is never a doc, and a non-ASCII path is read by its real name. The same rule now checks a skim claim. A file is a doc by its ending only: a `.txt` file, or a code file under `docs/` such as `docs/conf.py`, no longer counts, so such a change is tier normal.
+- **`learn_match` counts every topic word on a line.** The shared search's new `--topic-hits-all` reports each word a line names, so the matcher no longer drops a capped word and runs again, and `LEARN_TERM_PASSES` is gone. The order of the terms no longer changes which entries match. Two corner cases change: a word hidden behind an uncapped one on the same token now counts toward the cap of 2 entries, and a token that names two topics now reports both (on the access rules, a token naming `access` and `payment` now meets `payment`). Every other result is the same.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+- A review without Jira writes files with plan or ticket text under `plans/<id>/`. Add `plans/` and `prds/` to `.gitignore`; `jira-setup` checks this only when Jira is set up.
+
 ## [1.26.1] - 2026-12-29
 
 Two flaky checks in the test suite made deterministic; one of them was a real fail-open in the claim check.

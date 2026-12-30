@@ -14,8 +14,17 @@
 # path:start-end (path:line is read as line-line). Reason is one of: migration authz irreversible billing infra concurrency
 # api-contract env-config other. The tier is high if any row has a reason other than "other",
 # normal if every row is "other", skim with no rows and a line "Skim OK: docs-only|tests-only".
-# --diff checks a skim claim against the merge-base diff of <base>..<head>: any changed path that
-# is not docs or tests turns skim into normal (with a warning).
+# --diff checks the tier against the merge-base diff of <base>..<head>, names as git prints them
+# with --no-renames (a rename out of code shows the old path) and core.quotepath off (a path git
+# still quotes, with a quote, a backslash or a control byte, is never a doc). Any changed path that is not a doc or
+# a test turns skim into normal (with a warning). A diff that changes only docs turns high or normal
+# into skim, with skim "docs-only", no rows and a warning; a diff that cannot be read leaves them.
+# A doc here is a file ending in .md, .rst or .adoc, except CLAUDE.md, CLAUDE.local.md, AGENTS.md and GEMINI.md, anything under .claude/, .github/, .cursor/, .windsurf/, .clinerules/, .kiro/, .continue/, .asdlc/, commands/, agents/, skills/, hooks/ or prompts/, docs/review-checklist.md, docs/threat-checklist.md, and the project's access-rules and known-traps files.
+# Those two paths are ACCESS_RULES_PATH and KNOWN_TRAPS_PATH in .asdlc/jira.conf at <head> (a regular
+# file there, else the defaults docs/access-rules.md and docs/known-traps.md). Paths are compared
+# ignoring case. A path that is a symbolic link or a submodule at the base or the head is never a doc,
+# and neither is a line of the diff that cannot be read. A test is a path under tests/, test/ or
+# __tests__/, or a file test_*, *_test.*, *.test.* or *.spec.*.
 # Exit codes: 0 the JSON was printed. 3 fails closed, with {tier:"high", warnings:[...]}, when the
 # report or section is missing, has more than 5 rows, an unknown reason, a malformed hunk, or a tier
 # the rows contradict. 2 bad usage, a ref starting with '-', jq missing, or called from a plan
@@ -27,8 +36,7 @@ REASONS=" migration authz irreversible billing infra concurrency api-contract en
 
 usage() { echo "usage: review-report.sh must-read <report> [--diff <base> <head>]" >&2; exit 2; }
 command -v jq >/dev/null || { echo "review-report.sh: jq is required" >&2; exit 2; }
-. "$(dirname "$0")/../jira/scripts/review-lib.sh"   # asdlc_valid_hunk: the one hunk grammar
-. "$(dirname "$0")/worktree-lib.sh"
+. "$(dirname "$0")/../jira/scripts/lib.sh"   # asdlc_conf_defaults/_parse; review-lib.sh (asdlc_valid_hunk), worktree-lib.sh
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 # Fail closed: print the high-tier object with one warning and exit 3.
@@ -122,30 +130,95 @@ case "$tier" in
 esac
 if [ "$tier" != skim ] && [ -n "$skim" ]; then fail "a 'Skim OK:' line with tier $tier"; fi
 
+# The access-rules and known-traps paths, lower-cased: from .asdlc/jira.conf at <head> when it is a
+# regular file there (its first 64 KB, parsed, never sourced), else the defaults. Read once, when a
+# path first gets that far in doc_path.
+conf_read=0
+head_conf_paths() {
+  local entry mode sha dir
+  conf_read=1
+  asdlc_conf_defaults
+  entry="$(git ls-tree --full-tree "$head" -- .asdlc/jira.conf 2>/dev/null || true)"
+  mode="${entry%% *}"; sha="${entry#* blob }"; sha="${sha%%$'\t'*}"
+  case "$mode" in 100644|100755) ;; *) sha="" ;; esac
+  if [ -n "$sha" ] && dir="$(mktemp -d 2>/dev/null)"; then
+    if git cat-file blob "$sha" > "$dir/full" 2>/dev/null && head -c 65536 "$dir/full" > "$dir/conf" 2>/dev/null; then
+      asdlc_conf_parse "$dir/conf" 2>/dev/null || true
+    fi
+    rm -rf "$dir"
+  fi
+  ACCESS_LC="$(lc_path "$ACCESS_RULES_PATH")"; TRAPS_LC="$(lc_path "$KNOWN_TRAPS_PATH")"
+}
+lc_path() { local p="$1"; while [ "${p#./}" != "$p" ]; do p="${p#./}"; done; printf '%s' "$p" | LC_ALL=C tr 'A-Z' 'a-z'; }
+
+# doc_path <path, lower-cased>: 0 when the path is a doc by the rule in the header. Markdown that
+# acts as code or config (instructions, commands, prompts, checklists, the rules files) is not.
+doc_path() {
+  case "$1" in *.md|*.rst|*.adoc) ;; *) return 1 ;; esac
+  case "/$1" in */claude.md|*/claude.local.md|*/agents.md|*/gemini.md) return 1 ;; esac
+  case "/$1" in */.claude/*|*/.github/*|*/.cursor/*|*/.windsurf/*|*/.clinerules/*|*/.kiro/*|*/.continue/*) return 1 ;; esac
+  case "/$1" in */.asdlc/*|*/commands/*|*/agents/*|*/skills/*|*/hooks/*|*/prompts/*) return 1 ;; esac
+  case "$1" in docs/review-checklist.md|docs/threat-checklist.md) return 1 ;; esac
+  [ "$conf_read" -eq 1 ] || head_conf_paths
+  case "$1" in "$ACCESS_LC"|"$TRAPS_LC") return 1 ;; esac
+  return 0
+}
+# test_path <path as git prints it>: 0 when the path is a test.
+test_path() {
+  case "$1" in tests/*|*/tests/*|test/*|*/test/*|__tests__/*|*/__tests__/*) return 0 ;; esac
+  case "${1##*/}" in test_*|*_test.*|*.test.*|*.spec.*) return 0 ;; esac
+  return 1
+}
+
+# plain_modes <raw diff line>: 0 when the line reads ":<mode> <mode> <sha> <sha> <status>\t<path>" and
+# each mode is a regular file or none (000000): a symbolic link (120000) or a submodule (160000) is not.
+plain_modes() {
+  local meta="${1%%$'\t'*}" m1 m2
+  [ "$meta" != "$1" ] || return 1
+  case "$meta" in :*) ;; *) return 1 ;; esac
+  meta="${meta#:}"; m1="${meta%% *}"; meta="${meta#* }"; m2="${meta%% *}"
+  case "$m1" in 000000|100644|100755) ;; *) return 1 ;; esac
+  case "$m2" in 000000|100644|100755) ;; *) return 1 ;; esac
+}
+
 warnings=""   # one warning per line
-if [ "$tier" = skim ] && [ "$want_diff" -eq 1 ]; then
-  # Fail closed: a skim claim that can't be checked, or that the diff contradicts, is "normal".
-  not_skim=""
-  mb=""; files=""
+if [ "$want_diff" -eq 1 ]; then
+  diff_ok=0; mb=""; files=""
+  # --raw for the modes; core.quotepath off, so a non-ASCII path is judged by its real name.
   if mb="$(git merge-base "$base" "$head" 2>/dev/null)" \
-     && files="$(git diff --name-only --no-renames "$mb" "$head" 2>/dev/null)"; then
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      case "$f" in
-        *.md|*.rst|*.txt|docs/*|*/docs/*|doc/*|*/doc/*) continue ;;
-        tests/*|*/tests/*|test/*|*/test/*|__tests__/*|*/__tests__/*) continue ;;
-      esac
-      b="${f##*/}"
-      case "$b" in test_*|*_test.*|*.test.*|*.spec.*) continue ;; esac
-      not_skim="x"; break
-    done <<EOF2
+     && files="$(git -c core.quotepath=false diff --raw --no-renames "$mb" "$head" 2>/dev/null)"; then
+    diff_ok=1
+  fi
+  nfiles=0; all_docs=1; docs_or_tests=1
+  if [ "$diff_ok" -eq 1 ]; then
+    lower="$(printf '%s\n' "$files" | LC_ALL=C tr 'A-Z' 'a-z')"
+    while IFS= read -r raw && IFS= read -r lraw <&3; do
+      [ -n "$raw" ] || continue
+      nfiles=$((nfiles + 1))
+      f="${raw#*$'\t'}"; lf="${lraw#*$'\t'}"
+      plain_modes "$raw" && doc_path "$lf" && continue
+      all_docs=0
+      [ "$tier" = skim ] || break   # high or normal: one path that is not a doc settles it
+      test_path "$f" || { docs_or_tests=0; break; }
+    done <<EOF2 3<<EOF3
 $files
 EOF2
-    [ -z "$not_skim" ] || warnings="the report says skim ($skim) but the diff changes a path that is not docs or tests"
-  else
-    not_skim="x"; warnings="the report says skim ($skim) but the diff could not be checked"
+$lower
+EOF3
   fi
-  if [ -n "$not_skim" ]; then tier=normal; skim=""; fi
+  if [ "$tier" = skim ]; then
+    # Fail closed: a skim claim that can't be checked, or that the diff contradicts, is "normal".
+    if [ "$diff_ok" -eq 0 ]; then
+      warnings="the report says skim ($skim) but the diff could not be checked"
+    elif [ "$docs_or_tests" -eq 0 ]; then
+      warnings="the report says skim ($skim) but the diff changes a path that is not docs or tests"
+    fi
+    if [ -n "$warnings" ]; then tier=normal; skim=""; fi
+  elif [ "$diff_ok" -eq 1 ] && [ "$nfiles" -gt 0 ] && [ "$all_docs" -eq 1 ]; then
+    # Only docs changed: the tier is skim whatever the report says (high or normal).
+    warnings="the report says $tier but the diff changes only docs: tier skim"
+    tier=skim; skim=docs-only; rows_tsv=""; reasons=""
+  fi
 fi
 
 reasons_json="$(printf '%s\n' $reasons | jq -R . | jq -sc 'map(select(. != ""))')"

@@ -270,4 +270,47 @@ assert_contains "$OUT" "ok    docs/access-rules.md exists (2 entries)" "access c
 assert_contains "$OUT" 'warn  docs/known-traps.md: T-004 lacks "Rule:"' "a missing field"
 assert_not_contains "$OUT" "docs/access-rules.md:" "the clean file has no warning"
 
+t "check: trap Test lines are checked for a file and a definition line"
+sandbox; use_fixtures basic; "$SETUP" docs >/dev/null
+cp "$FIXTURES/learn/known-traps-tests.md" docs/known-traps.md
+mkdir -p tests web plans
+printf 'import pytest\n\n# def test_commented():\ndef test_refund_capped():\n    assert True\n\nclass TestRefund:\n    def test_partial(self):\n        pass\n' > tests/test_refund.py
+printf "describe('refunds', () => {\n  it('caps the refund', () => {});\n});\n" > web/refund.test.js
+ln -s test_refund.py tests/test_link.py
+printf 'def test_t():\n    pass\n' > plans/x.py
+LONG="tests/$(printf 'a%.0s' $(seq 1 90)).py"
+printf '\n## T-117 | 2026-03-01 | PROJ-1 (caused by unknown)\nTest: %s::%s\n' "$LONG" "test_$(printf 'b%.0s' $(seq 1 90))" >> docs/known-traps.md
+JIRA_TOKEN=x run "$SETUP" check
+W="warn  docs/known-traps.md:"
+for id in T-101 T-102 T-103 T-113; do assert_not_contains "$OUT" "$W $id " "$id: found, no warning"; done
+assert_contains "$OUT" "$W T-104 Test file tests/test_gone.py not found" "a missing file"
+assert_contains "$OUT" "$W T-105 Test \"test_absent\" has no definition line in tests/test_refund.py" "a missing name"
+assert_contains "$OUT" "$W T-106 Test path tests/test_link.py is refused by the path rule" "a symlinked test file"
+assert_contains "$OUT" "$W T-107 Test path ../x.py is refused by the path rule" "a path outside the repo"
+assert_contains "$OUT" "$W T-108 Test path plans/x.py is refused by the path rule" "a path under plans/ (the file exists)"
+assert_contains "$OUT" "$W T-109 Test is not \"<path>::<test name>\", so it cannot be checked" "free text"
+assert_contains "$OUT" "$W T-110 Test is not \"<path>::<test name>\", so it cannot be checked" "the placeholder"
+assert_contains "$OUT" "$W T-111 Test file tests/test_later.py not found: it lands with PROJ-9's fix and may not have landed yet" "pending, no file yet"
+assert_contains "$OUT" "$W T-112 Test \"test_soon\" has no definition line in tests/test_refund.py: it lands with PROJ-9's fix and may not have landed yet" "pending, no name yet"
+assert_contains "$OUT" "$W T-114 Test \"test_refund_capped (lands with proj-8's fix)\" has no definition line in tests/test_refund.py" "a suffix without a key stays part of the name"
+assert_not_contains "$(printf '%s\n' "$OUT" | grep -F "$W T-114")" "may not have landed" "and is not pending"
+assert_contains "$OUT" "$W T-115 Test \"test_commented\" has no definition line" "a comment line is not a definition"
+assert_not_contains "$OUT" "$W T-116 Test" "an empty Test is not looked up (the format check says it is empty)"
+assert_contains "$OUT" "$W T-116 \"Test:\" is empty" "the format warning"
+assert_contains "$OUT" "$W T-117 Test file ${LONG:0:80} not found" "the path cut at 80 bytes"
+assert_not_contains "$OUT" "${LONG:0:81}" "and not longer"
+assert_eq "$(printf '%s\n' "$OUT" | grep -cE "^$W T-1[0-9]+ Test( |$)")" "12" "one Test warning per entry that has a problem (T-104 to T-112, T-114, T-115, T-117), no other"
+
+t "check: these are warnings only (exit 0 when nothing else fails)"
+assert_eq "$CODE" "0" "exit"
+assert_not_contains "$OUT" "FAIL" "no FAIL line"
+assert_contains "$OUT" "All checks passed." "passed"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  for i in $(seq 201 253); do printf '## T-%s | 2026-03-01 | PROJ-1 (caused by unknown)\nTest: tests/test_gone.py::test_%s\n' "$i" "$i"; done; } > docs/known-traps.md
+JIRA_TOKEN=x run "$SETUP" check
+assert_eq "$CODE" "0" "53 entries: exit"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c "Test file tests/test_gone.py not found")" "50" "at most 50 Test lines checked"
+assert_contains "$OUT" "$W (3 more Test lines not checked)" "then one line for the rest"
+assert_not_contains "$OUT" "$W T-251 Test" "the 51st is not checked"
+
 finish

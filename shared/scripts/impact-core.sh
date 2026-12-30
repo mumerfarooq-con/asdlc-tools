@@ -7,6 +7,9 @@
 #   impact-core.sh --topic-hits <csv> <file>
 #                                     print "<line>\t<word>" for each line of <file> that names a
 #                                     topic word (the first word in list order); read-only
+#   impact-core.sh --topic-hits-all <csv> <file>
+#                                     the same, but one "<line>\t<word>" for every topic word a
+#                                     line names, in list order; read-only
 # Reads <terms> (one term per line; blank and # lines ignored), searches <top> and each --also
 # dir (read-only) for each term as a fixed, whole word, and writes <out> atomically. On success
 # it prints one line: "pass <n>, <m> term(s) -> <out>".
@@ -26,17 +29,17 @@
 #   --label <flag>=<name>      the name a warning uses for also, sensitive-paths or sensitive-words
 #   --no-rg                    search with grep even when rg is on PATH
 #   --now <time>               the Generated time (tests)
-# Topic words (--sensitive-words and --topic-hits) match identifier parts, case-insensitively, by
+# Topic words (--sensitive-words, --topic-hits and --topic-hits-all) match identifier parts, case-insensitively, by
 # the one awk program TOPIC_AWK below: every byte outside [A-Za-z0-9] separates tokens; a token
 # splits into parts at lower-to-Upper, at the last capital of a capital run that a lower-case
 # letter follows, and between a letter and a digit; a word matches 1 to 3 consecutive parts of one
 # token joined, with an optional plural s or es on the last. So user_voucher, VoucherService,
 # vouchers and OAuthClient match voucher, voucher, voucher and oauth; prevoucher and voucherx do
-# not. --topic-hits exits 0 (hits or none) or 2 (bad usage, a missing or symlinked file, a bad
-# word), and prints no line text.
+# not. --topic-hits and --topic-hits-all exit 0 (hits or none) or 2 (bad usage, a missing or
+# symlinked file, a bad word), and print no line text.
 # Uses ripgrep when a real rg binary is on PATH, else grep. Both give the same output for the
 # same tree.
-# Exit codes: 0 written (--secret-globs, --topic-hits: printed); 2 bad usage, bad input or refused (bad term, too
+# Exit codes: 0 written (--secret-globs, --topic-hits, --topic-hits-all: printed); 2 bad usage, bad input or refused (bad term, too
 # many terms, no terms, pass limit), or a failed search (nothing written). The exit 3 in the search
 # is internal: a root it cannot enter ends that subshell with 3, which is reported as a failed
 # search (exit 2).
@@ -46,9 +49,10 @@ export LC_ALL=C
 
 CAP=50; MAX_TERMS=200; MAX_TERM_LEN=100; MAX_LINE=200
 # The one topic matcher (mawk-safe, byte semantics). Input: lines on stdin, -v topics=<csv>,
-# -v mode=first|all. For each input line: first prints "<n>\t<word>" for the first word in list
-# order that the line names (nothing when none); all prints one line per input line, the
-# " [topic: <word>]" suffixes of every word it names, in list order (empty when none).
+# -v mode=first|each|all. For each input line: first prints "<n>\t<word>" for the first word in
+# list order that the line names (nothing when none); each prints "<n>\t<word>" for every word it
+# names, in list order; all prints one line per input line, the " [topic: <word>]" suffixes of
+# every word it names, in list order (empty when none).
 TOPIC_AWK='
 function lowc(c) { return tolower(c) }
 function isup(c) { return c >= "A" && c <= "Z" }
@@ -98,6 +102,7 @@ BEGIN { nt = split(topics, T, ","); for (k = 1; k <= nt; k++) L[k] = tolower(T[k
   out = ""; first = ""
   for (k = 1; k <= nt; k++) if (H[k]) { out = out " [topic: " T[k] "]"; if (first == "") first = T[k] }
   if (mode == "all") print out
+  else if (mode == "each") { for (k = 1; k <= nt; k++) if (H[k]) print NR "\t" T[k] }
   else if (first != "") print NR "\t" first
 }'
 topic_word_ok() { [[ $1 =~ ^[A-Za-z]{2,40}$ ]]; }
@@ -129,17 +134,18 @@ ALSO=(); EXCLUDES=(); HEADER_LINES=(); ALWAYS_EXCLUDE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --secret-globs) printf '%s\n' "${SECRET_GLOBS[@]}"; exit 0 ;;
-    --topic-hits)
+    --topic-hits|--topic-hits-all)
+      tflag="$1"; tmode=first; [ "$1" = --topic-hits-all ] && tmode=each
       [ $# -eq 3 ] || usage
       [ -n "$2" ] || usage
-      [ -f "$3" ] && [ ! -L "$3" ] || { echo "$prog: --topic-hits: $3 is not a regular file" >&2; exit 2; }
+      [ -f "$3" ] && [ ! -L "$3" ] || { echo "$prog: $tflag: $3 is not a regular file" >&2; exit 2; }
       tw=""
       while IFS= read -r i; do
-        topic_word_ok "$i" || { echo "$prog: --topic-hits: not a single word of letters" >&2; exit 2; }
+        topic_word_ok "$i" || { echo "$prog: $tflag: not a single word of letters" >&2; exit 2; }
         tw="$tw${tw:+,}$i"
       done < <(split_csv "$2")
       [ -n "$tw" ] || usage
-      tr '\0' ' ' < "$3" | awk -v topics="$tw" -v mode=first "$TOPIC_AWK"
+      tr '\0' ' ' < "$3" | awk -v topics="$tw" -v mode="$tmode" "$TOPIC_AWK"
       exit 0 ;;
     --reset) reset=1; shift; continue ;;
     --no-rg) no_rg=1; shift; continue ;;

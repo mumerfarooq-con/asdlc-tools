@@ -2,12 +2,15 @@
 # Access rules and known traps, one library: the path rule for ACCESS_RULES_PATH and KNOWN_TRAPS_PATH,
 # the entry parsers, and the match of a change's terms against the entries. Sourced, never run; it sets
 # no shell option. Written for bash 3.2 and mawk-safe awk. Everything that reads or writes either file
-# goes through it (jira-setup.sh, tree-lib.sh, impact-scan.sh, plan-lib.sh validate, known-traps.sh and
-# the human-only writer of a confirmed entry). The known-trap draft's pieces (the next id, the hashes, the
-# tree fingerprint, the gather record and the draft check) are in learn-draft-lib.sh, which sources this
-# file. The reviewer prompts keep a prose copy of the allowlist (they read the config at the merge base); LEARN_PATH_RE is that same
-# regex, and a pin keeps the two equal. It sources key-lib.sh (the key check, asdlc_plain_walk through
-# jira/scripts/review-lib.sh) and reaches the topic matcher through scripts/impact-core.sh (a link to shared/scripts/impact-core.sh).
+# goes through it (jira-setup.sh, tree-lib.sh, impact-scan.sh, plan-lib.sh validate, known-traps.sh,
+# scripts/review-traps.sh, jira/scripts/jira-context.sh trap-hint and
+# the human-only writer of a confirmed entry). The known-trap draft's pieces (the next id, the hashes,
+# the tree fingerprint, the gather record and the draft check) are in learn-draft-lib.sh, which sources
+# this file.
+# The reviewer prompts keep a prose copy of the allowlist (they read the config at the merge base); LEARN_PATH_RE is
+# that same regex, and a pin keeps the two equal. It sources key-lib.sh (the key check, asdlc_plain_walk
+# through jira/scripts/review-lib.sh) and reaches the topic matcher through scripts/impact-core.sh (a
+# link to shared/scripts/impact-core.sh).
 #
 # Constants
 #   LEARN_PATH_RE        '^[A-Za-z0-9._/-]+$'
@@ -17,7 +20,6 @@
 #                        check, template and the validate warning all say it this way)
 #   LEARN_SHOWN_MAX      20  (learn_match lists at most this many entries, then "(+<n> more)")
 #   LEARN_TERM_ENTRIES_MAX 2 (route (a): a term that meets more entries than this names none of them)
-#   LEARN_TERM_PASSES    8   (route (a): at most this many matcher passes to drop capped words)
 #   LEARN_CORE           the path of impact-core.sh (a test may point it elsewhere after sourcing)
 #
 # Paths. No output; a refused value is never read and the default is never used in its place.
@@ -39,17 +41,27 @@
 # before the next entry. Input is read as bytes (LC_ALL=C), at most 1 MiB, CR dropped, NUL read as a
 # space. A missing file, a symbolic link or a non-regular file gives no output. Entry text is
 # printable ASCII only (tab counts as a space): an entry whose heading is not, is skipped (the check
-# says so). Every parser returns 0 and prints nothing else, to stdout only, whatever the file holds.
+# says so). Every parser returns 0 and prints nothing else, to stdout only, whatever the file holds
+# (learn_trap_entries also returns 2 on a bad argument, printing nothing).
 #   learn_traps <file>        one line per valid entry, tab separated: <id> <date> <bug> <cause>
 #                             Valid heading: "## T-<nnn> | <YYYY-MM-DD> | <KEY-n> (caused by <KEY-n>|unknown)"
 #                             with 3 to 9 digits. <cause> is the key or "unknown".
+#   learn_trap_entries <file> <id>...
+#                             for each valid entry (as learn_traps decides) whose id is listed, in the
+#                             file's order: "## <heading>", then "Trap: ", "How to spot it: ", "Rule: " and
+#                             "Test: " with their values (a missing or empty value gives "Rule:" alone),
+#                             then one empty line. A byte outside printable ASCII in a value (tab too)
+#                             is printed as a space. Each id must match ^T-[0-9]{3,9}$ and at least one
+#                             is needed, else status 2 and nothing printed.
+#   learn_trap_tests <file>   one line per valid entry with a non-empty "Test:" value, tab separated:
+#                             <id> <Test value> (the value cleaned as above). jira-setup.sh check reads it.
 #   learn_trap_ids <file>     one id per line: every "## T-<digits>" heading (also "t-", valid or not: a
 #                             near miss, a hand edit), as T-<digits>. More than 9 digits print as
 #                             T-999999999. Ids are never reused, so a next id starts from the largest.
 #   learn_access <file>       one line per entry, tab separated: <heading> <check files>
 #                             <check files>: the paths from "Where the check lives:", comma separated
 #                             (empty when none). The value is split at , and ;, each item cut at its FIRST
-#                             ":" (a/b.py::f and views.py:CourseView.get give a/b.py and views.py), and
+#                             ":" (a/b.py::f and views.py:BadgeView.get give a/b.py and views.py), and
 #                             kept only if it is one word of LEARN_PATH_RE characters with a "." or "/",
 #                             not starting with / or -, and no '', '.' or '..' component.
 #   learn_count <file> traps|access
@@ -77,29 +89,33 @@
 #     heading and the "What grants it:", "Where the check lives:" and "Also shown on screen as:" values.
 #     Field keys are never matched. Only valid trap entries (see learn_traps) and printable access
 #     entries take part. The text is cut to tokens on whitespace and on punctuation other than _ - .
-#     and each token is one line to impact-core.sh --topic-hits (which reports the first word per line).
+#     and each token is one line to impact-core.sh --topic-hits-all, which reports every word a line
+#     names, in list order. Line order is text order, so an entry names the first term or topic its text
+#     names (two on one token: the first in list order).
 #     Route (a), on the ACCESS rules only, a term of one identifier part names no entry (Gadget, email, join, HTML: no _ - . or
 #       space inside and no lower-to-upper or acronym-to-word camel boundary, so my_quota, OrderLineItem,
 #       HTTPServer, is-visible, a.b still count). It is judged on the raw term, before lower-casing and
 #       before the same-word de-dup, in both modes (all is only the display cap's absence, so the
 #       planner's W1/W2 runs and impact-scan agree). A term line with a space counts as one term whose
 #       space is a separator (so "badge level" has two parts, as before it formed the word badgelevel).
-#       Known-trap entries keep matching one-part terms (their spot lines are hand-picked words; the S1 eval
-#       lost a real trap match to the rule). Route (b) topics are unchanged: a one-part term still names a topic.
+#       Known-trap entries keep matching one-part terms (their spot lines are hand-picked words; a real trap's
+#       spot line named a one-part word, and the rule would have lost it). Route (b) topics are unchanged: a
+#       one-part term still names a topic.
 #     Route (a), a term: the term's letters, lower-cased, separators dropped, form a word of 2 to 40
 #       letters (a term with a digit is skipped); an entry token that contains _ - or . is first joined
 #       in camel case (badge_level_id -> BadgeLevelId, because the matcher splits at _), then the
 #       matcher's 1 to 3 consecutive parts rule applies. So the term badge_level matches badge_level,
 #       BadgeLevel, badge_levels and badge_level_id, not badgelevelx. A term that meets more than
-#       LEARN_TERM_ENTRIES_MAX entries of <doc> counts for none of them: a core model name (Course) that
+#       LEARN_TERM_ENTRIES_MAX entries of <doc> counts for none of them: a core model name (Badge) that
 #       most entries name says nothing about which one the change touches. Such an entry can still match
-#       through another term or route (b). The matcher names one word per token (the first in the
-#       term list), so a capped word is dropped and the match run again, at most LEARN_TERM_PASSES
-#       times; a word hidden behind an uncapped one on a token is not counted there, so with
-#       overlapping terms the result can depend on their order. Route (b) has the same one word per
-#       token: on the access rules a token naming access and payment reports access, which is skipped.
+#       through another term or route (b). The cap counts every (entry, word) pair the matcher reports,
+#       every word on every token, so a capped word (Badge) never hides a narrower one on the same token
+#       (BadgeLevelAdmin), and the order of the terms does not change which entries match. The entry
+#       names its first uncapped word.
 #     Route (b), a shared topic: a word of <topics csv> that the entry's text names AND some term names.
 #       On the access rules the topics access and permission do not count: every entry is about them.
+#       A token that names two topics reports both, so on the access rules a token naming access and
+#       payment still meets payment.
 #     Output, to stdout: one line per matched entry, in the file's order, tab separated:
 #         <key> <kind> <what>
 #       <key>   the trap's id (T-003), or the access entry's heading (printable ASCII)
@@ -109,13 +125,14 @@
 #       "(+<n> more)" for the rest. Nothing is printed for no match, a missing or non-regular terms
 #       file or <doc> (the caller says which of those it was).
 #     Status: 0 matches or none; 1 the match could not run: impact-core.sh missing or not executable,
-#       its --topic-hits failed (a bad topic word), or it printed a line that is not "<n><TAB><word>";
+#       its --topic-hits-all failed (a bad topic word), or it printed a line that is not "<n><TAB><word>";
 #       2 wrong arguments (a fifth argument other than "all", a kind other than traps or access).
 #     Nothing else reaches stdout or stderr: not a line of the entry, not a byte of the terms file.
 #
 # Exit codes: the library never exits on its own. The one literal exit 1 is in learn__die, which only
 # ever runs in the subshell that walks a path (it makes that subshell fail). Statuses: learn_path_ok 0 or
-# 1; learn_paths_ok 0, 1, 2 or 3; the parsers and learn_count 0; learn_match 0, 1 or 2.
+# 1; learn_paths_ok 0, 1, 2 or 3; the parsers and learn_count 0 (learn_trap_entries 0 or 2); learn_match
+# 0, 1 or 2.
 # Functions: learn_path_ok, learn_paths_ok, learn_guard_path_ok, the parsers, learn_count, learn_match (all
 # above); helpers learn__die, learn__path_rule, learn__awk, learn__match_run. A second sourcing does nothing.
 if declare -F learn_path_ok >/dev/null 2>&1; then return 0; fi
@@ -126,7 +143,6 @@ LEARN_TRAPS_MARKER='<!-- Entries start below this line, newest first. -->'
 LEARN_ASK_MISSING='access rules missing for'
 LEARN_SHOWN_MAX=20
 LEARN_TERM_ENTRIES_MAX=2
-LEARN_TERM_PASSES=8
 _ll="${BASH_SOURCE[0]%/*}"; [ "$_ll" != "${BASH_SOURCE[0]}" ] || _ll=.
 LEARN_CORE="$_ll/impact-core.sh"
 . "$_ll/key-lib.sh"   # asdlc_is_key64, asdlc_plain_walk (through review-lib.sh)
@@ -228,10 +244,16 @@ function flush(   hd, lab, j, dg, text, lh) {
   cnt++
   if (op == "ids") { if (headid() != "") print headid(); return }
   if (kind == "traps") {
-    if (op == "traps" || op == "text") {
+    if (op == "traps" || op == "text" || op == "entries" || op == "tests") {
       tparse(); if (!tvalid) return
       if (op == "traps") print tid "\t" tdate "\t" tbug "\t" tcause
-      else { text = V[1] " " V[2]; gsub(/[^ -~]/, " ", text); print tid "\t" text }
+      else if (op == "text") { text = V[1] " " V[2]; gsub(/[^ -~]/, " ", text); print tid "\t" text }
+      else if (op == "tests") { text = V[4]; gsub(/[^ -~]/, " ", text); if (text != "") print tid "\t" text }
+      else if (index(ids, "," tid ",")) {
+        text = h; gsub(/\t/, " ", text); print "## " text
+        for (j = 1; j <= nk; j++) { text = V[j]; gsub(/[^ -~]/, " ", text); print K[j] ":" (text == "" ? "" : " " text) }
+        print ""
+      }
     } else if (op == "check") {
       lab = headid(); if (lab == "") lab = "entry " cnt
       tparse()
@@ -301,15 +323,27 @@ END {
   if (op == "count") print cnt + 0
 }'
 
-learn__awk() {  # <op> <kind> <file>: the parsers' one reader; prints nothing for a file it will not read
+learn__awk() {  # <op> <kind> <file> [<ids>]: the parsers' one reader; prints nothing for a file it will not read
   local marker="$LEARN_ACCESS_MARKER"
   [ "$2" != traps ] || marker="$LEARN_TRAPS_MARKER"
   [ -f "$3" ] && [ ! -L "$3" ] || return 0
-  head -c 1048576 "$3" 2>/dev/null | LC_ALL=C tr '\0' ' ' | LC_ALL=C awk -v op="$1" -v kind="$2" -v marker="$marker" "$LEARN_AWK" 2>/dev/null || true
+  head -c 1048576 "$3" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
+    LC_ALL=C awk -v op="$1" -v kind="$2" -v marker="$marker" -v ids="${4-}" "$LEARN_AWK" 2>/dev/null || true
   return 0
 }
 learn_traps() { learn__awk traps traps "${1-}"; }
 learn_trap_ids() { learn__awk ids traps "${1-}"; }
+learn_trap_tests() { learn__awk tests traps "${1-}"; }
+learn_trap_entries() {  # <file> <id>...: ids are checked before the file is read, so awk gets only T-<digits>
+  local LC_ALL=C f="${1-}" id list=","
+  [ $# -ge 2 ] || return 2
+  shift
+  for id in "$@"; do
+    [[ $id =~ ^T-[0-9]{3,9}$ ]] || return 2
+    list="$list$id,"
+  done
+  learn__awk entries traps "$f" "$list"
+}
 learn_access() { learn__awk access access "${1-}"; }
 learn_count() {  # <file> traps|access
   case "${2-}" in traps|access) learn__awk count "$2" "${1-}" ;; esac
@@ -375,7 +409,8 @@ LEARN_TERM_AWK='
 # (route a: token line, word), B (route b: token line, topic), T (topics the terms name: token line,
 # topic), E (entry: key, text). Prints the matches, or exits 3 on a line that is not what the matcher
 # prints. -v cap (0 = all), ntok, ntt, tmax (LEARN_TERM_ENTRIES_MAX), skipb (",access,permission," on the
-# access rules, else empty: route (b) topics that do not count).
+# access rules, else empty: route (b) topics that do not count). A and B come in line order, a line's
+# words in list order, so an entry's first uncapped word or counted topic is the first its text names.
 LEARN_JOIN_AWK='
 function badn(v, max) { return (v !~ /^[0-9]+$/ || v + 0 < 1 || v + 0 > max) }
 BEGIN { FS = "\t" }
@@ -431,7 +466,7 @@ learn_match() {  # <terms file> <topics csv> <doc> traps|access [all]
 }
 
 learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
-  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t' skipb="" over pass
+  local terms="$1" topics="$2" doc="$3" kind="$4" mode="$5" t="$6" csv cap=0 ntok ntt jrc=0 tab=$'\t' skipb=""
   [ "$mode" = all ] || cap="$LEARN_SHOWN_MAX"
   [ "$kind" = access ] && skipb=",access,permission,"
   learn__awk text "$kind" "$doc" > "$t/entries"
@@ -440,24 +475,15 @@ learn__match_run() {  # <terms> <topics> <doc> <kind> <mode> <tmp dir>
   head -c 1048576 "$terms" 2>/dev/null | LC_ALL=C tr '\0' ' ' |
     LC_ALL=C awk -v wordsf="$t/words" -v ttf="$t/tt" -v kind="$kind" "$LEARN_TERM_AWK" || return 1
   csv="$(LC_ALL=C awk -F'\t' '{ printf "%s%s", (NR > 1 ? "," : ""), $1 }' "$t/words")"
-  # The matcher reports one word per token, the first in list order, so a capped word (Course) would
-  # hide a narrower one on the same token (CourseReviewAdmin). Drop the capped words and match again
-  # until none is left to drop, at most LEARN_TERM_PASSES passes (the join applies the cap either way).
+  # Every word each token names, in list order: the join counts the cap over all of them (a capped
+  # word never hides a narrower one on the same token) and keeps the text order for the chosen word.
   case "$LEARN_TERM_ENTRIES_MAX" in ''|*[!0-9]*) return 1 ;; esac
-  pass=0
-  while [ -n "$csv" ] && [ -s "$t/cam" ]; do
-    pass=$((pass + 1))
-    "$LEARN_CORE" --topic-hits "$csv" "$t/cam" > "$t/ra" 2>/dev/null || return 1
-    over="$(LC_ALL=C awk -F'\t' -v tmax="$LEARN_TERM_ENTRIES_MAX" 'NR == FNR { M[NR] = $1; next }
-      !((M[$1], $2) in S) { S[M[$1], $2] = 1; if (++DF[$2] == tmax + 1) printf ",%s", $2 }' "$t/map" "$t/ra")"
-    [ -n "$over" ] && [ "$pass" -lt "$LEARN_TERM_PASSES" ] || break
-    csv="$(printf '%s\n' "$csv" | LC_ALL=C awk -v over="$over," '{ n = split($0, W, ","); o = ""
-      for (i = 1; i <= n; i++) if (!index(over, "," W[i] ",")) o = o (o == "" ? "" : ",") W[i]; print o }')"
-    : > "$t/ra"
-  done
+  if [ -n "$csv" ] && [ -s "$t/cam" ]; then
+    "$LEARN_CORE" --topic-hits-all "$csv" "$t/cam" > "$t/ra" 2>/dev/null || return 1
+  fi
   if [ -n "$topics" ] && [ -s "$t/raw" ] && [ -s "$t/tt" ]; then
-    "$LEARN_CORE" --topic-hits "$topics" "$t/raw" > "$t/rb" 2>/dev/null || return 1
-    "$LEARN_CORE" --topic-hits "$topics" "$t/tt" > "$t/rt" 2>/dev/null || return 1
+    "$LEARN_CORE" --topic-hits-all "$topics" "$t/raw" > "$t/rb" 2>/dev/null || return 1
+    "$LEARN_CORE" --topic-hits-all "$topics" "$t/tt" > "$t/rt" 2>/dev/null || return 1
   fi
   ntok=$(( $(wc -l < "$t/map") )); ntt=$(( $(wc -l < "$t/tt") ))
   {

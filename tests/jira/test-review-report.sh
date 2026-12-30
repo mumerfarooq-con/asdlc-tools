@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # review-report.sh: the "Human must read" section parsed to JSON, fail-closed cases, the skim
-# check against the diff, and the prompt hygiene for the five review agents.
+# check against the diff, the docs-only downgrade, and the prompt hygiene for the five review agents.
 . "$(dirname "$0")/helpers.sh"
 RR="$SHARED/review-report.sh"; FX="$FIXTURES/review-report"; P="$ROOT/plugins/asdlc"
 
@@ -74,7 +74,7 @@ t "--diff: skim holds when only docs and tests changed"
 sandbox
 echo base > README.md; git add -A; git commit -qm base; git checkout -qb feature
 mkdir -p docs tests/unit web/__tests__; echo a > docs/guide.rst; echo b > tests/unit/x.py
-echo c > web/__tests__/a.js; echo d > NOTES.txt; echo e > src_test.go; echo f > a.spec.ts; echo g > test_b.py
+echo c > web/__tests__/a.js; echo d > NOTES.md; echo e > src_test.go; echo f > a.spec.ts; echo g > test_b.py
 git add -A; git commit -qm docs
 run "$RR" must-read "$FX/skim-docs.md" --diff main feature
 assert_eq "$CODE" "0" "exit"
@@ -124,5 +124,149 @@ for dest in docs tests; do
   assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "normal" "rename into $dest/"
   assert_contains "$(printf '%s' "$OUT" | jq -r '.warnings[0]')" "not docs or tests" "warning for $dest/"
 done
+
+# A repo whose main has README.md and whose branch "feature" adds or changes each path given.
+dbox() {  # <extra config line or ""> <path>...
+  local c="$1" p; shift
+  if [ -n "$c" ]; then sandbox "$c"; else sandbox; fi
+  echo base > README.md; git add -A; git commit -qm base; git checkout -qb feature
+  for p in "$@"; do mkdir -p "$(dirname "$p")"; echo x > "$p"; done
+  git add -A; git commit -qm change
+}
+DOCS_WARN() { printf 'the report says %s but the diff changes only docs: tier skim' "$1"; }
+
+t "--diff: a docs-only diff turns high into skim, with the warning"
+dbox "" README.md docs/guide.md notes/plan.rst api/spec.adoc docs/deep/x.md
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, reasons, rows, skim}')" '{"tier":"skim","reasons":[],"rows":[],"skim":"docs-only"}' "skim"
+assert_eq "$(printf '%s' "$OUT" | jq -c '.warnings')" "[\"$(DOCS_WARN high)\"]" "one warning"
+assert_not_contains "$OUT$ERR" "SECRET-WHY" "no why text"
+
+t "--diff: a docs-only diff turns normal into skim, with the warning"
+run "$RR" must-read "$FX/normal.md" --diff main feature
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, reasons, rows, skim}')" '{"tier":"skim","reasons":[],"rows":[],"skim":"docs-only"}' "skim"
+assert_eq "$(printf '%s' "$OUT" | jq -c '.warnings')" "[\"$(DOCS_WARN normal)\"]" "one warning"
+run "$RR" must-read "$FX/skim-docs.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, skim, warnings}')" '{"tier":"skim","skim":"docs-only","warnings":[]}' "a skim report is untouched"
+
+t "--diff: a fail-closed report stays exit 3 and high on a docs-only diff"
+run "$RR" must-read "$FX/bad-hunk.md" --diff main feature
+assert_eq "$CODE" "3" "exit"
+assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, skim, rows}')" '{"tier":"high","skim":null,"rows":[]}' "high"
+assert_not_contains "$OUT" "only docs" "no downgrade warning"
+
+t "--diff: a diff that cannot be read, or an empty one, leaves high and normal as they are"
+for rep in high normal; do
+  run "$RR" must-read "$FX/$rep.md" --diff main no-such-branch
+  assert_eq "$CODE" "0" "$rep exit"
+  assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, warnings}')" "{\"tier\":\"$rep\",\"warnings\":[]}" "$rep, unreadable diff"
+  run "$RR" must-read "$FX/$rep.md" --diff main main
+  assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, warnings}')" "{\"tier\":\"$rep\",\"warnings\":[]}" "$rep, empty diff"
+done
+
+t "--diff: docs plus one test file stays high (and a skim claim holds)"
+dbox "" docs/guide.md tests/test_refund.py
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, warnings}')" '{"tier":"high","warnings":[]}' "high stays high"
+run "$RR" must-read "$FX/skim-docs.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "docs plus tests is still a skim"
+
+t "--diff: Markdown that steers a tool, the checklists, the rules files and non-doc names are never docs"
+# Each path beside a plain doc change, on its own branch: high stays high; for the first list a
+# docs-only skim claim also becomes normal.
+sandbox; echo base > README.md; git add -A; git commit -qm base; i=0
+never_doc() {  # <check skim too: 0|1> <path>
+  i=$((i + 1)); git checkout -q -b "n$i" main
+  mkdir -p "$(dirname "$2")"; echo x > README.md; echo x > "$2"; git add -A; git commit -qm "n$i"
+  run "$RR" must-read "$FX/high.md" --diff main "n$i"
+  assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, warnings}')" '{"tier":"high","warnings":[]}' "$2: high stays high"
+  [ "$1" = 1 ] || return 0
+  run "$RR" must-read "$FX/skim-docs.md" --diff main "n$i"
+  assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "normal" "$2: a docs-only skim is normal"
+}
+for p in CLAUDE.md commands/x.md docs/known-traps.md requirements.txt NOTES.txt docs/conf.py app/api/docs/views.py \
+         CLAUDE.local.md sub/GEMINI.md .windsurf/rules/x.md .clinerules/x.md a/.kiro/steering/x.md .continue/rules/x.md; do
+  never_doc 1 "$p"
+done
+for p in sub/AGENTS.md .github/x.md .claude/agents/x.md a/.cursor/rules.md .asdlc/notes.md \
+         plugins/p/agents/y.md skills/s/SKILL.md hooks/h.md prompts/p.md docs/review-checklist.md \
+         docs/threat-checklist.md docs/access-rules.md DOCS/KNOWN-TRAPS.MD; do
+  never_doc 0 "$p"
+done
+
+t "--diff: the rules files' paths come from the config at the head, compared ignoring case"
+dbox "KNOWN_TRAPS_PATH=notes/traps.md" notes/traps.md
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "the configured traps path is not a doc"
+run "$RR" must-read "$FX/skim-docs.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "normal" "a skim claim on it is normal"
+dbox "ACCESS_RULES_PATH=./Rules/Access.md" rules/access.md
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "the configured access path, another case and ./"
+dbox "KNOWN_TRAPS_PATH=notes/traps.md" docs/known-traps.md
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "the configured path replaces the default"
+# The working tree's config is not read: only the head's.
+dbox "" notes/traps.md
+echo "KNOWN_TRAPS_PATH=notes/traps.md" >> .asdlc/jira.conf
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "an uncommitted config change is ignored"
+# A symlinked config at the head is not read: the defaults apply.
+sandbox; printf 'KNOWN_TRAPS_PATH=notes/traps.md\n' > real.conf; rm .asdlc/jira.conf; ln -s ../real.conf .asdlc/jira.conf
+echo base > README.md; git add -A; git commit -qm base; git checkout -qb feature
+mkdir -p notes docs; echo x > notes/traps.md; git add -A; git commit -qm change
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "a symlinked config: notes/traps.md is a doc"
+echo x > docs/known-traps.md; git add -A; git commit -qm change2
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "a symlinked config: the default traps path holds"
+
+t "--diff: the config is read at the head, not at the base"
+# main changes the config after the branch: the head still has the defaults, so notes/traps.md is a
+# doc there and docs/known-traps.md is not.
+sandbox; echo base > README.md; git add -A; git commit -qm base
+git checkout -qb feature; mkdir -p notes; echo x > notes/traps.md; git add -A; git commit -qm change
+git checkout -qb feature2 main; mkdir -p docs; echo x > docs/known-traps.md; git add -A; git commit -qm change2
+git checkout -q main; echo "KNOWN_TRAPS_PATH=notes/traps.md" >> .asdlc/jira.conf; git add -A; git commit -qm "conf on main"
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "the head's default config: notes/traps.md is a doc"
+run "$RR" must-read "$FX/high.md" --diff main feature2
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "the head's default config: docs/known-traps.md is not a doc"
+
+t "--diff: a .md path that is a symbolic link or a submodule is not a doc"
+for kind in link gitlink link-gone; do
+  sandbox; mkdir -p docs; echo base > README.md
+  [ "$kind" = link-gone ] && ln -s ../README.md docs/old.md
+  git add -A; git commit -qm base; git checkout -qb feature; echo x > README.md
+  case "$kind" in
+    link) ln -s ../CLAUDE.md docs/link.md ;;
+    gitlink) git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),docs/sub.md" ;;
+    link-gone) rm docs/old.md; echo x > docs/old.md ;;
+  esac
+  git add README.md; [ "$kind" = gitlink ] || git add -A   # add -A would drop a gitlink with no directory
+  git commit -qm change
+  run "$RR" must-read "$FX/high.md" --diff main feature
+  assert_eq "$(printf '%s' "$OUT" | jq -c '{tier, warnings}')" '{"tier":"high","warnings":[]}' "$kind: high stays high"
+  run "$RR" must-read "$FX/skim-docs.md" --diff main feature
+  assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "normal" "$kind: a docs-only skim is normal"
+done
+
+t "--diff: a non-ASCII doc path is read by its real name; a path git still quotes is not a doc"
+sandbox; git config core.quotepath true; echo base > README.md; git add -A; git commit -qm base
+git checkout -qb feature; mkdir -p docs; echo x > "docs/caf$(printf '\303\251').md"; git add -A; git commit -qm change
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "docs/cafe.md with an accent is a doc"
+git checkout -qb feature2 main; mkdir -p docs; echo x > 'docs/a"b.md'; git add -A; git commit -qm change2
+run "$RR" must-read "$FX/high.md" --diff main feature2
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "a quoted path is not a doc"
+
+t "--diff: a rename from code into docs shows the old path, so high stays high"
+sandbox
+mkdir -p app; seq 1 30 > app/old.py; echo base > README.md; git add -A; git commit -qm base; git checkout -qb feature
+mkdir -p docs; git mv app/old.py docs/old.md; git commit -qm "move into docs"
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "renamed out of code"
 
 finish

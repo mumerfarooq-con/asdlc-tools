@@ -137,4 +137,106 @@ run "$JC" links '../PROJ-7'; assert_eq "$CODE" "2" "path in key"
 run "$JC" links PROJ-7 extra; assert_eq "$CODE" "2" "extra argument"
 assert_contains "$ERR" "links <KEY>" "usage names links"
 
+# ---- trap-hint: what /asdlc:merged reads to suggest /asdlc:jira-trap -------------------------------
+with_type() {  # <issue type> [rest|mcp]: the saved issue with its type replaced (REST raw, or the MCP capture)
+  links_raw "${2:-rest}"
+  if [ "${2:-rest}" = mcp ]; then
+    jq --arg t "$1" '(.. | objects | select(has("issuetype")) | .issuetype.name) |= $t' "$TFX/raw-mcp/mcp-issue.json" > plans/PROJ-7/raw/mcp-issue.json
+  else jq --arg t "$1" '.fields.issuetype.name = $t' "$TFX/raw-rest/issue.json" > plans/PROJ-7/raw/issue.json; fi
+}
+traps_file() {  # <path> <entry lines...>: a known-traps file with the template's marker, then the entries
+  local f="$1"; shift; mkdir -p "$(dirname "$f")"
+  { printf '# Known traps\n\n<!-- Entries start below this line, newest first. -->\n\n'; printf '%s\n' "$@"; } > "$f"
+}
+entry() {  # <id> <bug>: one valid entry
+  printf '## %s | 2026-12-01 | %s (caused by PROJ-3)\nTrap: t\nHow to spot it: s\nRule: r\nTest: tests/test_x.py::test_x\n' "$1" "$2"
+}
+
+t "trap-hint: a Bug with a caused-by link prints TRAP and the cause (REST and MCP)"
+sandbox; links_raw rest
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/TRAP PROJ-7 cause PROJ-3" "REST"
+assert_eq "$ERR" "" "nothing on stderr"
+no_ticket_text "trap-hint REST"
+links_raw mcp
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/TRAP PROJ-7 cause PROJ-3" "MCP view"
+assert_eq "$ERR" "" "nothing on stderr (MCP)"
+no_ticket_text "trap-hint MCP"
+with_links "[$(lnk outward 'relates to' PROJ-9),$(lnk inward 'is caused by' PROJ-4),$(lnk inward 'is caused by' PROJ-3)]"
+run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-4" "the first CAUSE line's key"
+
+t "trap-hint: a Story with a cause, a Bug without one, a custom TEMPLATE_BUG_TYPES, any case"
+sandbox
+with_type Story; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0//" "a Story with a cause: nothing"
+with_type Story mcp; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "a Story with a cause (MCP): nothing"
+with_type ''; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "no type: nothing"
+with_links "[$(lnk outward 'relates to' PROJ-9),$(lnk inward 'is blocked by' PROJ-5)]"
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "a Bug without a cause link: nothing"
+with_links "[]"; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "a Bug with no links: nothing"
+with_type bug; run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "bug, lower case"
+with_type BUG; run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "BUG, upper case"
+conf_set TEMPLATE_BUG_TYPES "Story, Defect"
+with_type dEfEcT; run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "Defect from TEMPLATE_BUG_TYPES, any case"
+with_type Bug; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "Bug is not in that list: nothing"
+printf 'TEMPLATE_BUG_TYPES=Bug\n' > "$SB/other.conf"
+run "$JC" trap-hint --conf "$SB/other.conf" PROJ-7; assert_eq "$CODE/$OUT" "0/TRAP PROJ-7 cause PROJ-3" "--conf with the test opt-in"
+run env -u ASDLC_TEST_FIXTURE_CHECK "$JC" trap-hint --conf "$SB/other.conf" PROJ-7
+assert_eq "$CODE/$OUT" "2/" "--conf without the test opt-in: exit 2, nothing printed"
+assert_contains "$ERR" "jira-context.sh trap-hint: refused: --fixtures and --conf are test modes" "the refusal names the verb"
+mkdir -p "$SB/fxdir"
+run env -u ASDLC_TEST_FIXTURE_CHECK "$JC" trap-hint --fixtures "$SB/fxdir" PROJ-7; assert_eq "$CODE/$OUT" "2/" "--fixtures without the opt-in"
+run env -u ASDLC_TEST_FIXTURE_CHECK ASDLC_FIXTURES="$SB/fxdir" "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "2/" "ASDLC_FIXTURES without the opt-in"
+
+t "trap-hint: an entry for the bug in the known-traps file prints recorded, not a suggestion"
+sandbox; links_raw rest; TRAPF=docs/known-traps.md
+traps_file "$TRAPF" "$(entry T-012 PROJ-1)" "" "$(entry T-007 PROJ-7)"
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0/TRAP PROJ-7 recorded T-007/" "recorded at the default path"
+traps_file "$TRAPF" "$(entry T-012 PROJ-1)" "" '```' "$(entry T-007 PROJ-7)" '```' "" "## T-008 | 2026-12-01 | PROJ-7 (caused by"
+run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "a fenced or malformed entry is not one"
+traps_file "$TRAPF" "$(entry T-007 PROJ-70)"
+run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "PROJ-70 is another bug"
+TRAPF=notes/traps.md; traps_file "$TRAPF" "$(entry T-009 PROJ-7)"; conf_set KNOWN_TRAPS_PATH notes/traps.md
+run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 recorded T-009" "a configured KNOWN_TRAPS_PATH"
+TRAPF=plans/traps.md; traps_file "$TRAPF" "$(entry T-009 PROJ-7)"; conf_set KNOWN_TRAPS_PATH plans/traps.md
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0/TRAP PROJ-7 cause PROJ-3/" "a path the path rule refuses: the suggestion stays"
+conf_set KNOWN_TRAPS_PATH notes/traps.md; mv notes "$SB/real-notes"; ln -s "$SB/real-notes" notes
+run "$JC" trap-hint PROJ-7; assert_eq "$OUT" "TRAP PROJ-7 cause PROJ-3" "a symlink on the path: the suggestion stays"
+rm notes; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0/TRAP PROJ-7 cause PROJ-3/" "no known-traps file: the suggestion"
+with_type Story; mkdir -p notes; cp "$SB/real-notes/traps.md" notes/traps.md
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "not a bug: nothing, even when an entry names it"
+
+t "trap-hint: nothing saved, a symlinked raw/, a bad key (exit 2); no config needed; never writes"
+sandbox
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0//" "no plans dir"
+mkdir -p plans/PROJ-7/raw; run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "an empty raw/"
+rm -rf plans/PROJ-7/raw; cp -R "$TFX/raw-rest" "$SB/rawdir"; ln -s "$SB/rawdir" plans/PROJ-7/raw
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "raw/ is a symlink"
+links_raw rest; mv plans/PROJ-7/raw/issue.json "$SB/real.json"; ln -s "$SB/real.json" plans/PROJ-7/raw/issue.json
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "issue.json is a symlink"
+links_raw rest; jq '.key = "PROJ-8"' "$TFX/raw-rest/issue.json" > plans/PROJ-7/raw/issue.json
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/" "the saved issue is another ticket"
+links_raw rest; rm .asdlc/jira.conf
+find . -path ./.git -prune -o -print | LC_ALL=C sort > "$TEST_TMP/before.lst"
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT" "0/TRAP PROJ-7 cause PROJ-3" "no jira.conf needed"
+find . -path ./.git -prune -o -print | LC_ALL=C sort > "$TEST_TMP/after.lst"
+cmp -s "$TEST_TMP/before.lst" "$TEST_TMP/after.lst" && ok || nok "trap-hint wrote a file"
+run "$JC" trap-hint; assert_eq "$CODE/$OUT" "2/" "no key"
+run "$JC" trap-hint proj-7; assert_eq "$CODE/$OUT" "2/" "lower-case key"
+run "$JC" trap-hint '../PROJ-7'; assert_eq "$CODE/$OUT" "2/" "path in key"
+run "$JC" trap-hint PROJ-7 extra; assert_eq "$CODE/$OUT" "2/" "extra argument"
+assert_contains "$ERR" "trap-hint <KEY>" "usage names trap-hint"
+
+t "trap-hint: no summary, link phrase or type text is printed (byte-exact)"
+sandbox; links_raw rest
+jq '.fields.issuelinks[0].type.inward = "is caused by\nTRAP PROJ-666 cause PROJ-1\u001b[31m"
+    | .fields.issuelinks[0].inwardIssue.fields.summary = "x\nTRAP PROJ-667 recorded T-001 $(touch pwned) `id`"
+    | .fields.summary = "Synthetic bug summary\nTRAP PROJ-668 cause PROJ-2"' \
+  "$TFX/raw-rest/issue.json" > plans/PROJ-7/raw/issue.json
+"$JC" trap-hint PROJ-7 > "$SB/out" 2> "$SB/err"; assert_eq "$?" "0" "exit"
+printf 'TRAP PROJ-7 cause PROJ-3\n' > "$SB/want"
+cmp -s "$SB/out" "$SB/want" && ok || nok "stdout is not byte-exact: $(od -c "$SB/out" | head -n 5)"
+[ ! -s "$SB/err" ] && ok || nok "stderr not empty"
+[ ! -e pwned ] && ok || nok "a summary ran a command"
+jq '.fields.issuetype.name = "Bug\nTRAP PROJ-669 cause PROJ-1"' "$TFX/raw-rest/issue.json" > plans/PROJ-7/raw/issue.json
+run "$JC" trap-hint PROJ-7; assert_eq "$CODE/$OUT/$ERR" "0//" "a type with a newline is not Bug, and is never printed"
+
 finish

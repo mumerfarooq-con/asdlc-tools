@@ -684,7 +684,7 @@ assert_not_contains "$jr" 'exit 10 means another run holds the lock' "step 0: th
 assert_contains "$jr" 'It prints this session'"'"'s run id, a label like' "step 0: lock prints the run label"
 assert_contains "$(cat "$P/commands/jira-setup.md")" "Exit 2 naming a git worktree → relay it and STOP" "jira-setup relays the worktree refusal"
 assert_eq "$(grep -E '^allowed-tools:' "$P/commands/ship.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "ship.md allowed-tools unchanged from 1.8.1"
-assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc)' "merged.md allowed-tools: 1.8.1's, plus run-state.sh cleanup-plan and the exact gc (1.16.0; test-env.sh clear went with the env-file step)"
+assert_eq "$(grep -E '^allowed-tools:' "$P/commands/merged.md")" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh trap-hint:*)' "merged.md allowed-tools: 1.8.1's, plus run-state.sh cleanup-plan and the exact gc (1.16.0; test-env.sh clear went with the env-file step), plus jira-context.sh trap-hint (1.27.0)"
 ms="$(sed -n '/^## 2\./,/^## 3\./p' "$P/commands/merged.md")"
 assert_contains "$ms" "find-branch" "merged step 2 finds the plan with find-branch"
 assert_contains "$ms" "find-pr" "and find-pr"
@@ -876,7 +876,7 @@ assert_contains "$ipc" 'Before merging, run `/asdlc:review-pr <branch> <base> --
 assert_contains "$ipc" '`--contract plans/<ID>/context.md --contract prds/<ticket>.md`' "implement-prd's Execute-mode wrap-up suggests both contract candidates"
 assert_contains "$ipc" 'if the ticket field is empty, pass only `plans/<ID>/context.md`' "implement-prd passes no prds/ candidate when the plan has no ticket"
 assert_contains "$ipc" 'If the plan'"'"'s ticket field is empty, suggest only `--contract plans/<ID>/context.md`' "implement-prd's wrap-up suggests no prds/ candidate when the plan has no ticket"
-assert_contains "$jr" '--id <ID> --contract plans/<KEY>/context.md --tree <WT>`' "jira-run passes the ticket as a contract source"
+assert_contains "$jr" '--id <ID> --no-hints --contract plans/<KEY>/context.md --tree <WT>`' "jira-run passes the ticket as a contract source (and --no-hints: it prints its own tier line)"
 assert_contains "$jr" 'planner, critic, brief writer and reviewers' "jira-run lists the reviewers among the ticket-text readers"
 
 t "review depths: --solo, --security, --council and the automatic depth; the security depth; SHAs as <rev> (P-1 Task 5)"
@@ -891,10 +891,10 @@ assert_contains "$rp" '`--council` → **Council mode**' "review-pr maps --counc
 assert_contains "$rp" 'More than one depth flag → refuse the whole command' "review-pr refuses two depth flags"
 assert_contains "$rp" 'and start nothing' "and starts nothing then"
 assert_contains "$rp" 'No depth flag → **Automatic depth**' "no flag means the automatic depth"
-# allowed-tools: exactly the one script and the read-only --tree membership check (1.15.0, F6), nothing else (no gh,
-# no git fetch, no bb-*).
+# allowed-tools: exactly review-mode.sh, the read-only --tree membership check (1.15.0, F6), the known-traps, brief and
+# tier scripts and the read-only config reader (1.27.0), nothing else (no gh, no git fetch, no bb-*).
 assert_eq "$(printf '%s\n' "$rpfm" | grep -c '^allowed-tools:' || true)" "1" "review-pr has one allowed-tools line"
-assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain)' "review-pr pre-approves review-mode.sh and git worktree list --porcelain only"
+assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-traps.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "review-pr pre-approves review-mode.sh, git worktree list --porcelain, review-traps.sh, review-brief.sh, review-report.sh and jira-conf.sh only"
 for f in "$P"/commands/*.md; do
   at="$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)"
   for w in 'Bash(gh' 'Bash(git fetch' 'bb-'; do
@@ -1982,7 +1982,7 @@ po="$(cat "$P/docs/plan-only-flow.md")"
 assert_eq "$(printf '%s\n' "$po" | grep -cE '^[0-9]+\. Invoke `(prd-planner|plan-critic)` \(`run_in_background: false`\)')" "4" "plan-only-flow: the terms, plan, critic and revise steps each say it"
 rp="$(cat "$P/commands/review-pr.md")"
 assert_contains "$rp" 'start all three in ONE message, each with `run_in_background: false`, and wait for all three in that same turn' "review-pr: the council panelists run in parallel and are awaited in the same turn"
-assert_eq "$(printf '%s\n' "$rp" | grep -c '`run_in_background: false`')" "6" "review-pr: the rule, the council line, and solo, security (both) and the chair each say it"
+assert_eq "$(printf '%s\n' "$rp" | grep -c '`run_in_background: false`')" "7" "review-pr: the rule, the council line, and solo, security (both), the chair and the brief writer each say it"
 jr="$(cat "$P/commands/jira-run.md")"
 assert_contains "$jr" 'Run the `review-brief` agent (`run_in_background: false`)' "jira-run: the brief agent"
 assert_contains "$jr" 'its agents run with `run_in_background: false`' "jira-run: the plan-only flow step repeats it"
