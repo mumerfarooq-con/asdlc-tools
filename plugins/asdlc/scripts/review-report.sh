@@ -132,7 +132,7 @@ esac
 if [ "$tier" != skim ] && [ -n "$skim" ]; then fail "a 'Skim OK:' line with tier $tier"; fi
 
 # The access-rules and known-traps paths, lower-cased: from .asdlc/jira.conf at <head> when it is a
-# regular file there (its first 64 KB, parsed, never sourced), else the defaults. Read once, when a
+# regular file there (its first 64 KB, up to the last whole line, parsed, never sourced), else the defaults. Read once, when a
 # path first gets that far in doc_path.
 conf_read=0; conf_failed=0; conf_warn=""
 head_conf_paths() {

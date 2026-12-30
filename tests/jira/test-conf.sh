@@ -156,6 +156,30 @@ rm -rf .asdlc/jira.conf; { echo 'ACCESS_RULES_PATH=early.md'; head -c 70000 /dev
 git add -A; git commit -qm five
 rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH ACCESS_RULES_PATH)" || rc=$?
 assert_eq "$rc" "0" "over the cap: status"; assert_eq "$out" "$(printf 'docs/known-traps.md\nearly.md')" "over the cap: the late key is the default"
+# The cut drops a partial last line: the 65536th byte falls inside the KNOWN_TRAPS_PATH value, so the key is the default.
+# pad N: a comment line of exactly N bytes with its newline (N >= 2).
+pad() { printf '#'; head -c $(($1 - 2)) /dev/zero | tr '\0' '#'; printf '\n'; }
+confcase() { rm -rf .asdlc/jira.conf; cat > .asdlc/jira.conf; git add -A; git commit -qm case; }
+conf_get() { rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH ACCESS_RULES_PATH)" || rc=$?; }
+{ pad 65510; printf 'KNOWN_TRAPS_PATH=cut-value.md\nACCESS_RULES_PATH=after.md\n'; } | confcase   # the cut leaves 'cut-value'
+conf_get; assert_eq "$rc" "0" "cut inside a value: status"
+assert_eq "$out" "$(printf 'docs/known-traps.md\n%s' "$(grep '^ACCESS_RULES_PATH=' "$ROOT/plugins/asdlc/jira/templates/jira.conf" | cut -d= -f2-)")" "cut inside a value: the key gets the default, not a cut value"
+# Byte 65536 is a newline: that line is kept.
+{ pad $((65536 - 25)); printf 'KNOWN_TRAPS_PATH=kept.md\n'; printf 'ACCESS_RULES_PATH=late.md\n'; } | confcase
+conf_get; assert_eq "$(printf '%s' "$out" | head -n 1)" "kept.md" "byte 65536 is a newline: the line is kept"
+# A newline at byte 65537: that line is dropped.
+{ pad $((65537 - 25)); printf 'KNOWN_TRAPS_PATH=gone.md\nACCESS_RULES_PATH=late.md\n'; } | confcase
+conf_get; assert_eq "$(printf '%s' "$out" | head -n 1)" "docs/known-traps.md" "newline at byte 65537: the line is dropped"
+# A first line longer than the cap: the default, status 0.
+{ printf 'KNOWN_TRAPS_PATH='; head -c 70000 /dev/zero | tr '\0' 'a'; printf '\n'; } | confcase
+conf_get; assert_eq "$rc" "0" "one long line: status"; assert_eq "$(printf '%s' "$out" | head -n 1)" "docs/known-traps.md" "one long line: the default"
+# At most the cap and no final newline: not trimmed, the last line is read.
+{ pad 1000; printf 'KNOWN_TRAPS_PATH=nonl.md'; } | confcase
+conf_get; assert_eq "$rc" "0" "no final newline: status"; assert_eq "$(printf '%s' "$out" | head -n 1)" "nonl.md" "no final newline: the last line is read"
+# A multibyte character across byte 65536, inside a value: no status 2, and the cut value is not used.
+{ pad 65518; printf 'KNOWN_TRAPS_PATH=\303\251.md\n'; } | confcase
+conf_get; assert_eq "$rc" "0" "multibyte across the cap: status"
+assert_eq "$(printf '%s' "$out" | head -n 1)" "docs/known-traps.md" "multibyte across the cap: the key gets the default"
 # Refusals: nothing printed, status 2.
 rc=0; out="$(cv HEAD NOT_A_KEY)" || rc=$?; assert_eq "$rc" "2" "unknown key"; assert_eq "$out" "" "unknown key: nothing printed"
 rc=0; out="$(cv HEAD "ACCESS_RULES_PATH KNOWN_TRAPS_PATH")" || rc=$?; assert_eq "$rc" "2" "two keys in one argument"; assert_eq "$out" "" "two keys: nothing printed"
