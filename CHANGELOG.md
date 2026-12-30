@@ -4,6 +4,20 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.28.0] - 2026-12-30
+
+A local run ledger: where the time goes, with no ticket text.
+
+### Added
+
+- **Run ledger.** Planning, plan status changes, task verdicts, ticket checks and review steps now append one line each to `~/.asdlc/<slug>/ledger.jsonl` on your machine: enumerated words, numbers, ticket keys and hashes only, never a note, reason, branch name, path or ticket text (any id that is not a ticket key is hashed). One file per repository, shared by its clones and worktrees; no repository name is written. Nothing is sent anywhere and nothing is written in the repository. It adds no step, prompt or output, and a ledger that cannot be written is skipped without changing what any script prints or returns.
+- **`scripts/ledger.sh`.** `digest [--id <ID>] [--since <YYYY-MM-DD>]` prints the count and median minutes of planning, stamp to execute (includes the wait for approval), task build and AI review, per plan and overall, with verdict counts, the tier mix, review modes, queue-full counts and ticket-check results (needs jq). `check` says whether the ledger is off, ok or broken and why; `path` prints its location.
+
+### Upgrading
+
+- Nothing to do. The ledger is on by default; set `ASDLC_LEDGER=0` in the shell that starts Claude Code, or under `env` in your settings, to turn it off. `ASDLC_LEDGER_HOME=<absolute dir>` moves it.
+- A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.27.2] - 2026-12-30
 
 The tester's prompt has one section per mode, and the config reader never parses a cut-off line.

@@ -54,6 +54,7 @@ _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$_sd/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"   # body_of, approved_part, re_ok; it sets an EXIT handler, replaced just below
+. "$ASDLC_SHARED_SCRIPTS/ledger-lib.sh"  # asdlc_ledger: one local run-ledger line per answer (never prints)
 TMPD=""
 trap 'cleanup; rm -rf "${TMPD:-}"' EXIT
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
@@ -98,6 +99,10 @@ CONTENT_RE="$REVIEW_SECURITY_CONTENT"
 printable() { printf '%s' "$1" | tr -cd '[:print:]'; }
 # Print the mode and its reason and stop. Under --cap security a council becomes security.
 say() {  # <mode> <reason>
+  local lid="" lb="" lcap=0 lmode="$1"
+  if [ "$1" = council ] && [ "$CAP" = security ]; then lcap=1; lmode=security; fi
+  if [ "${PLAN_SET-0}" -eq 1 ] && [[ ${PLAN-} =~ ^(\./)?plans/[A-Za-z0-9][A-Za-z0-9._-]*\.plan\.md$ ]]; then lb="${PLAN##*/}"; lid="${lb%.plan.md}"; fi
+  asdlc_ledger review_mode id="$lid" mode="$lmode" capped="$lcap" files="${nfiles-}" lines="${nlines-}"
   if [ "$1" = council ] && [ "$CAP" = security ]; then
     echo "security"; echo "review-mode: security — (capped from council: $2)" >&2
   else

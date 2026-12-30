@@ -44,6 +44,12 @@ printf '[user]\n\tname = test\n\temail = test@example.com\n[commit]\n\tgpgsign =
   "$TEST_TMP/git-template" > "$TEST_TMP/gitconfig"
 export GIT_CONFIG_GLOBAL="$TEST_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
 
+# The run ledger (scripts/ledger-lib.sh) writes under this file's scratch dir, never under the developer's home.
+# HOME is not changed. The ledger is off in tests (each event costs a few forks, and some files make hundreds of
+# calls); the ledger tests turn it on themselves. Its root is always inside TEST_TMP.
+export ASDLC_LEDGER=0
+export ASDLC_LEDGER_HOME="$TEST_TMP/ledger"
+
 # macOS: /usr/bin/git is an xcrun shim that adds 15-25 ms to every git call. When it is the git on
 # PATH, a link to the real binary goes first instead (one link, not the whole tools dir, so nothing
 # else on PATH is shadowed), with git's real exec path, which it cannot find through a link.

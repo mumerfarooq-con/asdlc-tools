@@ -1213,6 +1213,40 @@ project automation → "Pull request merged" trigger → transition to Testing +
 @mentions your people. It links automatically because the key is in the branch and PR title.
 Needs project-admin rights.
 
+## Run ledger (since 1.28.0)
+The plugin keeps a small local record of each run so you can see where time goes. It adds no step,
+prompt or output: you see it only when you run `scripts/ledger.sh`.
+
+- **Where:** `~/.asdlc/<slug>/ledger.jsonl`, one file per repository on this machine. `<slug>` is 16 hex
+  characters hashed from the repository's `origin` URL (or its first commit, or its git directory when it
+  has neither), so every clone and worktree of one repository shares a file, and no repository name is
+  written. `ASDLC_LEDGER_HOME=<absolute dir>` moves the root. Over 5 MB the file is renamed to
+  `ledger.<time>.<pid>.jsonl`; the newest two such files are kept.
+- **What:** one JSON line per event, with only enumerated words, numbers, ticket keys and hashes. Never a
+  note, a reason, a branch name, a path, a title or any ticket text. Ticket keys are stored as they are
+  (they are already in `plans/` and branch names); any other id, such as a PRD file name, is stored as
+  `p-<12 hex>` (pseudonymised, not secret: the hash is unsalted, so a short or guessable name can be
+  found by hashing candidates). The events:
+  `impact_scan` (id, pass, terms), `plan_stamp` (id, hash prefix, counts of tasks, open questions and
+  critic rows by severity, slices), `plan_status` (id, from, to, hash prefix), `plan_log` (id, task,
+  role, verdict), `ticket_check` (id, fresh/stale/unchecked, rest/mcp), `review_mode` (mode, capped,
+  files, lines; id with `--plan`), `review_tier` (id, tier, reasons, rows, skim, warnings, exit code),
+  `review_queue` (waiting, building, max, full).
+- **Local only.** Nothing is sent anywhere, and nothing is written in the repository. The approval step
+  (`plan-approve.sh`) and `trap-write.sh` never write to it.
+- **Off:** set `ASDLC_LEDGER=0` (any value other than empty or `1` turns it off) in the shell that starts
+  Claude Code, or under `env` in your Claude Code settings. A ledger that cannot be written (a symbolic
+  link, a read-only directory, a full disk) is skipped silently; `ledger.sh check` tells you why.
+- **Reading it:** `scripts/ledger.sh digest [--id <ID>] [--since <YYYY-MM-DD>]` prints, per plan and
+  overall, the count and median minutes of planning (scan to stamp), stamp to execute (includes the wait
+  for your approval), task build (from the end of the previous task's passing test, or the start of
+  execution, to this task's passing test, so it covers the executor, review and test steps), and AI review (review start to PR opened or waiting), plus verdict
+  counts, the tier mix, review modes, queue-full counts and ticket-check results. It needs jq.
+  `ledger.sh check` prints off, ok, or what is wrong; `ledger.sh path` prints the file's path. The digest
+  prints a word from the file only when it is a plain lower-case word; anything else shows as `?`.
+- **`ASDLC_LEDGER_NESTED` is internal.** `review-queue.sh` sets it for its own `review-report.sh` calls so
+  those do not write a second `review_tier` line. Do not set it yourself.
+
 ## Scripts (`scripts/`)
 All read `.asdlc/jira.conf` (or `--conf <file>`), and all Jira/Bitbucket scripts accept
 `--fixtures <dir>` to answer from saved JSON instead of the network (see `tests/jira/` in the
@@ -1377,6 +1411,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 |---|---|
 | `impact-core.sh --id … --terms … --out … --top …` | `0` written, prints one line; `2` nothing written: bad usage, bad or too many terms, no terms, pass limit reached, failed search |
 | `impact-core.sh --secret-globs` | `0` |
+| `ledger.sh digest\|check\|path` | `0` digest printed (also with no ledger yet), check ok or off, path printed; `1` check found a problem, path: off or unresolvable, digest: location unresolvable or a symlinked ledger directory; `2` usage, or jq missing |
 | `impact-core.sh --topic-hits\|--topic-hits-all <csv> <file>` | `0` printed (hits or none); `2` bad usage, a missing or symlinked file, a bad topic word |
 | `impact-scan.sh <ID> [--reset]` | `0` `impact.md` written; `2` nothing written: usage, bad ID, no `terms.txt`, plugin template missing, bad term, no terms, third pass (use `--reset`), failed search |
 | `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input, not approved: no such plan, STALE (re-plan), a stub or a plan that checks NEEDS_INFO or BLOCKED (refused first, before validation), not pending or a cleanly edited approved plan, a symlinked `plans/<ID>` or copy, the copy could not be written, or the plan changed while being approved; `16` no header block; `20` plan INVALID, nothing written |

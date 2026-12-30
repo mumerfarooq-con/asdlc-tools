@@ -60,6 +60,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"      # die, re_ok and the temp-file trap, which claim-lib.sh needs
 . "$ASDLC_SHARED_SCRIPTS/claim-lib.sh"     # claim records: the tie-break reads since and session
+. "$ASDLC_SHARED_SCRIPTS/ledger-lib.sh"    # asdlc_ledger: one local run-ledger line per run (never prints)
 asdlc_refuse_test_modes "review-queue.sh"   # a fixture directory must not empty the queue
 
 die2() { echo "review-queue: $*" >&2; exit 2; }
@@ -182,7 +183,7 @@ tier_of() {
     esac
   fi
   [ -z "$ref" ] || args+=(--diff "origin/$TARGET_BRANCH" "$ref")
-  out="$("$RP" "${args[@]}" 2>/dev/null)" || true
+  out="$(ASDLC_LEDGER_NESTED=1 "$RP" "${args[@]}" 2>/dev/null)" || true
   T_TIER="$(jq -r '.tier // "high"' <<<"$out" 2>/dev/null)" || T_TIER="high"
   case "$T_TIER" in high|normal|skim) ;; *) T_TIER="high" ;; esac
   T_REASONS="$(jq -r '(.reasons // []) | map(select(test("^[a-z-]+$"))) | join(",")' <<<"$out" 2>/dev/null)" || T_REASONS=""
@@ -291,5 +292,7 @@ done <<<"$others"
 echo "QUEUE $((waiting + building))/$MAX"
 printf '%s' "$lines"
 printf '%s' "$blines"
-if [ "$MAX" -gt 0 ] && [ "$((waiting + ahead))" -ge "$MAX" ]; then exit 18; fi
+lfull=0; if [ "$MAX" -gt 0 ] && [ "$((waiting + ahead))" -ge "$MAX" ]; then lfull=1; fi
+asdlc_ledger review_queue waiting="${waiting-}" building="${building-}" max="${MAX-}" full="$lfull"
+if [ "$lfull" -eq 1 ]; then exit 18; fi
 exit 0
