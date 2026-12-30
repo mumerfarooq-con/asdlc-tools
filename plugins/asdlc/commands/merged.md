@@ -1,7 +1,7 @@
 ---
 description: After a PR merges, move its ticket to Testing, clean up its worktree and branch, and list its test databases to drop
 argument-hint: "[PR ids or ticket keys] [what to do next, e.g. 'then run jira-run']"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-transition.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh get:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh slice:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-branch:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/plan-state.sh find-pr:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh cleanup-plan:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh gc), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh trap-hint:*)
 ---
 
 # /asdlc:merged
@@ -46,6 +46,17 @@ Jira's on-merge automation may or may not have moved the ticket already, so neve
 
 Done when each ticket is reported as moved, already there, not moved (with its status), or skipped with the reason.
 
+## 2b. Trap suggestion
+
+Only when the project has a Jira config (as in step 2). For each ticket key of a merged PR, run `${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-context.sh trap-hint <KEY>`. It reads only the ticket that `/asdlc:jira-run` saved under `plans/<KEY>/raw/`, with no network, and prints at most one line:
+- `TRAP <KEY> cause <CAUSE>`: the ticket is a bug with a "caused by" link. Add this line to the report, with the full merge sha from step 1: `<KEY>: a bug with a "caused by" link. To record the lesson, run /asdlc:jira-trap <KEY> --fix <merge sha>`. The cause comes from the link, so the command has no `--cause`.
+- `TRAP <KEY> recorded <T-n>`: add `<KEY>: already in the known-traps file as <T-n>; no suggestion`.
+- Nothing: no line. The ticket is not a bug, has no cause link, or was not saved (the bug was not built with `/asdlc:jira-run`).
+
+This is a suggestion: never run /asdlc:jira-trap (a person runs it). Never read the saved ticket files yourself.
+
+Done when each ticket key has been checked, and each `TRAP` line is in the report.
+
 ## 3. Clean up the merged branch
 
 Run for each merged source branch.
@@ -85,4 +96,4 @@ Do whatever else the arguments or my message asked for (for example `/asdlc:jira
 
 ## 6. Report
 
-Keep it short: one line per ticket (`PROJ-123 → Testing (moved)` / `(already there)` / `(skipped: slice 1/2)`), one line for the cleanup (worktree, branch, `<dest>` at `<sha>`), one line "to drop by hand:" with the test database names `cleanup-plan` printed, then only what needs me: anything kept and why, `gc` findings, conflicting PRs, a paired PR to merge, post-deploy checks. When everything was clean, the whole report is three lines.
+Keep it short: one line per ticket (`PROJ-123 → Testing (moved)` / `(already there)` / `(skipped: slice 1/2)`), the step 2b lines (a trap suggestion or "already in the known-traps file"), if any, one line for the cleanup (worktree, branch, `<dest>` at `<sha>`), one line "to drop by hand:" with the test database names `cleanup-plan` printed, then only what needs me: anything kept and why, `gc` findings, conflicting PRs, a paired PR to merge, post-deploy checks. When everything was clean, the whole report is three lines.

@@ -97,8 +97,8 @@ assert_eq "$(learn_trap_ids "$D/ids4.md" | tr '\n' ' ')" "T-2 T-4 " "a fence clo
 t "learn_access: headings and check files, the check file cut at its FIRST colon"
 assert_eq "$(learn_access "$FX/access-rules.md")" "HD downloads${TAB}downloads/permissions.py
 Live chat${TAB}chat/views.py,chat/mixins.py" "the fixture"
-{ printf '## A\nWhere the check lives: a/b.py::f\n## B\nWhere the check lives: views.py:CourseView.get\n'
-  printf '## C\nWhere the check lives: ../x.py:f\n## D\nWhere the check lives: the CourseView in views.py\n'
+{ printf '## A\nWhere the check lives: a/b.py::f\n## B\nWhere the check lives: views.py:BadgeView.get\n'
+  printf '## C\nWhere the check lives: ../x.py:f\n## D\nWhere the check lives: the BadgeView in views.py\n'
   printf '## E\nWhere the check lives: `m/n.py`, /abs.py:f; -dash.py; a/../b.py; c/./d.py; plain; ok.py, ok.py\n'
   printf '## F\nNo check line here\n## G\nWhere the check lives: https://x/y.py\n'; } > "$D/acc.md"
 assert_eq "$(learn_access "$D/acc.md")" "A${TAB}a/b.py
@@ -145,6 +145,66 @@ assert_eq "$(learn_access_check "$D/ac.md")" '"HD downloads" "What grants it:" i
 "hd DOWNLOADS" heading used twice' "access check"
 assert_eq "$(learn_access_check "$FX/access-rules.md")" "" "the fixture is clean"
 
+t "learn_trap_entries: the listed valid entries, heading and four fields, file order"
+want="## T-003 | 2026-02-10 | PROJ-7 (caused by PROJ-3)
+Trap: a session value cached for a label was also compared by a permission check
+How to spot it: a ticket that changes the format or meaning of a cached or session value that a screen shows (badge_level, any *_level or *_tier)
+Rule: before reformatting a shared value, list every reader outside the screen; give the screen its own value instead
+Test: tests/test_downloads.py::test_member_keeps_hd_download (lands with PROJ-7's fix)
+
+## T-001 | 2026-01-05 | PROJ-2 (caused by unknown)
+Trap: a total rounded in two places drifted by a cent
+How to spot it: a ticket that changes how an invoice total is rounded
+Rule: round once, at the end
+Test: tests/test_totals.py::test_total_rounds_once
+"
+# $(...) drops the last empty line; the x keeps it
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-001 T-003; echo x)" "${want}
+x" "both, in the file's order whatever the argument order, each followed by one empty line"
+learn_trap_entries "$FX/known-traps.md" T-001 >/dev/null; assert_eq "$?" "0" "status 0"
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-001)" "$(printf '%s\n' "$want" | sed -n '7,11p')" "one id: that entry only"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-031 | 2026-01-01 | PROJ-1 (caused by PROJ-2)\nNote: not a field\nRule: first\nTrap: t\tx\nRule: second\nHow to spot it:\n'; } > "$D/te.md"
+printf '## T-032 | 2026-01-01 | PROJ-1 (caused by\tPROJ-2)\nTrap: t\n' >> "$D/te.md"
+assert_eq "$(learn_trap_entries "$D/te.md" T-032)" "" "a tab in the heading: not a valid entry, nothing"
+assert_eq "$(learn_trap_entries "$D/te.md" T-031)" "## T-031 | 2026-01-01 | PROJ-1 (caused by PROJ-2)
+Trap: t x
+How to spot it:
+Rule: first
+Test:" "the four keys in the fixed order, first value wins, a tab is a space, a missing or empty value gives the key alone"
+
+t "learn_trap_entries: an invalid or unlisted entry, a fenced heading, a missing file: nothing"
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-004)" "" "the near miss (not a valid entry)"
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-009)" "" "the fenced heading"
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-002)" "" "an id the file does not have"
+assert_eq "$(learn_trap_entries "$FX/known-traps.md" T-0001)" "" "an id is compared as written (T-0001 is not T-001)"
+assert_eq "$(learn_trap_entries "$D/none.md" T-001)" "" "a missing file"
+assert_eq "$(learn_trap_entries "$D/link.md" T-001)" "" "a symbolic link"
+assert_eq "$(learn_trap_entries "$D" T-001)" "" "a directory"
+printf '## T-005 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: before\n<!-- Entries start below this line, newest first. -->\n## T-006 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: after\n' > "$D/te2.md"
+assert_eq "$(learn_trap_entries "$D/te2.md" T-005 T-006 | head -n 2)" "## T-006 | 2026-01-01 | PROJ-1 (caused by unknown)
+Trap: after" "with a marker, only the entries after it"
+
+t "learn_trap_entries: a bad id argument: status 2"
+for bad in "" t-001 T-01 T-1234567890 "T-001 " " T-001" "T-00x" "$(printf 'T-001\nT-002')" "T-001,T-002" '.*' "T-0[0-9]1" -T-001; do
+  o="$(learn_trap_entries "$FX/known-traps.md" T-001 "$bad")"; rc=$?
+  assert_eq "$rc:$o" "2:" "bad id [$bad]: status 2, nothing printed"
+done
+o="$(learn_trap_entries "$FX/known-traps.md")"; assert_eq "$?:$o" "2:" "no id: status 2"
+o="$(learn_trap_entries)"; assert_eq "$?:$o" "2:" "no argument: status 2"
+learn_trap_entries "$FX/known-traps.md" T-123456789 >/dev/null; assert_eq "$?" "0" "nine digits pass"
+
+t "learn_trap_tests: id and value, empty Test skipped"
+assert_eq "$(learn_trap_tests "$FX/known-traps.md")" "T-003${TAB}tests/test_downloads.py::test_member_keeps_hd_download (lands with PROJ-7's fix)
+T-001${TAB}tests/test_totals.py::test_total_rounds_once" "the fixture: valid entries only, the value as written"
+{ printf '<!-- Entries start below this line, newest first. -->\n'
+  printf '## T-041 | 2026-01-01 | PROJ-1 (caused by unknown)\nTest:\n'
+  printf '## T-042 | 2026-01-01 | PROJ-1 (caused by unknown)\nTrap: no Test line\n'
+  printf '## T-043 near miss\nTest: a.py::b\n'
+  printf '## T-044 | 2026-01-01 | PROJ-1 (caused by unknown)\nTest: a.py::first\tx\nTest: a.py::second\n'; } > "$D/tt.md"
+assert_eq "$(learn_trap_tests "$D/tt.md")" "T-044${TAB}a.py::first x" "empty and missing Test skipped, a near miss skipped, first value wins, a tab is a space"
+assert_eq "$(learn_trap_tests "$D/none.md"; learn_trap_tests "$D/link.md")" "" "a missing file, a symbolic link"
+
 t "CRLF files parse like LF files"
 sed 's/$/\r/' "$FX/known-traps.md" > "$D/crlf.md"
 assert_eq "$(learn_traps "$D/crlf.md")" "$(learn_traps "$FX/known-traps.md")" "traps"
@@ -163,10 +223,16 @@ ESC=$'\033'
 printf 'badge_level\n%s[2J\n\377\377\nbadge\0level\n' "$ESC" > "$D/hterms.txt"
 bytes() { LC_ALL=C grep -c '[^[:print:][:space:]]' || true; }
 OUTS="$( { learn_traps "$D/h1.md"; learn_trap_ids "$D/h1.md"; learn_access "$D/h2.md"; learn_traps_check "$D/h1.md"; learn_access_check "$D/h2.md"
+          learn_trap_entries "$D/h1.md" T-021 T-022 T-024; learn_trap_tests "$D/h1.md"
           learn_match "$D/hterms.txt" badge "$D/h1.md" traps all; learn_match "$D/hterms.txt" badge "$D/h2.md" access all; } 2>&1 )"
 assert_eq "$(printf '%s' "$OUTS" | bytes)" "0" "no control or non-ASCII byte"
 assert_eq "$(learn_traps "$D/h1.md")" "T-024${TAB}2026-01-01${TAB}PROJ-1${TAB}PROJ-2" "only the entry whose heading is printable (its text is cleaned before it is matched)"
 assert_eq "$(learn_access "$D/h2.md")" "C${TAB}" "only the printable heading (its hostile check file is dropped)"
+assert_eq "$(learn_trap_entries "$D/h1.md" T-021 T-022 T-024)" "## T-024 | 2026-01-01 | PROJ-1 (caused by PROJ-2)
+Trap: a b
+How to spot it: x y
+Rule: r
+Test: t" "trap entries: only the printable heading, a hostile byte in a value printed as a space"
 assert_eq "$(learn_traps_check "$D/h1.md")" "T-021 heading is not \"T-<nnn> | <YYYY-MM-DD> | <bug key> (caused by <key>)\"
 T-021 text has a byte outside printable ASCII
 T-021 lacks \"How to spot it:\"
@@ -219,16 +285,27 @@ assert_eq "$(m 'refund_total' "" "$D/m3.md" traps all)" "T-102${TAB}term${TAB}re
 assert_eq "$(m 'course_id\nrefund_total' "" "$D/m3.md" traps all)" "T-102${TAB}term${TAB}refund_total" "an entry still matches through another term"
 entries 'course_id' 'course_id, CourseId, course_ids' 'x' > "$D/m4.md"
 assert_eq "$(m 'course_id' "" "$D/m4.md" traps all | cut -f1 | tr '\n' ' ')" "T-101 T-102 " "two entries: both (an entry naming it three times counts once)"
-entries 'CourseReviewAdmin' 'Course' 'Course' > "$D/m7.md"
-assert_eq "$(m 'Course\nCourseReviewAdmin' "" "$D/m7.md" traps all)" "T-101${TAB}term${TAB}CourseReviewAdmin" "a capped word does not hide a narrower one on the same token"
+entries 'BadgeLevelAdmin' 'Badge' 'Badge' > "$D/m7.md"
+assert_eq "$(m 'Badge\nBadgeLevelAdmin' "" "$D/m7.md" traps all)" "T-101${TAB}term${TAB}BadgeLevelAdmin" "a capped word does not hide a narrower one on the same token"
 entries 'AlphaBeta' 'AlphaBeta' 'AlphaBeta' 'Beta' > "$D/m8.md"
 assert_eq "$(m 'alpha\nbeta' "" "$D/m8.md" traps all)" "" "a word capped only after the first drop (beta, once alpha is gone)"
-R="$(LEARN_TERM_PASSES=1; m 'alpha\nbeta' "" "$D/m8.md" traps all)"
-assert_eq "$R" "T-104${TAB}term${TAB}beta" "one pass: beta is seen on one entry only"
+entries 'AlphaBeta' 'AlphaBeta' 'Beta' 'Beta' > "$D/m15.md"
+assert_eq "$(m 'alpha\nbeta' "" "$D/m15.md" traps all)" "T-101${TAB}term${TAB}alpha
+T-102${TAB}term${TAB}alpha" "the term order does not change which entries match: beta meets four entries, alpha two"
+assert_eq "$(m 'beta\nalpha' "" "$D/m15.md" traps all)" "$(m 'alpha\nbeta' "" "$D/m15.md" traps all)" "the same entries with the terms swapped"
 assert_eq "$(LEARN_TERM_ENTRIES_MAX=x; m 'beta' "" "$D/m8.md" traps all; echo "rc=$?")" "rc=1" "a cap that is not a number: the match could not run"
 entries 'course_id badge_x' 'course_id' 'course_id' > "$D/m5.md"
 assert_eq "$(m 'course_id' "badge" "$D/m5.md" traps all)" "" "route (b) needs a term that names the topic"
 assert_eq "$(m 'course_id\nbadge_color' "badge" "$D/m5.md" traps all)" "T-101${TAB}topic${TAB}badge" "a capped entry still matches through route (b)"
+
+t "learn_match: the first term or topic in the entry's text is named, whatever the list order"
+entries 'refund_total then badge_level' > "$D/m16.md"
+assert_eq "$(m 'badge_level\nrefund_total' "" "$D/m16.md" traps all)" "T-101${TAB}term${TAB}refund_total" "two uncapped terms: the first in the text"
+entries 'payment then voucher' > "$D/m17.md"
+assert_eq "$(m 'payment_x\nvoucher_x' "voucher,payment" "$D/m17.md" traps all)" "T-101${TAB}topic${TAB}payment" "two topics: the first in the text"
+entries 'refund_total' 'refund_total' 'RefundTotalAudit' 'RefundTotalAudit' > "$D/m18.md"
+assert_eq "$(m 'refund_total_audit\nrefund_total' "" "$D/m18.md" traps all)" "T-103${TAB}term${TAB}refund_total_audit
+T-104${TAB}term${TAB}refund_total_audit" "a word behind an uncapped one on the same token counts toward the cap (refund_total meets four entries)"
 
 t "learn_match route (a): not a match"
 { printf '<!-- Entries start below this line, newest first. -->\n'
@@ -287,6 +364,9 @@ assert_eq "$(m 'badge_color' "access" "$FX/known-traps.md")" "" "the topic is no
 assert_eq "$(m 'payment_x' "badge,payment" "$FX/known-traps.md")" "" "the entry does not name payment"
 assert_eq "$(m 'badge_color' "" "$FX/known-traps.md")" "" "no topics: route (a) only"
 assert_eq "$(m 'badge_level\nbadge_color' "badge" "$FX/known-traps.md")" "T-003${TAB}term${TAB}badge_level" "an entry matched by route (a) is listed once, as a term"
+acc 'payment_access' > "$D/m19.md"
+assert_eq "$(m 'payment_x' "access,payment" "$D/m19.md" access all)" "One${TAB}topic${TAB}payment" "route (b): a token naming access and payment reports payment on the access rules"
+assert_eq "$(m 'payment_access_x' "access,payment" "$D/m19.md" access all)" "One${TAB}topic${TAB}payment" "a term token naming both topics names payment too"
 assert_eq "$(m 'x_badge' "badge, access" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "a topic in capitals and spaces in the list"
 assert_eq "$(m 'a_b_c_d_badge' "badge" "$FX/known-traps.md")" "T-003${TAB}topic${TAB}badge" "a term of four parts matches through route (b)"
 assert_eq "$(m 'a_b_c_d_e' "" "$FX/known-traps.md")" "" "and not through route (a)"
@@ -344,6 +424,10 @@ printf '#!/usr/bin/env bash\nprintf "99\\tbadgelevel\\n"\n' > "$D/coreoob"; chmo
 LEARN_CORE="$D/coreoob"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a line number out of range"
 printf '#!/usr/bin/env bash\nprintf "1\\tzzz\\n"\n' > "$D/coreword"; chmod +x "$D/coreword"
 LEARN_CORE="$D/coreword"; learn_match "$TT" "" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a word that was not asked for"
+printf '#!/bin/bash\ncase " $* " in *" --topic-hits-all "*) exit 2 ;; esac\nexec "%s" "$@"\n' "$CORE" > "$D/coreall"; chmod +x "$D/coreall"
+LEARN_CORE="$D/coreall"; assert_eq "$(learn_match "$TT" "badge" "$FX/known-traps.md" traps; echo "rc=$?")" "rc=1" "a matcher that fails on --topic-hits-all: status 1, nothing printed"
+printf 'badge\n' > "$D/tt2.txt"
+assert_eq "$(learn_match "$D/tt2.txt" "badge" "$FX/access-rules.md" access; echo "rc=$?")" "rc=1" "route (b) alone (a one-part term on the access rules) asks --topic-hits-all too"
 LEARN_CORE="$SAVE"
 learn_match "$TT" "two words" "$FX/known-traps.md" traps >/dev/null; assert_eq "$?" "1" "a bad topic word is the matcher's refusal"
 assert_eq "$(learn_match "$TT" "two words" "$FX/known-traps.md" traps 2>&1 >/dev/null)" "" "and nothing on stderr"

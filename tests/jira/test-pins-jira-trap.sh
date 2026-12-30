@@ -238,12 +238,39 @@ done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.26.0 entry"
 t "release 1.26.1"
 assert_eq "$(grep -c '^## \[1.26.1\] - 2026-12-29$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.26.1 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.26.1" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.26.1"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.26.1" "1.26.1 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.26.1\]/,/^## \[1.26.0\]/p' "$ROOT/CHANGELOG.md")"
 assert_contains "$cl" "### Fixed" "CHANGELOG 1.26.1 has ### Fixed"
 for w in 'kill -0' 'grep -q' 'SIGPIPE' 'pipefail'; do assert_contains "$cl" "$w" "CHANGELOG 1.26.1 names $w"; done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "no private ids in the 1.26.1 entry"
+t "release 1.27.0"
+assert_eq "$(grep -c '^## \[1.27.0\] - 2026-12-30$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.27.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.27.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.27.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.27.0\]/,/^## \[1.26.1\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.27.0 has $h"; done
+for w in '--brief' '--brief-plan' 'review-traps.sh' '[trap: T-<n>]' 'jira-context.sh trap-hint <KEY>' '/asdlc:jira-trap' '--topic-hits-all' 'LEARN_TERM_PASSES' '/reload-plugins' \
+  "Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour." \
+  'The tier says where a person must look, not whether this review found defects.' \
+  'APPROVE with tier high: no blocking defects found; a person must still read the rows before merge.'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.27.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])S1([^0-9]|$))' || true)" "0" "no private ids in the 1.27.0 entry"
+assert_not_contains "$cl" "teammate's approval on Bitbucket too" "the old tier-high wording is gone from the entry"
+oc="$(sed -n '/^## \[0.2.1\]/,/^## \[0.2.0\]/p' "$ROOT/plugins/ovo/CHANGELOG.md")"
+assert_contains "$oc" "--topic-hits-all" "Ovo 0.2.1 names the shared flag"
+assert_contains "$(grep -m1 '"version"' "$ROOT/plugins/ovo/.claude-plugin/plugin.json")" '"0.2.1"' "Ovo plugin.json version"
+for f in "$ROOT/README.md" "$ROOT/plugins/ovo/README.md"; do
+  assert_contains "$(cat "$f")" 'A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.' "$(basename "$(dirname "$f")")/README.md says an open session keeps its version"
+done
+for f in "$ROOT/README.md" "$P/jira/README.md"; do
+  assert_not_contains "$(cat "$f")" "teammate's approval on Bitbucket" "$f drops the old Bitbucket teammate wording"
+  assert_contains "$(tr '\n' ' ' < "$f")" "Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour." "$f has the tier-high line"
+done
+assert_contains "$(cat "$P/README.md")" '`--brief`' "the plugin README names --brief"
+assert_contains "$(cat "$P/jira/README.md")" '### What the reviewers do (since 1.27.0)' "jira README describes the known-traps step"
+assert_contains "$(cat "$P/jira/README.md")" '| `jira-context.sh trap-hint <KEY>` |' "jira README has the trap-hint exit row"
+assert_contains "$(cat "$P/jira/README.md")" '| `review-traps.sh <id> <base> <head-sha>` |' "jira README has the review-traps.sh exit row"
 JR="$P/jira/README.md"
 assert_eq "$(grep -c '^## Drafting a known trap: /asdlc:jira-trap (since 1.24.0)$' "$JR")" "1" "README section"
 sec="$(sed -n '/^## Drafting a known trap/,/^## The ticket context/p' "$JR")"

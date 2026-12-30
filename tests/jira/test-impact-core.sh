@@ -81,4 +81,34 @@ for args in "voucher" "voucher hits.txt extra" "v0ucher hits.txt" "two\ words hi
 done
 th "" hits.txt; assert_eq "$CODE" "2" "an empty list"
 
+
+# --topic-hits-all: the same matcher, one "<line>\t<word>" for every word a line names, in list
+# order. --topic-hits above stays first-word-only (its "first word in list order" check pins it).
+tha() { run "$L" --topic-hits-all "$@"; }
+t "topic-hits-all: every word a line names, in list order"
+tha "Voucher, payment" two.txt; assert_eq "$CODE" "0" "exit"
+assert_eq "$OUT" "$(printf '1\tVoucher\n1\tpayment')" "two lines, list order, the word as given"
+assert_eq "$ERR" "" "stderr"
+tha "payment,voucher" two.txt; assert_eq "$OUT" "$(printf '1\tpayment\n1\tvoucher')" "the list order, not the text order"
+printf '%s\n' 'none here' 'payment_voucher' 'voucher only' > three.txt
+tha "payment,voucher,refund" three.txt; assert_eq "$OUT" "$(printf '2\tpayment\n2\tvoucher\n3\tvoucher')" "line order, then list order; a line with no word prints nothing"
+t "topic-hits-all: same shapes as topic-hits"
+tha voucher hits.txt; assert_eq "$OUT" "$(printf '1\tvoucher\n2\tvoucher\n3\tvoucher\n4\tvoucher\n5\tvoucher\n6\tvoucher')" "every shape hits"
+tha voucher miss.txt; assert_eq "$OUT" "$(printf '4\tvoucher')" "a topic inside a longer word is no hit"
+tha pii,oauth parts.txt; assert_eq "$OUT" "$(printf '1\tpii\n2\toauth\n3\toauth\n4\toauth')" "acronyms, digits and multi-part words"
+tha auth parts.txt; assert_eq "$OUT" "$(printf '2\tauth\n4\tauth\n5\tauth')" "a capital run splits before its last capital"
+tha voucher odd.txt; assert_eq "$OUT" "$(printf '1\tvoucher\n2\tvoucher')" "NUL and CRLF lines"
+tha voucher empty.txt; assert_eq "$CODE" "0" "empty: exit"; assert_eq "$OUT" "" "empty: no output"
+t "topic-hits-all: a line's text is never printed"
+printf 'user_voucher payment FAKE-TOKEN-0000-not-real\n' > secret2.txt
+tha voucher,payment secret2.txt; assert_eq "$OUT" "$(printf '1\tvoucher\n1\tpayment')" "the words only"
+assert_not_contains "$OUT$ERR" "FAKE-TOKEN" "no line text"
+t "topic-hits-all: bad usage, a bad word, a missing or symlinked file are exit 2, nothing on stdout"
+for args in "voucher" "voucher hits.txt extra" "v0ucher hits.txt" "two\ words hits.txt" "a hits.txt" "voucher missing.txt" "voucher link.txt" "voucher ." ",, hits.txt" "x_y hits.txt" "voucher,b4d hits.txt"; do
+  eval "tha $args"; assert_eq "$CODE" "2" "exit for: $args"; assert_eq "$OUT" "" "stdout for: $args"
+done
+tha "" hits.txt; assert_eq "$CODE" "2" "an empty list"
+tha voucher link.txt; assert_contains "$ERR" "--topic-hits-all: link.txt is not a regular file" "the message names the flag"
+th voucher link.txt; assert_contains "$ERR" "--topic-hits: link.txt is not a regular file" "--topic-hits keeps its message"
+
 finish

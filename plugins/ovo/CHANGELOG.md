@@ -4,6 +4,12 @@ All notable changes to the `ovo` plugin are documented here. The format follows 
 
 Every change to Ovo's content bumps `plugins/ovo/.claude-plugin/plugin.json` and adds an entry here. A change in `shared/` changes both plugins: bump both.
 
+## [0.2.1] - 2026-12-30
+
+### Changed
+
+- **The shared impact search gained `--topic-hits-all`** (`shared/scripts/impact-core.sh`, shared with asdlc). It prints one line for every topic word a line names, where `--topic-hits` prints only the first. asdlc's known-traps and access-rules match uses it. Ovo's output is unchanged: it sets no topics.
+
 ## [0.2.0] - 2026-12-28
 
 ### Changed

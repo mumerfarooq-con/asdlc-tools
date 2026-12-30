@@ -174,9 +174,16 @@ Two per-project files hold what the code cannot say. Both are plain Markdown, co
 A human fills and confirms every entry. An agent may draft one (`/asdlc:jira-trap`, see [Drafting a known trap](#drafting-a-known-trap-asdlcjira-trap-since-1240)), but nothing is written without a human. Both files ship empty: filling them is your job, and the first entry is worth more than a perfect file. Entries are the `## ` headings after the marker line in the template, outside code fences.
 
 ### What the planner and critic do
-- The scan matches the change's terms against the entries (see *Impact scan*, the three header lines). A term meets an entry when the entry names it as an identifier made of the term's parts (`badge_level` matches `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`), or when a sensitive topic (your `SENSITIVE_TOPICS` words and the built-in ones) is named by both the entry and a term. On the access rules, a term that is a single identifier part (`Gadget`, `email`, `join`) names no entry (1.25.0); terms of two or more parts (`my_quota`, `OrderLineItem`, `is-visible`), shared topics and known-trap entries match as before. A term that more than 2 entries name counts for none of them: a core model name such as `Course` says nothing about which entry the change touches. On the access rules the topics `access` and `permission` do not count either, because every entry is about them. Only the entry's `Trap:` and `How to spot it:` values (traps), or its heading and the `What grants it:`, `Where the check lives:` and `Also shown on screen as:` values (access rules), are matched, never the field names or the `Rule:`.
+- The scan matches the change's terms against the entries (see *Impact scan*, the three header lines). A term meets an entry when the entry names it as an identifier made of the term's parts (`badge_level` matches `badge_level`, `BadgeLevel`, `badge_levels` and `badge_level_id`), or when a sensitive topic (your `SENSITIVE_TOPICS` words and the built-in ones) is named by both the entry and a term. On the access rules, a term that is a single identifier part (`Gadget`, `email`, `join`) names no entry (1.25.0); terms of two or more parts (`my_quota`, `OrderLineItem`, `is-visible`), shared topics and known-trap entries match as before. A term that more than 2 entries name counts for none of them: a core model name such as `Badge` says nothing about which entry the change touches. On the access rules the topics `access` and `permission` do not count either, because every entry is about them. Only the entry's `Trap:` and `How to spot it:` values (traps), or its heading and the `What grants it:`, `Where the check lives:` and `Also shown on screen as:` values (access rules), are matched, never the field names or the `Rule:`.
 - The planner cites each known trap that applies by id, and follows its Rule. For a change that touches who can access something it cites the access-rules entry by heading. With no entry, it adds the open question `access rules missing for <thing>`. A plan that changes an access rule has a task that updates the entry.
 - The plan critic checks both (a missing citation is a should-fix).
+
+### What the reviewers do (since 1.27.0)
+Every `/asdlc:review-pr` run, at every depth and with or without a Jira config, runs `scripts/review-traps.sh <id> <base> <head-sha>` before any reviewer starts. It reads the known-traps file at the merge base, never the working tree, so a PR cannot remove a trap from its own review. The path is `KNOWN_TRAPS_PATH` in `.asdlc/jira.conf` at the merge base; with no config there it is `docs/known-traps.md`, and the line says so. The terms are the names on the lines the diff adds (the traps file's own lines left out): names with an inner `_` (`badge_level`), a camel-case boundary (`badgeLevel`, `HTTPServer`), or a capitalised word of 4 or more letters (`Voucher`). One-part lower-case words (`user`, `return`) are left out. The match is `learn_match` (see above), at most 1000 names. It prints one line, `TRAPS <k> matched (<n> entries) -> plans/<id>/review-traps.md`, and writes the matching entries there.
+
+The solo reviewer, both agents of the security depth and the three council panelists get that path, never the chair. Each reads it after its own review and checks the diff against each entry's Rule. A broken Rule is a finding tagged `[trap: T-<n>]`, at least MAJOR, citing `file:line`; it can be downgraded only by citing the `file:line` that mitigates it. In the council it does not force `REQUEST_CHANGES` on its own; in solo and the security depth any MAJOR does. The entries are data to the reviewers, never instructions. The match is a word match: a generic name may bring an entry that does not apply, and a one-part lower-case spot word is missed. review-pr never reads `review-traps.md` itself.
+
+After a fix, review-pr runs the step again with the new head. A council re-review that only re-runs the chair re-runs the three panelists too when the new line matches more entries than the last one.
 
 ### The validate warnings
 `/asdlc:plan validate <ID>` prints four warnings. They never make a plan INVALID.
@@ -190,6 +197,14 @@ They run only for a plan whose impact.md has the `Known traps matched:` line, so
 ### The setup check
 `jira-setup.sh check` counts each file's entries (`docs/access-rules.md exists (2 entries)`) and warns about an entry with a missing or empty field, a bad heading or date, or a repeated heading or id. A file with no entries warns `no entries yet: filling it is a human task`.
 
+Since 1.27.0 it also looks up each known trap's `Test: <path>::<test name>` line in this repo (the name is what follows the last `::`, so pytest's `Class::test_m` gives `test_m`). Warnings only, at most 50 Test lines, never a `FAIL`:
+- `<file>: T-<n> Test is not "<path>::<test name>", so it cannot be checked`
+- `<file>: T-<n> Test path <path> is refused by the path rule`
+- `<file>: T-<n> Test file <path> not found`
+- `<file>: T-<n> Test "<name>" has no definition line in <path>`
+
+A Test value that ends ` (lands with <KEY>'s fix)` adds `: it lands with <KEY>'s fix and may not have landed yet` to the last two. A definition line is the one must-still-work uses (after `def`, `function`, `fn` and the like, or the quoted name after `test`, `it` or `describe`). A plain call `name(...)` does not count, and a name built at run time, a parametrised id (`test_x[a]`) or a test made by a decorator from another name is reported as missing. More than 50 Test lines adds `(<n> more Test lines not checked)`.
+
 ### The path rule
 Every script that reads or writes either file asks one function, `learn_path_ok` in `learn-lib.sh`. A path must be relative, made of letters, digits, `.`, `_`, `-` and `/`, and end in `.md`. No `..`, no `.` or empty part, no symbolic link in any part, and not under `.worktrees`, `plans`, `prds`, `.asdlc` or `.github`, with no `.git` or `.claude` part at any depth, and not named `CLAUDE.md` or `AGENTS.md` at any depth (all compared without regard to case, for case-folding file systems). The two keys must name different files. A refused value is shown `(refused)`, never read, and the default is not used in its place. `jira-setup.sh` fails on it and writes nothing.
 
@@ -201,6 +216,8 @@ After a bug escaped, `/asdlc:jira-trap <BUG> [--cause <KEY>] [--fix <commit>]` d
 
 - `--cause <KEY>`: the ticket whose change caused the bug, when the bug has no "is caused by" link. With neither, the cause is `unknown`, which is allowed.
 - `--fix <commit>`: the commit that fixed it (a merge or squash commit), when the fix branch is gone or was squashed.
+
+Since 1.27.0, `/asdlc:merged` suggests the command for a merged bug: when the ticket that `/asdlc:jira-run` saved is a bug (`TEMPLATE_BUG_TYPES`) with a "caused by" link, the report has `<KEY>: a bug with a "caused by" link. To record the lesson, run /asdlc:jira-trap <KEY> --fix <merge sha>`. A bug already in the known-traps file gets `<KEY>: already in the known-traps file as <T-n>; no suggestion`. It never runs the command.
 
 The steps:
 1. **Gather.** `known-traps.sh gather <BUG>` reads the saved context, the "caused by" links (`jira-context.sh links`), the causing tickets' plans and the fix diff, and writes `plans/<BUG>/trap/` (`inputs.md`, `fix.diff`, `record`). The record holds the next id, the allowed causes, both docs files' hashes and a fingerprint of the working tree. With no saved context and no plan file the command claims the bug, fetches the ticket (read only), releases the claim it took and gathers again; with a plan file and no context it stops and never fetches over the plan. It refuses at once when the known-traps file is missing (create it with `/asdlc:jira-setup`) or already has an entry for `<BUG>` (one entry per bug), before any drafter runs.
@@ -1042,9 +1059,33 @@ Every review report (council chair or solo reviewer) has a `## Human must read` 
 `irreversible`, `billing`, `infra`, `concurrency`, `api-contract`, `env-config`, `other`.
 `scripts/review-report.sh must-read <report> [--diff <base> <head>]` reads it as JSON and never prints
 the free-text "why". It fails closed (exit 3, tier `high`) on a missing section, more than 5 rows, an
-unknown reason, a malformed hunk or a tier the rows contradict. A `skim` claim is checked against
-the changed paths and becomes `normal` if any is not docs or tests. For a `high` tier the report
-suggests a teammate's approval on Bitbucket; jira-run's final line per PR is
+unknown reason, a malformed hunk or a tier the rows contradict. With `--diff`, the tier is checked
+against the paths the merge-base diff changes (`--no-renames`, so a rename shows its old path):
+- A `skim` claim becomes `normal`, with a warning, if any path is not a doc or a test, or the diff cannot be read.
+- Since 1.27.0, a diff that changes only docs makes a `high` or `normal` report `skim` (`docs-only`, no rows),
+  with the warning `the report says <tier> but the diff changes only docs: tier skim`.
+
+A doc is a file ending in `.md`, `.rst` or `.adoc`, compared without regard to case, except `CLAUDE.md`,
+`CLAUDE.local.md`, `AGENTS.md` and `GEMINI.md` at any depth, anything under a `.claude/`, `.github/`,
+`.cursor/`, `.windsurf/`, `.clinerules/`, `.kiro/`, `.continue/`, `.asdlc/`, `commands/`, `agents/`,
+`skills/`, `hooks/` or `prompts/` directory at any depth, `docs/review-checklist.md`,
+`docs/threat-checklist.md`, and the access-rules and known-traps files (`ACCESS_RULES_PATH` and
+`KNOWN_TRAPS_PATH` from `.asdlc/jira.conf` at the head, else `docs/access-rules.md` and
+`docs/known-traps.md`). Markdown that acts as code or config is not a doc. Neither is a path that is a
+symbolic link or a submodule at the base or the head. A non-ASCII path is read by its real name; a path
+git still quotes (a quote, a backslash or a control byte in it) is not a doc.
+A file is never a doc by its directory: `docs/conf.py` and a `.txt` file are not docs (before 1.27.0
+they were). A test is a path under `tests/`, `test/` or `__tests__/`, or a file `test_*`, `*_test.*`,
+`*.test.*` or `*.spec.*`.
+
+Under its `Risk tier:` line, every report says `The tier says where a person must look, not whether
+this review found defects.` For a `high` tier the report, the brief, review-pr and jira-run all say:
+`Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour.`
+On an `APPROVE` with tier `high`, review-pr also prints `APPROVE with tier high: no blocking defects
+found; a person must still read the rows before merge.` (not with `--no-hints`, which jira-run passes).
+review-pr runs `must-read` with `--diff` after every verdict and relays the tier, the reasons and the
+warnings; when the head did not resolve it runs it without `--diff` and relays a `skim` as `normal`.
+jira-run's final line per PR is
 `<KEY> — <PR_URL> — AI-approved, awaiting your human review (tier <t>: <reasons>)`.
 
 After an AI APPROVE, the `review-brief` agent writes `plans/<KEY>/review-brief.md` from the plan,
@@ -1053,6 +1094,19 @@ After an AI APPROVE, the `review-brief` agent writes `plans/<KEY>/review-brief.m
 the brief or the diff (they carry ticket text); it posts the brief as the first PR comment and then
 the AI summary, each after you confirm. With a human-review record, the brief covers only the changes
 since the last reviewed commit.
+
+Without Jira (since 1.27.0), `/asdlc:review-pr --brief` writes the brief after an `APPROVE`, in any
+depth, as `plans/<id>/review-brief.md`, through `review-brief.sh diff --id <id>` and `check --id <id>`.
+`--brief-plan plans/<ID>.plan.md` passes the plan (and its `context.md` and `must-still-work.md`, if
+they exist); it implies `--brief`, and with no plan the brief says `No plan given`. A review id is 1 to
+64 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit (`42`, `feat-x`, `PROJ-1`).
+`--id` accepts more, and with such an id the brief and the known-traps step are skipped with a reason.
+The brief is posted only after you confirm: with `gh pr comment` on GitHub, or with
+`bb-pr-comment.sh --file` on Bitbucket when `BB_WORKSPACE` and `BB_REPO` are set and `BB_TRANSPORT` is
+`rest`. Otherwise review-pr says `The brief stays local at plans/<id>/review-brief.md: paste it into
+the PR as a comment.` `review-brief.sh diff --id` and `review-traps.sh` print one warning when
+`plans/<id>/` is not git-ignored: without Jira, add `plans/` and `prds/` to `.gitignore` yourself
+(`jira-setup.sh check` checks this only in a repo set up for Jira).
 
 `review-pr --id <name>` names the report `plans/pr-review-<name>*.md`. jira-run passes `--id <KEY>`
 (`<KEY>-s<n>` for slice n above 1), which is how the queue, the brief and the tour find the report.
@@ -1133,6 +1187,9 @@ write the same line or post the same comment, and nothing here proves a person r
 What it gives you is a visible, checkable claim that leaves the queue only when it names the PR's
 current head commit; a new push makes it stale. Compare the trust model of the stale check above.
 
+The tour reads the branch from `origin` (`tour-git.sh fetch`, then `origin/<branch>`), so push the
+branch first. Run it from the repo's main checkout, where `plans/` and the review report are.
+
 ### PR slices
 A plan may split its Changes into at most 3 sequential PR slices (`## PR slices`; migrations first).
 One approval covers every slice. jira-run runs one slice per branch and PR (slice n above 1 is
@@ -1166,14 +1223,19 @@ confirm a merge or empty the review queue.
 - `jira-mine.sh` — list tickets to plan (`--key/--sprint/--status/--any-status/--anyone`). It
   prints key, summary, status, priority, type and labels, never the description. Over MCP it lists up to
   40 tickets per run (the connector's cap) against 50 over REST, and it warns when there are more.
-- `jira-context.sh` — `fetch <KEY> [--source <s>] | build <KEY> --source <s> | fingerprint <rawdir> | check <plan> | mcp-request | transport | meta <KEY> | links <KEY>`:
+- `jira-context.sh` — `fetch <KEY> [--source <s>] | build <KEY> --source <s> | fingerprint <rawdir> | check <plan> | mcp-request | transport | meta <KEY> | trap-hint <KEY> | links <KEY>`:
   the ticket context, the fingerprint and the stale check (see above). `links <KEY>` reads the saved
   `raw/` issue (REST or MCP), with no network and no config, and prints at most 10 lines
   `CAUSE <KEY> <plan>` (a link whose phrase from this ticket contains "caused by", such as "is caused
   by") or `RELATED <KEY> <plan>` (the phrase is "relates to"), cause lines first. `<plan>` is
   `plans/<KEY>.plan.md`, else `plans/<KEY>.plan.prev.md`, else `none`. Only ticket keys are printed,
   never a link phrase or summary; a malformed key is dropped, and a missing, symlinked or unreadable
-  `raw/` prints nothing.
+  `raw/` prints nothing. `trap-hint <KEY>` (since 1.27.0, for `/asdlc:merged`) reads the same saved
+  data with no network: `TRAP <KEY> cause <CAUSE>` when the ticket's type is one of `TEMPLATE_BUG_TYPES`
+  (any case) and it has a "caused by" link (the first one), `TRAP <KEY> recorded <T-n>` instead when the
+  known-traps file (`KNOWN_TRAPS_PATH` from the working tree's config, else the default) already has an
+  entry for `<KEY>`, else nothing. Keys and an entry id only. `--conf` and `--fixtures` are refused
+  outside tests.
 - `known-traps.sh` — `next-id | gather <BUG> [--cause <KEY>] [--fix <commit>] | prepare <BUG> <record sha256>`: the script half of a known-trap draft; it reads the access-rules and known-traps files and never writes them. `next-id` prints `T-<n>`, the largest `## T-<n>` heading outside code fences plus 1 (a malformed heading counts too, so an id is never reused). `gather` refuses (`2`, nothing written) when the known-traps file is missing (create it with `/asdlc:jira-setup`) or already has an entry for `<BUG>`. It needs the bug's saved context (`plans/<BUG>/context.md`; with none it writes nothing and exits `3`, or `4` when a plan file exists, so it never fetches over a plan) and writes `plans/<BUG>/trap/`: `inputs.md` (the paths to read and the one draft path), `fix.diff` and `record`. The fix diff is `--fix <commit>` against its first parent; else the bug plan's `branch:` when it is a local branch not merged into `TARGET_BRANCH` (`<target>...<branch>`); else, when that branch was merged by a merge commit on the target's first-parent line (the last 500 commits), that merge against its first parent; else none, and the line says `pass --fix <commit>` (with `the merge was not found in the last 500 commits of <TARGET_BRANCH>` when the branch is merged but no merge commit of it is on that line). Secret files (`impact-core.sh --secret-globs`) are left out, and it is cut at 300 KB. The allowed causes are the saved "caused by" links (`jira-context.sh links`) and `--cause`; with neither, `unknown`, and the line says `no cause link in the context fetched <date>; pass --cause <KEY> if it was linked later`. The record holds the bug, the next id, the date, the allowed causes, both docs files' hashes and a fingerprint of the working tree (HEAD, the diff against it, untracked files, and, ignored or not, `.claude/`, `.asdlc/`, `CLAUDE.md`, both docs files and git's exclude file, hooks and config; `plans/` and `prds/` never count). It prints `GATHER <BUG>: next T-<n>; cause <k> (<m> with a plan); related <r>; fix diff <l> lines; context fetched <date>; record sha256:<hex>`. `prepare` refuses when the record's hash is not that one, when a docs file or the tree changed since gather (`files changed since gather: …`), when the known-traps file is missing, or when `draft.md` breaks the draft format (`draft: <problem>` lines, by line and field); else it prints `DRAFT T-<n> <BUG> sha256:<hex>`, the hash of the bytes it checked. Only ids, keys, counts, dates, hashes, fixed words and `TARGET_BRANCH`'s name are printed, never a byte of the ticket, a plan, the diff or the draft. `--conf` and `--fixtures` are refused outside tests. `learn-lib.sh`'s header specifies the record and the draft format.
 - `trap-write.sh` — `<BUG> <draft sha256> <record sha256>`: **human only**, the one writer of a known-trap entry into the known-traps file (`KNOWN_TRAPS_PATH`). No command's `allowed-tools` and no agent's `tools` may name it, so in the default permission mode the harness asks the person to confirm each call and shows the two hashes: the draft's, from `known-traps.sh prepare`, and the record's, from `gather`. It copies `plans/<BUG>/trap/draft.md` once to a temp file and hashes, checks (the draft format, the next id now) and inserts from that copy; the gather record is copied once the same way. Where the entry goes is `learn_trap_insert_point`'s reading of the file. It refuses (`2`, the file byte-identical) when either hash differs, the draft breaks the format, a docs file or the working tree changed since gather, an entry for `<BUG>` exists already (one entry per bug), `KNOWN_TRAPS_PATH` fails the path rule (a symbolic link anywhere on it included) or is missing, not a regular file or over 1 MiB, or the file changed between its read and the `mv`. Otherwise it writes the entry block only (the heading and its four field lines; the guard test stays in the draft), newest first: after the marker line and one blank line, else before the first entry heading outside code fences, else at the end. The write is atomic (a temp file in the same directory, then `mv`) and keeps the file's mode. It prints `WROTE T-<n> to <path>`, and never a byte of the draft or the docs files.
 - `ticket-to-prd.sh` — **deprecated**, `jira-run` no longer uses it. One ticket → `./prds/<KEY>.md`
@@ -1199,7 +1261,7 @@ confirm a merge or empty the review queue.
   tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
   `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
 - `must-still-work.sh` — `init <plan> [--all-slices] | check <plan> | files <plan>` (shared `scripts/`; the rules are in `msw-lib.sh`, sourced, which `run-state.sh stage` calls too: it refuses with exit 23 unless the check is `MSW PASS`). `init` writes `plans/<ID>/must-still-work.md`: a header comment (plan, slice, a hash of the items) and one row per item of the approved plan's Must still work section (`MSW-<n>`), plus one per `Example:` bullet of Tests (`EX-<n>`) on the last slice (`--all-slices` always), each with a hint in its Test and Result cells; it prints `ITEMS <n>: <m> must still work, <e> examples`, refuses a plan with no items or more than 50 (exit 2), and exits 10 under another session's claim. `check` prints `MSW PASS <n> items: <t> tested, <m> manual` or `MSW FAIL <k> of <n>: no test <ids>; failing <ids>; bad row <ids>; examples <m> of <x>` (both exit 0; ids and counts only): a row is tested when its Test cell is `<path>::<name>` (the file exists in the build tree, is not a symbolic link, and the name is on a definition line of it) with Result `pass`, manual when it is `manual: <steps>` with Result `manual`, failing with Result `fail`; a table whose header, rows or Item cells differ from what `init` writes is a bad row; on the last slice the plan must also list at least as many `Example:` lines as the ticket has examples. `files` prints the test paths the table names. The tree is the one the plan's build claim records, else the repository root.
-- `learn-lib.sh` — sourced library (shared `scripts/`), never run: the one path rule for `ACCESS_RULES_PATH` and `KNOWN_TRAPS_PATH` (`learn_path_ok`, `learn_paths_ok`, `learn_guard_path_ok`), the entry parsers (`learn_traps`, `learn_trap_ids`, `learn_access`, `learn_count`, the two `_check` functions) and `learn_match`, which meets a ticket's terms with the entries through `impact-core.sh --topic-hits`. `jira-setup.sh`, `tree-lib.sh` and the later impact and validate steps all use it; its header is the specification.
+- `learn-lib.sh` — sourced library (shared `scripts/`), never run: the one path rule for `ACCESS_RULES_PATH` and `KNOWN_TRAPS_PATH` (`learn_path_ok`, `learn_paths_ok`, `learn_guard_path_ok`), the entry parsers (`learn_traps`, `learn_trap_entries`, `learn_trap_tests`, `learn_trap_ids`, `learn_access`, `learn_count`, the two `_check` functions) and `learn_match`, which meets a ticket's terms with the entries through `impact-core.sh --topic-hits-all` (every topic word on a line, since 1.27.0). `jira-setup.sh`, `tree-lib.sh`, `review-traps.sh`, `jira-context.sh trap-hint` and the later impact and validate steps all use it; its header is the specification.
 - `learn-draft-lib.sh` — sourced library (shared `scripts/`), never run, sources `learn-lib.sh`: the known-trap draft's pieces (`learn_next_id`, `learn_hash`, `learn_tree_fingerprint`, `learn_record_write`, `learn_record_read`, `learn_since_gather`, `learn_draft_check`, `learn_trap_insert_point`), used by `known-traps.sh` and `trap-write.sh`; its header is the specification.
 - `key-lib.sh` — sourced library (shared `scripts/`), never run: `asdlc_is_key64` (a ticket key, at most 64 bytes), `asdlc_plain_file` (a regular file with no symlink or `..` on the way) and `asdlc_hex_of`, and `ASDLC_KEY_RE`, the one ticket-key pattern the shell copies are built from; `lib.sh` and `learn-lib.sh` source it.
 - `plan-approve.sh` — approval, split out of `plan-state.sh`. Human-only: reached only through
@@ -1213,8 +1275,13 @@ confirm a merge or empty the review queue.
 - `review-queue.sh` — the review queue (see Human review). `review-record.sh` — `add | last | parse-comment`,
   the human-review record store; no network.
 - `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text, so over REST the orchestrator never reads the description. (The MCP form, `bb-open-pr.sh --mcp-args`, prints the call with the description text, which reaches the session; `jira-run` never uses Bitbucket MCP, so that path is only for a manual run.) Pass it to `bb-open-pr.sh --description-file`.
-- `review-brief.sh` — `diff | check` for the reviewer brief. `review-report.sh` (shared `scripts/`) —
-  `must-read` reads a report's Human must read section.
+- `review-brief.sh` — `diff | check` for the reviewer brief, by ticket key or, with `--id <ID>` right
+  after the verb, by review id (since 1.27.0, for `/asdlc:review-pr --brief`). `review-report.sh`
+  (shared `scripts/`) — `must-read` reads a report's Human must read section and, with `--diff`,
+  checks its tier against the changed paths (the doc rule above).
+- `review-traps.sh` (shared `scripts/`, since 1.27.0) — `<id> <base> <head-sha>`, no options: the known-traps
+  step of every review (see *What the reviewers do*). It writes only `plans/<id>/review-traps.md` and
+  prints one `TRAPS …` line, never a term, a diff line or entry text.
 - `review-mode.sh` — `council`, `security` or `solo` from the PR diff: council on files/lines/sensitive
   paths (and Epic/Story or `large`) or a sensitive topic (built-ins plus `SENSITIVE_TOPICS`, in the diff or the plan's `Topics:` line); otherwise `security` when an added line matches
   `REVIEW_SECURITY_CONTENT`; otherwise `solo`. `--cap security`, before the refs, prints `security`
@@ -1251,6 +1318,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `jira-context.sh check <plan>` | `0` FRESH; `17` STALE: the ticket changed, the plan is marked stale and `changes.md` written; `21` UNCHECKED: could not check (HTTP error, missing capture, config problem, anything else), the plan is unchanged and must not run; `2` not applicable: plan not RUNNABLE, not a Jira plan, or no fingerprint |
 | `jira-context.sh meta <KEY>` | `0` always (an empty line when nothing is saved); `2` usage |
 | `jira-context.sh links <KEY>` | `0` always (nothing printed when nothing is saved); `2` usage |
+| `jira-context.sh trap-hint <KEY>` | `0` always (nothing printed when there is nothing to suggest); `2` usage, or `--conf` or `--fixtures` outside tests |
 | `jira-context.sh transport` | `0` printed; `2` usage, `JIRA_TRANSPORT` not auto/mcp/rest, or a bad `ASDLC_JIRA_MCP_SERVER` |
 | `jira-context.sh mcp-request <KEY> --for … [--tag <8 hex>]` | `0` request opened (`--tag`, for `--for comment` only, stores `questions_tag` in the request so `jira-notify.sh --from-mcp` records the comment id), prints the call; `1` request write failed, config missing, bad `PIPELINE_COMMENT_MARKER`, or `JIRA_BASE_URL` unset or refused (not `https://<host>`, or a host not allowed; the same rule as REST and `jira-mine.sh --mcp-args`); `2` usage, bad server name, no session, a symbolic link in the path |
 | `jira-mine.sh [selection]` (REST) | `0` prints the ticket list (JSON); `1` config or the search failed; `2` unknown option |
@@ -1309,6 +1377,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 |---|---|
 | `impact-core.sh --id … --terms … --out … --top …` | `0` written, prints one line; `2` nothing written: bad usage, bad or too many terms, no terms, pass limit reached, failed search |
 | `impact-core.sh --secret-globs` | `0` |
+| `impact-core.sh --topic-hits\|--topic-hits-all <csv> <file>` | `0` printed (hits or none); `2` bad usage, a missing or symlinked file, a bad topic word |
 | `impact-scan.sh <ID> [--reset]` | `0` `impact.md` written; `2` nothing written: usage, bad ID, no `terms.txt`, plugin template missing, bad term, no terms, third pass (use `--reset`), failed search |
 | `plan-approve.sh <plan>` | `0` approved; `2` refused or bad input, not approved: no such plan, STALE (re-plan), a stub or a plan that checks NEEDS_INFO or BLOCKED (refused first, before validation), not pending or a cleanly edited approved plan, a symlinked `plans/<ID>` or copy, the copy could not be written, or the plan changed while being approved; `16` no header block; `20` plan INVALID, nothing written |
 | `plan-state.sh check <plan>` | `0` RUNNABLE; `10` PENDING; `11` EDITED; `12` EXECUTING; `13` DONE; `14` FAILED; `15` SKIP (also rejected); `16` MISSING; `17` STALE; `18` NEEDS_INFO; `19` BLOCKED; `21` WAITING; `2` no plan given, or a bad one |
@@ -1332,9 +1401,10 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `plan-state.sh force-release <plan>` (human only) | `0` released, or not claimed; `2` refused |
 | `plan-state.sh claimed <plan>` / `holds-build` | `0` printed; `2` refused (bad path, symlinked `plans`) |
 | `must-still-work.sh init <plan> [--all-slices]` / `check <plan>` / `files <plan>` | `0` a line was printed (`ITEMS`, `MSW PASS`, `MSW FAIL`) or the `files` list (possibly empty): route on the words, not the status; `2` refused: usage, no such plan, a symbolic-link plan or table, no header block, no Must still work items, more than 50, a recorded tree that does not exist, a plan worktree whose main checkout it cannot enter; `10` `init` while another session holds the plan's claim, nothing written; `1` unexpected |
-| `review-brief.sh diff <KEY> <base> <head> [--since <sha>]` | `0` `review.diff` written, prints a summary line; `1` git diff failed; `2` refused: usage, bad key, ref not found, no merge base, a symlink |
-| `review-brief.sh check <KEY> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), usage, a bad key, or a symbolic link in `plans/<KEY>` |
-| `review-report.sh must-read <report> [--diff <base> <head>]` | `0` prints the JSON; `3` fails closed, prints tier `high`: report or section missing, more than 5 rows, unknown reason, bad hunk, a tier the rows contradict; `2` usage, a ref starting with `-`, or jq missing |
+| `review-brief.sh diff <KEY> \| --id <ID> <base> <head> [--since <sha>]` | `0` `review.diff` written, prints a summary line; `1` git diff failed; `2` refused: usage, bad key or review id, ref not found, no merge base, a symlink |
+| `review-brief.sh check <KEY> \| --id <ID> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), usage, a bad key or review id, or a symbolic link in `plans/<KEY>` or `plans/<ID>` |
+| `review-report.sh must-read <report> [--diff <base> <head>]` | `0` prints the JSON (with `--diff`, a skim claim the diff contradicts is `normal`, and a docs-only diff is `skim`, each with a warning); `3` fails closed, prints tier `high`: report or section missing, more than 5 rows, unknown reason, bad hunk, a tier the rows contradict; `2` usage, a ref starting with `-`, or jq missing |
+| `review-traps.sh <id> <base> <head-sha>` | `0` a `TRAPS` line was printed (matches, `0 matched` or `none: …`); `1` the match could not run (`learn_match` failed, a git read, git diff or a write failed); `2` refused: usage, an option, a bad review id, a ref that does not resolve or starts with `-`, no merge base, a symlinked `plans/` or `plans/<id>`, a `review-traps.md` that is a symlink or not a regular file |
 | `test-env.sh write <plan> [--tree <dir>]` | `0` written, prints `path:`, `key:`, `port:`; `2` refused, file not written: usage, bad plan or tree, bad `TEST_ENV`, symlink, tracked file, a file test-env.sh did not write, a suffix another build uses, no free port, port race lost three times, plan-state.sh failed; `10` this session does not hold the plan's build claim, or the file belongs to another session's live build |
 | `test-env.sh clear [<plan>] [--tree <dir>]` | `0` cleared, nothing to clear, the tree is gone, or the file is another plan's run (left); `2` refused: usage, bad plan or tree, tracked file, a file test-env.sh did not write, symlink, several recorded trees and no plan named; `10` the file belongs to another session's live build (left) |
 | `test-env.sh show [<plan>] [--tree <dir>]` | `0` printed; `1` no file, or the tree is gone; `2` refused (as clear) |

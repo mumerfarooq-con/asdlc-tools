@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Small helpers shared by the review scripts (review-brief.sh, review-record.sh, review-report.sh,
 # review-queue.sh, run-state.sh, bb-pr-comment.sh). Sourced, never run. It needs nothing else: lib.sh
-# sources it, and review-report.sh (which has no other library) sources it directly. bash 3.2 safe.
+# sources it, and review-report.sh gets it through lib.sh. bash 3.2 safe.
 # asdlc_need_key and asdlc_need_dir also use asdlc_is_key (lib.sh) and a die2 function the caller defines.
 # Exit codes: it never exits on its own. asdlc_need_key and asdlc_need_dir refuse through the caller's
 # die2 (exit 2 in every caller); asdlc_plain_walk and asdlc_read_plans_file through the die function

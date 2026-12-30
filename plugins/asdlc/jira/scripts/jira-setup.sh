@@ -9,7 +9,8 @@
 #                                  # plan worktrees: the .worktrees/ exclude, WORKTREE_LINKS
 #                                  # (a bad one fails) and what it could link, untracked CLAUDE.md
 #                                  # or ACCESS_RULES_PATH (warnings); the two docs paths (a path refused by
-#                                  # the path rule fails; entry counts and format warnings)
+#                                  # the path rule fails; entry counts and format warnings; each
+#                                  # known trap's "Test: <path>::<name>" is looked up, warnings only)
 #   jira-setup.sh docs             # create the access-rules and known-traps files if missing (a path
 #                                  # the path rule refuses, learn-lib.sh, fails and nothing is written)
 #   jira-setup.sh templates        # copy the shipped ticket templates to .asdlc/ticket-templates/ when
@@ -30,6 +31,7 @@ LEGACY_COUNCIL_PATHS="${REVIEW_COUNCIL_PATHS:-}"
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/ticket-lib.sh"   # ticket_template_validate: the override ticket templates
 . "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"   # learn_paths_ok: the one path rule for the access-rules and known-traps files
+. "$ASDLC_SHARED_SCRIPTS/msw-lib.sh"     # msw_defined: the one definition-line rule (sourcing only sets MSW_MAX_ITEMS)
 ASDLC_CONF_OPTIONAL=1 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 asdlc_refuse_worktree "jira-setup.sh"
 TEMPLATES="$ASDLC_JIRA_HOME/templates"
@@ -127,6 +129,42 @@ do_docs() {
     cp "$src" "$tmp" && chmod 644 "$tmp" && mv "$tmp" "$dst" || { rm -f "$tmp"; fail "cannot create ${pair#*:}"; return 1; }
     echo "created: ${pair#*:}"
   done
+}
+
+# Known-trap tests: each "Test: <path>::<name>" (learn_trap_tests) must name a file of this repo that has a
+# definition line for the name (msw_defined, the rule must-still-work uses). Warnings only, never a FAIL.
+# The value is split at the first "::"; the name is what follows the last one (pytest Class::test_m gives
+# test_m). A trailing " (lands with <KEY>'s fix)" marks a test that may not have landed yet, which the
+# file and definition warnings say. Limits of the definition rule: a call name( with no keyword does not
+# count, Ruby test "x" do does; a name built at run time, a parametrised id (test_x[a]) or a test made by
+# a decorator from another name is reported as missing. At most 50 Test lines are checked.
+trap_test_name_ok() { local LC_ALL=C re='^[^[:cntrl:]`]{3,200}$'; [[ ${1-} =~ $re ]]; }
+check_trap_tests() {  # <traps path, relative to TOP>
+  local f="$1" id val ref key pend p n cnt=0 more=0
+  while IFS=$'\t' read -r id val; do
+    [ -n "$id" ] || continue
+    cnt=$((cnt + 1))
+    if [ "$cnt" -gt 50 ]; then more=$((more + 1)); continue; fi
+    ref="$val"; pend=""
+    case "$ref" in
+      *" (lands with "*"'s fix)")
+        key="${ref##* (lands with }"; key="${key%"'s fix)"}"
+        if asdlc_is_key64 "$key"; then   # ASDLC_KEY_RE under LC_ALL=C
+          ref="${ref% (lands with *}"; pend=": it lands with $key's fix and may not have landed yet"
+        fi ;;
+    esac
+    p="${ref%%::*}"; n="${ref##*::}"
+    case "$ref" in *::*) ;; *) n="" ;; esac
+    if [ -z "$p" ] || ! trap_test_name_ok "$n"; then
+      warn "$f: $id Test is not \"<path>::<test name>\", so it cannot be checked"; continue
+    fi
+    # learn_trap_tests prints printable ASCII only, so a cut at 80 characters is a cut at 80 bytes
+    if ! learn_guard_path_ok "$p" "$TOP"; then warn "$f: $id Test path ${p:0:80} is refused by the path rule"
+    elif [ ! -f "$TOP/$p" ]; then warn "$f: $id Test file ${p:0:80} not found$pend"
+    elif ! msw_defined "$TOP/$p" "$n" 2>/dev/null; then warn "$f: $id Test \"${n:0:80}\" has no definition line in ${p:0:80}$pend"; fi
+  done < <(learn_trap_tests "$TOP/$f")
+  [ "$more" -eq 0 ] || warn "$f: ($more more Test lines not checked)"
+  return 0
 }
 
 # The shipped ticket templates, copied to .asdlc/ticket-templates/ so the team can paste its exact text over
@@ -340,6 +378,7 @@ do_check() {
         [ "$n" != 0 ] || warn "${!k} has no entries yet: filling it is a human task"
         while IFS= read -r p; do [ -z "$p" ] || warn "${!k}: $p"; done < <(
           if [ "$kind" = traps ]; then learn_traps_check "$TOP/${!k}"; else learn_access_check "$TOP/${!k}"; fi)
+        [ "$kind" != traps ] || check_trap_tests "${!k}"
       else warn "${!k} missing — run: jira-setup.sh docs"; fi
     done
   fi

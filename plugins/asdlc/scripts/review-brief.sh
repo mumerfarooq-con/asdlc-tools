@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Local helper for the reviewer brief (plans/<KEY>/review-brief.md). No network; it writes only under
-# plans/<KEY>/. It never prints diff text or brief text: the brief carries ticket text, and the
-# caller (jira-run) must not see it.
+# Local helper for the reviewer brief (plans/<KEY>/review-brief.md, or plans/<ID>/review-brief.md for a
+# review without a ticket). No network; it writes only under plans/<KEY>/ or plans/<ID>/. It never prints
+# diff text or brief text: the brief carries ticket text, and the caller (jira-run, review-pr) must not see it.
 #
 # Usage:
 #   review-brief.sh diff <KEY> <base> <head> [--since <sha>]
@@ -9,6 +9,9 @@
 #       <base>..<head> (or <since>..<head> for a re-review). Capped at 200 KB: a bigger diff is cut and
 #       ends with a marker line. Prints `review.diff: <path> files=<n> lines=<n> head=<short sha>
 #       [since=<short sha>] [truncated=yes]`.
+#   review-brief.sh diff --id <ID> <base> <head> [--since <sha>]
+#       the same for a review id (a review without a ticket): writes plans/<ID>/review.diff. It also
+#       prints one stderr warning when plans/<ID>/ is not git-ignored.
 #   review-brief.sh check <KEY> [--rereview]
 #       validates plans/<KEY>/review-brief.md. Prints `BRIEF ok <lines> lines <tests> tests`, or
 #       `BRIEF invalid: <problem>` and exit 2. Checks: first line `[asdlc] Reviewer brief — <KEY> at <short sha>`,
@@ -17,8 +20,12 @@
 #       --rereview also requires `## Changed since your review at <short sha>` (last).
 #       A brief with a secret-like token shape (PEM private key header, AKIA, ghp_, github_pat_, xox[abprs]-, ATATT)
 #       is refused: `BRIEF invalid: <n> secret-like string(s)`, never the text.
-# Exit codes: 0 done (diff written, or BRIEF ok); 2 refused or an invalid brief (usage, a bad key, a ref
-#   not found or starting with '-', no merge base, a symlink, BRIEF invalid, or called from a plan
+#   review-brief.sh check --id <ID> [--rereview]
+#       the same for plans/<ID>/review-brief.md; the first line is `[asdlc] Reviewer brief — <ID> at <short sha>`.
+# --id is accepted only as the first word after the verb. A review id is 1 to 64 bytes of ASCII letters,
+# digits, '.', '_' and '-', the first a letter or digit (42, feat-x; a key like PROJ-1 is one too).
+# Exit codes: 0 done (diff written, or BRIEF ok); 2 refused or an invalid brief (usage, a bad key or review
+#   id, a ref not found or starting with '-', no merge base, a symlink, BRIEF invalid, or called from a plan
 #   worktree whose main checkout it cannot enter); 1 git diff failed.
 set -euo pipefail
 . "$(dirname "$0")/../jira/scripts/lib.sh"
@@ -31,6 +38,22 @@ MAX_HUNK_ROWS=5
 
 die2() { echo "review-brief: $*" >&2; exit 2; }
 # asdlc_need_key and asdlc_need_dir (review-lib.sh) report through die2.
+
+# The review id rule (the same rule as review-traps.sh and review-pr's brief step). Bytes, so LC_ALL=C;
+# ^...$ never matches across a newline in [[ =~ ]].
+brief_id_ok() {
+  local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+  [[ ${1:-} =~ $re ]]
+}
+# <id> -> exit 2 unless it is a review id. The id is echoed only when every byte is printable ASCII.
+need_id() {
+  brief_id_ok "${1:-}" && return 0
+  local LC_ALL=C pr='^[[:print:]]*$'
+  if [[ ${1:-} =~ $pr ]]; then die2 "'${1:-}' is not a review id like 42 or feat-x"; fi
+  die2 "the id is not a review id like 42 or feat-x"
+}
+# <by id: 0|1> <name> -> exit 2 unless the name is a ticket key (0) or a review id (1).
+need_name() { if [ "$1" -eq 1 ]; then need_id "$2"; else asdlc_need_key "$2"; fi; }
 bad_ref() { case "$1" in -*) die2 "invalid ref '$1': must not start with '-'" ;; esac; }
 resolve() {  # <ref> -> full sha, or exit 2
   local s
@@ -40,14 +63,16 @@ resolve() {  # <ref> -> full sha, or exit 2
 }
 
 cmd_diff() {
+  local byid=0 use="usage: review-brief.sh diff <KEY> <base> <head> [--since <sha>]"
+  if [ "${1:-}" = --id ]; then byid=1; use="usage: review-brief.sh diff --id <ID> <base> <head> [--since <sha>]"; shift; fi
   local KEY="${1:-}" base="${2:-}" head="${3:-}" since=""
-  [ $# -ge 3 ] || die2 "usage: review-brief.sh diff <KEY> <base> <head> [--since <sha>]"
+  [ $# -ge 3 ] || die2 "$use"
   shift 3
   if [ $# -gt 0 ]; then
-    [ $# -eq 2 ] && [ "$1" = --since ] || die2 "usage: review-brief.sh diff <KEY> <base> <head> [--since <sha>]"
+    [ $# -eq 2 ] && [ "$1" = --since ] || die2 "$use"
     since="$2"
   fi
-  asdlc_need_key "$KEY"
+  need_name "$byid" "$KEY"
   local bsha hsha ssha="" from dir out tmp mb
   bsha="$(resolve "$base")"; hsha="$(resolve "$head")"
   [ -z "$since" ] || ssha="$(resolve "$since")"
@@ -58,6 +83,11 @@ cmd_diff() {
   fi
   dir="$(asdlc_need_dir "$KEY")"
   mkdir -p "$dir"
+  if [ "$byid" -eq 1 ]; then
+    # A review without a ticket may run where plans/ is not ignored (check-ignore exit 1; 128 says nothing).
+    local ig=0; git check-ignore -q "$dir/x" 2>/dev/null || ig=$?
+    [ "$ig" -ne 1 ] || echo "warn: $dir/ is not git-ignored; it holds review files with plan or ticket text: add plans/*/ to .gitignore" >&2
+  fi
   out="$dir/review.diff"
   [ ! -L "$out" ] || die2 "$out is a symlink"
   [ ! -e "$out" ] || [ -f "$out" ] || die2 "$out is not a regular file"
@@ -91,13 +121,20 @@ brief_first_ok() {
   local LC_ALL=C re="^\[asdlc\] Reviewer brief — (${ASDLC_KEY_RE}) at ([0-9a-f]{7,40})\$"
   [[ $1 =~ $re ]]
 }
+# The same with a review id in group 1 (the review id rule of brief_id_ok).
+brief_first_id_ok() {
+  local LC_ALL=C re="^\[asdlc\] Reviewer brief — ([A-Za-z0-9][A-Za-z0-9._-]{0,63}) at ([0-9a-f]{7,40})\$"
+  [[ $1 =~ $re ]]
+}
 
 cmd_check() {
+  local byid=0 use="usage: review-brief.sh check <KEY> [--rereview]"
+  if [ "${1:-}" = --id ]; then byid=1; use="usage: review-brief.sh check --id <ID> [--rereview]"; shift; fi
   local KEY="${1:-}" rereview=0
-  [ $# -ge 1 ] || die2 "usage: review-brief.sh check <KEY> [--rereview]"
+  [ $# -ge 1 ] || die2 "$use"
   shift
-  if [ $# -gt 0 ]; then [ $# -eq 1 ] && [ "$1" = --rereview ] || die2 "usage: review-brief.sh check <KEY> [--rereview]"; rereview=1; fi
-  asdlc_need_key "$KEY"
+  if [ $# -gt 0 ]; then [ $# -eq 1 ] && [ "$1" = --rereview ] || die2 "$use"; rereview=1; fi
+  need_name "$byid" "$KEY"
   local dir f
   dir="$(asdlc_need_dir "$KEY")"
   f="$dir/review-brief.md"
@@ -110,9 +147,15 @@ cmd_check() {
   [ "$bytes" -le "$MAX_BYTES" ] || invalid "over $MAX_BYTES bytes ($bytes)"
   [ "$lines" -le "$MAX_LINES" ] || invalid "over $MAX_LINES lines ($lines)"
   first="$(head -n1 "$f" | tr -d '\r')"
-  brief_first_ok "$first" \
-    || invalid "first line is not '[asdlc] Reviewer brief — <KEY> at <short sha>'"
-  [ "${BASH_REMATCH[1]}" = "$KEY" ] || invalid "first line names another ticket"
+  if [ "$byid" -eq 1 ]; then
+    brief_first_id_ok "$first" \
+      || invalid "first line is not '[asdlc] Reviewer brief — <ID> at <short sha>'"
+    [ "${BASH_REMATCH[1]}" = "$KEY" ] || invalid "first line names another review"
+  else
+    brief_first_ok "$first" \
+      || invalid "first line is not '[asdlc] Reviewer brief — <KEY> at <short sha>'"
+    [ "${BASH_REMATCH[1]}" = "$KEY" ] || invalid "first line names another ticket"
+  fi
   # Secret-like token shapes: the brief is posted to a PR. Counts only, never the text.
   # No generic hex run: a brief cites commit shas.
   local nsec
@@ -155,5 +198,5 @@ cmd_check() {
 case "${1:-}" in
   diff)  shift; cmd_diff "$@" ;;
   check) shift; cmd_check "$@" ;;
-  *) die2 "usage: review-brief.sh diff <KEY> <base> <head> [--since <sha>] | check <KEY> [--rereview]" ;;
+  *) die2 "usage: review-brief.sh diff [--id <ID> | <KEY>] <base> <head> [--since <sha>] | check [--id <ID> | <KEY>] [--rereview]" ;;
 esac

@@ -64,6 +64,8 @@ Install it one way on each machine, either here or with `/plugin`. Ovo runs `git
 /reload-plugins
 ```
 
+A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## Requirements
 
 - `bash` and `git`. [ripgrep](https://github.com/BurntSushi/ripgrep) is optional: without it the scan uses `grep`, with the same output.

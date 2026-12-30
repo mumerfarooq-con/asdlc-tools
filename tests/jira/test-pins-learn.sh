@@ -44,6 +44,20 @@ assert_contains "$(cat "$P/jira/scripts/jira-setup.sh")" "learn_paths_ok" "jira-
 assert_contains "$(cat "$P/jira/scripts/jira-setup.sh")" 'learn-lib.sh' "jira-setup sources the library"
 assert_contains "$(cat "$P/scripts/tree-lib.sh")" 'learn-lib.sh' "tree-lib sources the library"
 
+t "the trap entry and trap test readers live in learn-lib.sh, and jira-setup uses the one definition-line rule"
+for fn in learn_trap_entries learn_trap_tests; do
+  assert_eq "$(grep -c "^$fn()" "$LIB")" "1" "$fn is defined in learn-lib.sh"
+  assert_contains "$(sed -n '1,/^if declare -F/p' "$LIB")" "#   $fn <file>" "$fn is in the header"
+  assert_eq "$(grep -c "$fn" "$P/scripts/learn-draft-lib.sh" || true)" "0" "$fn is not in learn-draft-lib.sh"
+done
+SETUP_SRC="$(cat "$P/jira/scripts/jira-setup.sh")"
+assert_contains "$SETUP_SRC" '. "$ASDLC_SHARED_SCRIPTS/msw-lib.sh"' "jira-setup sources msw-lib.sh"
+assert_contains "$SETUP_SRC" 'msw_defined "$TOP/$p" "$n"' "and checks a trap test with msw_defined"
+assert_contains "$SETUP_SRC" 'learn_guard_path_ok "$p" "$TOP"' "and the guard-test path rule"
+assert_contains "$SETUP_SRC" '< <(learn_trap_tests "$TOP/$f")' "reading the Test lines through learn_trap_tests"
+assert_eq "$(grep -cE 'specify|scenario' "$P/jira/scripts/jira-setup.sh" || true)" "0" "no definition keywords of its own"
+assert_eq "$(bash -c 'v1="$(set)"; . "$1" >/dev/null 2>&1; v2="$(set)"; diff <(printf "%s\n" "$v1" | grep -E "^[A-Z_]+=" | grep -v "^BASH_\|^_=\|^PIPESTATUS=\|^v1=") <(printf "%s\n" "$v2" | grep -E "^[A-Z_]+=" | grep -v "^BASH_\|^_=\|^PIPESTATUS=\|^v1=\|^v2=") | grep "^>" | sed "s/=.*//"' _ "$P/scripts/msw-lib.sh")" "> MSW_MAX_ITEMS" "sourcing msw-lib.sh sets only MSW_MAX_ITEMS"
+
 t "the planner prompts skip a path marked (refused)"
 assert_contains "$(grep -F 'known-traps files (paths are in' "$P/agents/prd-planner.md")" 'skip a path marked `(refused)`' "prd-planner"
 assert_contains "$(grep -F 'known-traps paths from' "$P/docs/plan-only-flow.md")" '`(refused)`' "plan-only-flow"
@@ -56,10 +70,20 @@ assert_contains "$(grep -F 'project-specific words in tests/' "$ROOT/tests/jira/
 t "no private plan ids in the files of this change"
 files="$LIB $P/jira/scripts/jira-setup.sh $P/scripts/tree-lib.sh $P/commands/jira-setup.md $P/docs/plan-only-flow.md $P/agents/prd-planner.md"
 files="$files $ROOT/tests/jira/test-learn.sh $ROOT/tests/jira/test-pins-learn.sh $ROOT/tests/jira/fixtures/learn/known-traps.md $ROOT/tests/jira/fixtures/learn/access-rules.md"
+files="$files $ROOT/tests/jira/fixtures/learn/known-traps-tests.md $ROOT/tests/jira/test-setup.sh"
 hits="$(grep -nE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' $files || true)"
 assert_eq "$hits" "" "private ids"
 assert_eq "$(grep -nE '(Task [0-9]|S[0-9] Task)' "$LIB" || true)" "" "learn-lib.sh names no plan task"
 assert_eq "$(sed -n '/learn-lib.sh/p' "$P/jira/README.md" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task)' || true)" "0" "README line"
+
+t "learn_match asks the matcher for every word on a token, once per route, with no pass loop"
+MATCH_SRC="$(sed -n '/^learn__match_run()/,/^}/p' "$LIB")"
+assert_eq "$(printf '%s\n' "$MATCH_SRC" | grep -c -- '"$LEARN_CORE" --topic-hits-all ')" "3" "route (a), route (b) and the terms' topics"
+assert_eq "$(printf '%s\n' "$MATCH_SRC" | grep -c -- '--topic-hits ' || true)" "0" "never the first-word-only flag"
+assert_eq "$(grep -c 'LEARN_TERM_PASSES\|while ' "$LIB" || true)" "0" "no drop-and-rerun loop and no pass knob"
+assert_contains "$(sed -n '1,12p' "$LIB" | tr '\n' ' ' | tr -s ' #' ' ')" "scripts/review-traps.sh, jira/scripts/jira-context.sh trap-hint" "the header names every reader of the traps file"
+assert_eq "$(grep -cE '(^|[^A-Za-z0-9])[SMPT][0-9]($|[^0-9])' "$LIB" || true)" "0" "no private plan or eval id"
+[ "$(wc -l < "$LIB")" -lt 600 ] && ok || nok "learn-lib.sh has 600 lines or more"
 
 t "the docs give the term cap the library uses"
 assert_eq "$LEARN_TERM_ENTRIES_MAX" "2" "the cap"

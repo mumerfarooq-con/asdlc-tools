@@ -66,7 +66,7 @@ The rest of this page is about ASDLC.
 | `/asdlc:jira-run` | **Jira leg.** Runs every plan you have approved (implement, open a Bitbucket PR, review, fix), then plans your new tickets and stops for approval. Flags: `--key` (since 1.13.0 it limits both phases to that ticket), `--sprint`, `--status`, `--plan-only`, `--execute-only`, `--reset-executing`. |
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
 | `/asdlc:jira-trap <BUG> [--cause <KEY>] [--fix <commit>]` | **Known traps.** After an escaped bug, drafts a known-traps entry (what looked safe, how to spot it, the rule, the test) and a guard test from the bug's context, the causing ticket's plan and the fix diff. Shows both, and writes the entry into your known-traps file only after you say yes; the guard test stays in the draft. Only you can run it. |
-| `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
+| `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. `--brief` adds a reviewer brief after an approval. Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
 | `/asdlc:review-tour <PR id \| PR URL \| KEY>` | **Human review.** Walks you through the riskiest hunks of a PR, one behaviour question each, and records the hunks you answered. Never approves or merges. |
 | `/asdlc:ship [pr]` | **Ship.** Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
 | `/asdlc:merged [PR]` | **After the merge.** Confirms the PR merged, moves its ticket to Testing, and removes the branch's worktree, local branch and test databases. Lists open PRs the merge put in conflict. |
@@ -124,6 +124,8 @@ A plugin added this way is saved to your claude.ai account and also reaches Clau
 /plugin marketplace update asdlc-tools
 /reload-plugins
 ```
+
+A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
 
 ### Quick start
 
@@ -194,6 +196,7 @@ Update every session to the same asdlc version (1.15.0 or later) before building
 /asdlc:review-pr 128 --council        # security, correctness and architecture panel, plus a chair
 /asdlc:review-pr feature/x main       # local branch against a base
 /asdlc:review-pr feature/x main --contract docs/spec.md   # also check it against your spec
+/asdlc:review-pr 128 --brief          # after an APPROVE, a reviewer brief for the person who reads the PR
 ```
 
 | Depth | Flag | What runs | Cost | Verdict |
@@ -209,7 +212,9 @@ Sensitive topics: the built-in topics are `access,permission,payment,billing,pii
 
 The reviewer and the security lens (and `prd-reviewer` in `/asdlc:implement-prd`) check the change against a generic [threat checklist](plugins/asdlc/docs/threat-checklist.md) (T1–T9; a confirmed hit on T1, T3, T4 or T8, or a contract mismatch, is at least MAJOR) and against your project's own items in `docs/review-checklist.md`, if you add one ([sample](examples/review-checklist.md)). The reviewers also check it against your written contract: name your spec's file in root CLAUDE.md, or pass `--contract`.
 
-Reports are written to `plans/pr-review-<id>*.md`. Nothing is posted to the PR unless you ask.
+Every review, at every depth, also checks the change against your project's known traps (`docs/known-traps.md`, or `KNOWN_TRAPS_PATH` in `.asdlc/jira.conf`, read at the merge base): a diff that breaks an entry's Rule is at least a MAJOR finding. This needs no Jira config.
+
+Reports are written to `plans/pr-review-<id>*.md`. Nothing is posted to the PR unless you ask. Without Jira, add `plans/` and `prds/` to `.gitignore` yourself: the brief and the known-traps step write files with plan or ticket text under `plans/<id>/`, and `jira-setup` checks this only when Jira is set up.
 
 #### Check a codebase before release
 
@@ -241,8 +246,9 @@ Then set `use_seed_checklist: true` and the `seed_checklist` path in your repo's
 AI review is not a human review. When several tickets run in parallel it is easy to read only the PR description and the review summary, so the plugin tries to make the human read the code, or to make skipping it visible. None of it blocks a merge: `/asdlc:jira-run` never merges.
 
 - **A review queue.** The queue counts the PRs this plugin opened (plans with a recorded `pr`) that still wait for you: open, with no human-review record at the current head and no approval from someone other than the PR's author. When `REVIEW_QUEUE_MAX` of them wait (default 3; `0` turns the cap off), `/asdlc:jira-run` executes nothing, lists the waiting PRs, and still plans new tickets. Builds in progress count toward the cap too, and the queue is checked again for each plan right after a session claims it. Every run prints the queue.
-- **A must-read list and a risk tier.** Every review report has a `## Human must read` section: at most 5 hunks, each with a reason from a fixed list (`migration`, `authz`, `irreversible`, `billing`, `infra`, `concurrency`, `api-contract`, `env-config`, `other`). The tier is `high` if any hunk has a reason other than `other`, `normal` if not, and `skim` only for a docs-only or tests-only diff, which is checked against the changed paths. For `high`, the report suggests a teammate's approval on Bitbucket.
-- **A reviewer brief.** After the AI review approves, a read-only `review-brief` agent writes a short brief for you: the intent, which tests assert what the ticket asked, the must-read hunks, deviations from the plan, a reading order and three things to check on a dev environment. `/asdlc:jira-run` posts it as the first PR comment, then the AI summary, each only after you confirm. The orchestrator never reads the brief.
+- **A must-read list and a risk tier.** Every review report has a `## Human must read` section: at most 5 hunks, each with a reason from a fixed list (`migration`, `authz`, `irreversible`, `billing`, `infra`, `concurrency`, `api-contract`, `env-config`, `other`). The tier is `high` if any hunk has a reason other than `other`, `normal` if not, and `skim` only for a docs-only or tests-only diff, which is checked against the changed paths. A diff that changes only docs is `skim` whatever the report says (a `.md`, `.rst` or `.adoc` file; not `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, other tools' rule folders, commands, agents, prompts or the rules files). The tier says where a person must look, not whether the review found defects. For `high`, every mode says the same line: "Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour."
+- **A reviewer brief.** After the AI review approves, a read-only `review-brief` agent writes a short brief for you: the intent, which tests assert what the ticket asked, the must-read hunks, deviations from the plan, a reading order and three things to check on a dev environment. `/asdlc:jira-run` posts it as the first PR comment, then the AI summary, each only after you confirm. Without Jira, run `/asdlc:review-pr --brief` (and `--brief-plan plans/<ID>.plan.md` to compare with a plan): it posts the brief after you confirm, or leaves it in `plans/<id>/review-brief.md`. The orchestrator never reads the brief.
+- **Known traps in every review.** Before the reviewers start, the names the diff adds are matched against your known-traps file at the merge base. The reviewers get the matching entries and check the diff against each Rule.
 - **`/asdlc:review-tour <PR>`.** One must-read hunk at a time, it asks you one question about what the code does, waits for your answer, and checks it against the code. It records only the hunks you answered. On Bitbucket it can post the record as a PR comment (after you confirm); for a GitHub PR or a local branch the record stays local. After new commits, the next tour covers only what changed since your last reviewed commit. The record is an honesty aid, not a security control: a model could forge it.
 - **Smaller PRs.** A plan may split its tasks into at most 3 PR slices under `## PR slices` (migrations first). `/asdlc:jira-run` runs one slice per branch and PR, and starts the next only after Bitbucket says the previous PR is merged. One approval covers all slices. A plan without that section is one slice, as before.
 

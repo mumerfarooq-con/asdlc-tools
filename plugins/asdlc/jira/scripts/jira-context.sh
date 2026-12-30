@@ -12,6 +12,11 @@
 #   jira-context.sh links <KEY>                    # read-only, no network: at most 10 lines "CAUSE <KEY> <plan>" / "RELATED <KEY> <plan>"
 #                                                  # from the saved raw/ issue's links (REST or MCP); <plan> is plans/<KEY>.plan.md,
 #                                                  # else plans/<KEY>.plan.prev.md, else none; no link phrase or summary is printed
+#   jira-context.sh trap-hint <KEY>                # read-only, no network: for /asdlc:merged, "TRAP <KEY> cause <CAUSE>" when the saved
+#                                                  # issue's type is one of TEMPLATE_BUG_TYPES (any case) and links has a CAUSE line
+#                                                  # (<CAUSE> is the first one's key); "TRAP <KEY> recorded <T-n>" instead when the
+#                                                  # known-traps file already has an entry for <KEY>; else nothing. Keys and an entry
+#                                                  # id only, never a summary, a link phrase or other ticket text
 #   jira-context.sh transport                      # no network: transport=<auto, mcp or rest> mcp_server=<name> rest_ready=yes|no(<why>)
 #   jira-context.sh mcp-request <KEY> --for fetch|check|transition|comment
 #                                                  # open a capture request; prints the MCP call to make
@@ -34,6 +39,8 @@
 #   check        0 FRESH, 17 STALE, 21 UNCHECKED, 2 not applicable
 #   meta         0 always (an empty line when nothing is saved); 2 usage
 #   links        0 always (nothing printed when nothing is saved); 2 usage
+#   trap-hint    0 always (nothing printed when there is nothing to suggest); 2 usage, or --conf or
+#                --fixtures outside tests
 #   transport    0 printed; 2 usage, bad JIRA_TRANSPORT or ASDLC_JIRA_MCP_SERVER
 #   mcp-request  0 opened; 1 the marker, no config, JIRA_BASE_URL unset or refused (not https://<host>,
 #                a host not allowed: the REST rule), the request could not be written; 2 usage,
@@ -46,7 +53,7 @@ _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
 . "$_sd/context-lib.sh"                 # JQ_COMMON, JQ_FACTS, comments_all, asdlc_fingerprint, snapshot
 . "$_sd/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file, ticket_template_validate: the sections and the Ticket check block
-case "${1:-}" in fingerprint|check|transport|meta|links) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
+case "${1:-}" in fingerprint|check|transport|meta|trap-hint|links) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
 
 # The stale check must never end without a verdict: any exit that did not come through
 # unchecked/refuse/a verdict (a bad config, a failed command) is UNCHECKED, never a silent pass.
@@ -60,7 +67,7 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 asdlc_init "$@"; set -- ${ASDLC_ARGS[@]+"${ASDLC_ARGS[@]}"}
 
 PS="$ASDLC_SHARED_SCRIPTS/plan-state.sh"
-usage() { echo "usage: jira-context.sh fetch <KEY> [--source ${BUILD_SOURCES// /|}] | build <KEY> --source ${BUILD_SOURCES// /|} | fingerprint <rawdir> | check <plan> | meta <KEY> | links <KEY> | transport | mcp-request <KEY> --for fetch|check|transition|comment" >&2; exit 2; }
+usage() { echo "usage: jira-context.sh fetch <KEY> [--source ${BUILD_SOURCES// /|}] | build <KEY> --source ${BUILD_SOURCES// /|} | fingerprint <rawdir> | check <plan> | meta <KEY> | links <KEY> | trap-hint <KEY> | transport | mcp-request <KEY> --for fetch|check|transition|comment" >&2; exit 2; }
 fail() { echo "$*" >&2; exit "${FAIL_CODE:-1}"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 oneline() { tr -d '\000-\037' | cut -c1-200; }  # a reason must stay on one line
@@ -714,6 +721,37 @@ $out
 EOF_LINKS
 }
 
+# --- trap-hint -------------------------------------------------------------------------------
+# What /asdlc:merged needs to suggest /asdlc:jira-trap: is the merged ticket a bug with a cause link,
+# and is it already in the known-traps file. It reads the saved raw/ only through meta and links (each
+# in a subshell: both may exit 0), so it shares their rules: nothing saved, a symlink or bad data prints
+# nothing. The type is compared as ticket_template_for does (TEMPLATE_BUG_TYPES, any case). The
+# known-traps file (KNOWN_TRAPS_PATH from the working tree's config, else the default) is read with
+# learn-lib.sh's path rule and learn_traps; a refused path or a missing file only means no "recorded".
+cmd_trap_hint() {
+  asdlc_refuse_test_modes "jira-context.sh trap-hint"
+  [ $# -eq 1 ] && asdlc_is_key "$1" || usage
+  local key="$1" tab=$'\t' type="" links="" kind k rest cause="" id date bug tid="" traps=""
+  type="$(cmd_meta "$key")" || type=""
+  type="${type%%"$tab"*}"   # meta prints the type, a tab, then the labels
+  [ -n "$type" ] && [ "$(ticket_template_for "$type")" = bug ] || return 0
+  links="$(cmd_links "$key")" || links=""
+  while IFS=' ' read -r kind k rest; do
+    [ "$kind" = CAUSE ] && ( LC_ALL=C; asdlc_is_key "$k" ) && { cause="$k"; break; }
+  done <<EOF_HINT
+$links
+EOF_HINT
+  [ -n "$cause" ] || return 0
+  . "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"   # learn_path_ok, learn_traps
+  if learn_path_ok "$KNOWN_TRAPS_PATH" "$PWD"; then traps="$(learn_traps "$KNOWN_TRAPS_PATH")" || traps=""; fi
+  while IFS=$'\t' read -r id date bug rest; do
+    [ "$bug" = "$key" ] && [[ $id =~ ^T-[0-9]{3,9}$ ]] && { tid="$id"; break; }
+  done <<EOF_TRAPS
+$traps
+EOF_TRAPS
+  if [ -n "$tid" ]; then echo "TRAP $key recorded $tid"; else echo "TRAP $key cause $cause"; fi
+}
+
 # --- transport -------------------------------------------------------------------------------
 # What jira-run step 0 needs, with no network: the configured transport, the MCP server name and
 # whether a REST login is ready. Whether the server's tools are in the session is for the model
@@ -757,6 +795,7 @@ case "$sub" in
   mcp-request) cmd_mcp_request "$@" ;;
   meta)        cmd_meta "$@" ;;
   links)       cmd_links "$@" ;;
+  trap-hint)   cmd_trap_hint "$@" ;;
   transport)   cmd_transport "$@" ;;
   *)           usage ;;
 esac
