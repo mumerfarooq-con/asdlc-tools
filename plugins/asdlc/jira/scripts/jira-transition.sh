@@ -26,7 +26,8 @@
 # mcp-request's 2 (no session, bad setup, a symbolic link; its 1 passes on too), or called from a
 # plan worktree whose main checkout it cannot enter; 3 the status did not change (NOT MOVED).
 # The REST form is the fallback and gives the same result: after its POST it reads the status
-# back and exits 3 with the same NOT MOVED line when the ticket is not in <target>.
+# back and exits 3 with the same NOT MOVED line when the ticket is not in <target>, and exits 3 with
+# "NOT MOVED: status unreadable after the transition" when that read fails or comes back empty.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -135,6 +136,11 @@ fi
 
 asdlc_send_json jira POST "$path" "$(jq -n --arg id "$tid" '{transition:{id:$id}}')" >/dev/null
 # Read the status back: a POST that answered 2xx is not proof the ticket moved.
-now=$(asdlc_get_json jira "/rest/api/3/issue/$KEY" --data-urlencode "fields=status" | jq -r '.fields.status.name // empty')
-if [ -z "$now" ] || [ "$(lc "$now")" != "$(lc "$TARGET")" ]; then not_moved "$now"; fi
+# A read-back that fails or comes back empty is exit 3 too: the POST went out, so a caller must not repeat it.
+now=$(asdlc_get_json jira "/rest/api/3/issue/$KEY" --data-urlencode "fields=status" | jq -r '.fields.status.name // empty') || now=""
+if [ -z "$now" ]; then
+  echo "NOT MOVED: status unreadable after the transition (the call was made; do not repeat it)" >&2
+  exit 3
+fi
+if [ "$(lc "$now")" != "$(lc "$TARGET")" ]; then not_moved "$now"; fi
 echo "Moved $KEY to \"$TARGET\""

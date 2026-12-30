@@ -15,7 +15,7 @@ brief="$(sed -n '/^## Reviewer brief/,/^## Rules/p' "$RP")"
 rules="$(sed -n '/^## Rules/,$p' "$RP")"
 HIGH_LINE="Before merge, a person reads these rows: a teammate's approval where the team has one; working alone, read them yourself with /asdlc:review-tour."
 APPROVE_HIGH="APPROVE with tier high: no blocking defects found; a person must still read the rows before merge."
-ID_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+ID_RE="$(. "$P/scripts/key-lib.sh" && printf '^%s$' "$ASDLC_REVIEW_ID_RE")"
 count() { grep -oF -- "$2" "$1" | wc -l | tr -d ' '; }  # <file> <fixed string> -> occurrences
 
 t "review-pr pre-approves exactly its six rules; jira-run has them all"
@@ -52,8 +52,9 @@ for w in 'before any agent runs' 'when the head resolved and `<id>` passes the r
 done
 # review-traps.sh puts the path last on a match line, as the step reads it.
 assert_contains "$(cat "$P/scripts/review-traps.sh")" 'echo "TRAPS $K matched ($NENT entries)$CUT$NOCONF -> $OUT"' "the script's match line ends with -> <path>"
-assert_contains "$(cat "$P/scripts/review-traps.sh")" "re='$ID_RE'" "review-traps.sh checks the same id rule"
-assert_contains "$(cat "$P/scripts/review-brief.sh")" "re='$ID_RE'" "review-brief.sh checks the same id rule"
+assert_contains "$(cat "$P/scripts/review-traps.sh")" 'asdlc_is_review_id' "review-traps.sh calls the one review id check"
+assert_contains "$(cat "$P/scripts/review-brief.sh")" 'asdlc_is_review_id' "review-brief.sh calls the one review id check"
+assert_contains "$(sed -n '/^brief_first_id_ok()/,/^}/p' "$P/scripts/review-brief.sh")" '(${ASDLC_REVIEW_ID_RE})' "brief_first_id_ok builds its pattern from the one rule"
 assert_contains "$rpb" "matches \`$ID_RE\`" "review-pr states the review id rule"
 
 t "every reviewer but the chair gets the traps path"

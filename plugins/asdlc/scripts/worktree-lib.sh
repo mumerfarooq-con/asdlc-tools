@@ -8,6 +8,7 @@
 # level) and ASDLC_MAIN_CHECKOUT (the main checkout; never empty), both with symlinks resolved.
 # Returns 1 for everything else: the main checkout, a bare main (a bare clone with only
 # worktrees keeps working as before), a submodule, a bare repo, inside .git, or outside git.
+# When the main checkout's directory is gone, it returns 1, so callers treat the directory as not a worktree.
 # It prints nothing and never fails a caller under set -e (call it as `if asdlc_linked_worktree`).
 # Both git dirs are resolved with pwd -P before comparing, because git reports one of them
 # relative in a subdirectory. Note: GIT_DIR / GIT_WORK_TREE in the environment change what git

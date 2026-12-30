@@ -22,8 +22,9 @@
 # A doc here is a file ending in .md, .rst or .adoc, except CLAUDE.md, CLAUDE.local.md, AGENTS.md and GEMINI.md, anything under .claude/, .github/, .cursor/, .windsurf/, .clinerules/, .kiro/, .continue/, .asdlc/, commands/, agents/, skills/, hooks/ or prompts/, docs/review-checklist.md, docs/threat-checklist.md, and the project's access-rules and known-traps files.
 # Those two paths are ACCESS_RULES_PATH and KNOWN_TRAPS_PATH in .asdlc/jira.conf at <head> (a regular
 # file there, else the defaults docs/access-rules.md and docs/known-traps.md). Paths are compared
-# ignoring case. A path that is a symbolic link or a submodule at the base or the head is never a doc,
-# and neither is a line of the diff that cannot be read. A test is a path under tests/, test/ or
+# ignoring case. The config is read by asdlc_conf_values_at in lib.sh; a config there that cannot be read
+# fails closed: no path counts as a doc, and a warning says so. A path that is a symbolic link or a
+# submodule at the base or the head is never a doc, and neither is a line of the diff that cannot be read. A test is a path under tests/, test/ or
 # __tests__/, or a file test_*, *_test.*, *.test.* or *.spec.*.
 # Exit codes: 0 the JSON was printed. 3 fails closed, with {tier:"high", warnings:[...]}, when the
 # report or section is missing, has more than 5 rows, an unknown reason, a malformed hunk, or a tier
@@ -133,21 +134,21 @@ if [ "$tier" != skim ] && [ -n "$skim" ]; then fail "a 'Skim OK:' line with tier
 # The access-rules and known-traps paths, lower-cased: from .asdlc/jira.conf at <head> when it is a
 # regular file there (its first 64 KB, parsed, never sourced), else the defaults. Read once, when a
 # path first gets that far in doc_path.
-conf_read=0
+conf_read=0; conf_failed=0; conf_warn=""
 head_conf_paths() {
-  local entry mode sha dir
+  local st=0 v
   conf_read=1
-  asdlc_conf_defaults
-  entry="$(git ls-tree --full-tree "$head" -- .asdlc/jira.conf 2>/dev/null || true)"
-  mode="${entry%% *}"; sha="${entry#* blob }"; sha="${sha%%$'\t'*}"
-  case "$mode" in 100644|100755) ;; *) sha="" ;; esac
-  if [ -n "$sha" ] && dir="$(mktemp -d 2>/dev/null)"; then
-    if git cat-file blob "$sha" > "$dir/full" 2>/dev/null && head -c 65536 "$dir/full" > "$dir/conf" 2>/dev/null; then
-      asdlc_conf_parse "$dir/conf" 2>/dev/null || true
-    fi
-    rm -rf "$dir"
+  v="$(asdlc_conf_values_at "$head" ACCESS_RULES_PATH KNOWN_TRAPS_PATH)" || st=$?
+  if [ "$st" -ge 2 ]; then
+    conf_failed=1
+    conf_warn="the config at the head could not be read: no path counts as a doc"
+    return 0
   fi
-  ACCESS_LC="$(lc_path "$ACCESS_RULES_PATH")"; TRAPS_LC="$(lc_path "$KNOWN_TRAPS_PATH")"
+  local a="" t=""
+  { IFS= read -r a || :; IFS= read -r t || :; } <<EOF_CONF
+$v
+EOF_CONF
+  ACCESS_LC="$(lc_path "$a")"; TRAPS_LC="$(lc_path "$t")"
 }
 lc_path() { local p="$1"; while [ "${p#./}" != "$p" ]; do p="${p#./}"; done; printf '%s' "$p" | LC_ALL=C tr 'A-Z' 'a-z'; }
 
@@ -160,6 +161,7 @@ doc_path() {
   case "/$1" in */.asdlc/*|*/commands/*|*/agents/*|*/skills/*|*/hooks/*|*/prompts/*) return 1 ;; esac
   case "$1" in docs/review-checklist.md|docs/threat-checklist.md) return 1 ;; esac
   [ "$conf_read" -eq 1 ] || head_conf_paths
+  [ "$conf_failed" -eq 0 ] || return 1
   case "$1" in "$ACCESS_LC"|"$TRAPS_LC") return 1 ;; esac
   return 0
 }
@@ -221,6 +223,8 @@ EOF3
   fi
 fi
 
+if [ -n "$conf_warn" ]; then warnings="${warnings:+$warnings
+}$conf_warn"; fi
 reasons_json="$(printf '%s\n' $reasons | jq -R . | jq -sc 'map(select(. != ""))')"
 rows_json="$(printf '%s' "$rows_tsv" | jq -Rnc '[inputs | select(. != "") | split("\t")
   | {n: (.[0] | tonumber), file: .[1], start: (.[2] | tonumber), end: (.[3] | tonumber), reason: .[4]}]')"

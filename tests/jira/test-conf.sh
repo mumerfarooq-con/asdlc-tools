@@ -126,4 +126,42 @@ assert_eq "$(topics "Voucher")" "$BUILTIN,voucher" "without the argument the ful
 t "asdlc_topics: the template's SENSITIVE_TOPICS is empty, so a fresh project gets the built-in list alone"
 assert_eq "$(grep -c '^SENSITIVE_TOPICS=$' "$ROOT/plugins/asdlc/jira/templates/jira.conf")" "1" "template line"
 
+t "asdlc_conf_values_at: the config read at a commit, parsed and never sourced"
+sandbox 'KNOWN_TRAPS_PATH=notes/traps.md' 'ACCESS_RULES_PATH="a b.md"'
+git add -A; git commit -qm one
+cv() { ( . "$S/lib.sh"; asdlc_conf_values_at "$@" ); }   # status and output of the helper
+rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH ACCESS_RULES_PATH JIRA_PROJECT_KEY)" || rc=$?
+assert_eq "$rc" "0" "regular file: status"; assert_eq "$out" "$(printf 'notes/traps.md\na b.md\nPROJ')" "values in key order"
+rc=0; out="$(cv HEAD STATUS_TESTING)" || rc=$?
+assert_eq "$rc" "0" "key absent: status"; assert_eq "$out" "Testing" "key absent: the default"
+rc=0; out="$(cv HEAD)" || rc=$?; assert_eq "$rc" "2" "no key: usage"
+# An empty last value is still a line of its own: the output ends with a newline for every key.
+printf 'ACCESS_RULES_PATH=docs/a.md\nKNOWN_TRAPS_PATH=\n' > .asdlc/jira.conf; git add -A; git commit -qm empty
+assert_eq "$(cv HEAD ACCESS_RULES_PATH KNOWN_TRAPS_PATH; printf x)" "$(printf 'docs/a.md\n\nx')" "an empty last value keeps its line"
+# No file at the path: status 1 and the defaults.
+git rm -q --cached .asdlc/jira.conf; git commit -qm two
+rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH)" || rc=$?
+assert_eq "$rc" "1" "no file: status"; assert_eq "$out" "docs/known-traps.md" "no file: the default"
+# A symbolic link at the path is not a regular file.
+printf 'KNOWN_TRAPS_PATH=linked.md\n' > real.conf; rm -f .asdlc/jira.conf; ln -s ../real.conf .asdlc/jira.conf
+git add -A; git commit -qm three
+rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH)" || rc=$?
+assert_eq "$rc" "1" "symlink: status"; assert_eq "$out" "docs/known-traps.md" "symlink: the default"
+# A directory at the path.
+rm -f .asdlc/jira.conf; mkdir .asdlc/jira.conf; echo 'KNOWN_TRAPS_PATH=d.md' > .asdlc/jira.conf/x; git add -A; git commit -qm four
+rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH)" || rc=$?
+assert_eq "$rc" "1" "directory: status"; assert_eq "$out" "docs/known-traps.md" "directory: the default"
+# A file over 64 KiB: a key past the cap is not read, a key before it is.
+rm -rf .asdlc/jira.conf; { echo 'ACCESS_RULES_PATH=early.md'; head -c 70000 /dev/zero | tr '\0' '#'; printf '\nKNOWN_TRAPS_PATH=late.md\n'; } > .asdlc/jira.conf
+git add -A; git commit -qm five
+rc=0; out="$(cv HEAD KNOWN_TRAPS_PATH ACCESS_RULES_PATH)" || rc=$?
+assert_eq "$rc" "0" "over the cap: status"; assert_eq "$out" "$(printf 'docs/known-traps.md\nearly.md')" "over the cap: the late key is the default"
+# Refusals: nothing printed, status 2.
+rc=0; out="$(cv HEAD NOT_A_KEY)" || rc=$?; assert_eq "$rc" "2" "unknown key"; assert_eq "$out" "" "unknown key: nothing printed"
+rc=0; out="$(cv HEAD "ACCESS_RULES_PATH KNOWN_TRAPS_PATH")" || rc=$?; assert_eq "$rc" "2" "two keys in one argument"; assert_eq "$out" "" "two keys: nothing printed"
+rc=0; out="$(cv HEAD PATH)" || rc=$?; assert_eq "$rc" "2" "a shell variable is not a key"
+rc=0; out="$(cv -x KNOWN_TRAPS_PATH)" || rc=$?; assert_eq "$rc" "2" "a commit that starts with '-'"
+rc=0; out="$(cv nonesuch KNOWN_TRAPS_PATH)" || rc=$?; assert_eq "$rc" "2" "a bad commit"; assert_eq "$out" "" "bad commit: nothing printed"
+rc=0; out="$(cv "" KNOWN_TRAPS_PATH)" || rc=$?; assert_eq "$rc" "2" "an empty commit"
+
 finish

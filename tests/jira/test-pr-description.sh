@@ -191,6 +191,12 @@ run "$PD" plans/PROJ-1.plan.md main feature/PROJ-1-x
 assert_eq "$CODE" "0" "exit"; assert_contains "$OUT" "tasks=33" "all counted"
 assert_eq "$(grep -c '…and 3 more' $F)" "2" "both lists say so"
 
+t "a TEST PASS with an empty note says so"
+gsandbox; stamped PROJ-1 1 ""; printf -- '- Task 1: TEST PASS\n' >> plans/PROJ-1.plan.md   # plan-state.sh never writes an empty note; a hand edit can
+run "$PD" plans/PROJ-1.plan.md main feature/PROJ-1-x
+assert_eq "$CODE" "0" "exit"
+assert_contains "$(cat "$F")" "- Task 1: TEST PASS (no note)" "empty note"
+
 t "round trip: bb-open-pr.sh --description-file posts the file text"
 gsandbox; stamped PROJ-1 2 ""; lg plans/PROJ-1.plan.md 1 TEST PASS 'quotes "q" and back\slash'
 run "$PD" plans/PROJ-1.plan.md main feature/PROJ-1-x; assert_eq "$CODE" "0" "write"

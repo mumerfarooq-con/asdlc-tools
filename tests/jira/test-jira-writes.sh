@@ -67,6 +67,17 @@ after_status PROJ-1 "in progress"
 run "$S/jira-transition.sh" PROJ-1 "In Progress"
 assert_eq "$CODE" "0" "case-insensitive: moved"; assert_eq "$OUT" 'Moved PROJ-1 to "In Progress"'
 
+t "transition (REST): a failed or empty status read-back after the POST exits 3, never 1, and the POST is not repeated"
+sandbox; use_fixtures basic; after_status PROJ-1 "In Progress"
+printf '500' > fx/jira/rest/api/3/issue/PROJ-1.after.code
+run "$S/jira-transition.sh" PROJ-1 "In Progress"
+assert_eq "$CODE" "3" "500 read-back: exit"; assert_contains "$ERR" "NOT MOVED: status unreadable after the transition (the call was made; do not repeat it)" "500 read-back: line"
+assert_eq "$(posts | jq 'length')" "1" "500 read-back: exactly one POST"
+sandbox; use_fixtures basic; after_status PROJ-1 ""
+run "$S/jira-transition.sh" PROJ-1 "In Progress"
+assert_eq "$CODE" "3" "empty status: exit"; assert_contains "$ERR" "NOT MOVED: status unreadable after the transition" "empty status: line"
+assert_eq "$(posts | jq 'length')" "1" "empty status: exactly one POST"
+
 t "notify: watchers + one ADF mention comment"
 sandbox 'NOTIFY_ACCOUNT_IDS= acc-1 , acc-2 ,'; use_fixtures basic
 run "$S/jira-notify.sh" PROJ-1 "Ready."
@@ -462,6 +473,10 @@ for bad in plans/PROJ-1/missing.md plans/PROJ-1/empty.md plans/PROJ-1/big.md pla
   assert_eq "$CODE" "2" "refused: $bad"; assert_contains "$ERR" "--description-file:" "prefix: $bad"
 done
 run "$S/bb-open-pr.sh" feature/x "T" --description-file; assert_eq "$CODE" "2" "flag without a path"
+printf 'key AKIA%s here\n' ABCDEFGHIJKLMNOP > plans/PROJ-1/secret.md
+run "$S/bb-open-pr.sh" --description-file plans/PROJ-1/secret.md feature/x "T"
+assert_eq "$CODE" "2" "secret in the description: refused"; assert_contains "$ERR" "--description-file:" "secret: prefix"
+assert_not_contains "$OUT$ERR" "AKIA" "secret never printed"
 assert_eq "$(requests)" "[]" "no request was made"
 run "$S/bb-open-pr.sh" --description-file plans/PROJ-1/edge.md feature/x "T"; assert_eq "$CODE" "0" "exactly 32768 bytes"
 

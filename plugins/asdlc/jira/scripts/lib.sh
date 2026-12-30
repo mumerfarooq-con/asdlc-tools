@@ -104,6 +104,58 @@ asdlc_conf_parse() {  # <file>
   done < "$1"
 }
 
+# asdlc_conf_values_at <commit> <KEY>...: the one place that reads .asdlc/jira.conf at a commit of the
+# current repository (review-traps.sh and review-report.sh both use it; do not copy this rule).
+# It reads the file only when the tree entry at exactly that path (git ls-tree --full-tree) is a regular
+# file (mode 100644 or 100755), at most its first 65536 bytes, and parses it with asdlc_conf_defaults and
+# asdlc_conf_parse in a subshell, its warnings dropped: parsed, never sourced. It prints one line per
+# <KEY>, in order: the value from the file, else the default. A <KEY> must be a config key and match
+# ^[A-Z][A-Z0-9_]*$, and a <commit> must not start with '-': otherwise it is a usage error.
+# Status: 0 the config was read; 1 there is no regular file at that path (the defaults are printed);
+# 2 a usage error or a git read failed (nothing is printed). Call it as
+#   v="$(asdlc_conf_values_at "$c" KEY)" || st=$?   (with st=0 first), never as a bare assignment under set -e.
+# A caller's $(...) strips the trailing newline, so read several values with read, one per line (an empty
+# last value then reads as empty), never by cutting at the last newline.
+asdlc_conf_values_at() {
+  local commit="${1-}" e meta mode sha size dir="" got=0 k out
+  local -a keys=()
+  [ $# -ge 2 ] || return 2
+  case "$commit" in ''|-*) return 2 ;; esac
+  shift
+  for k in "$@"; do
+    asdlc_is_conf_key "$k" || return 2
+    case "$k" in [A-Z]*) ;; *) return 2 ;; esac
+    case "$k" in *[!A-Z0-9_]*) return 2 ;; esac
+    keys+=("$k")
+  done
+  e="$(git ls-tree --full-tree "$commit" -- .asdlc/jira.conf 2>/dev/null)" || return 2
+  [ "${e#*$'\t'}" = .asdlc/jira.conf ] || got=1
+  if [ "$got" -eq 0 ]; then
+    meta="${e%%$'\t'*}"; mode="${meta%% *}"; sha="${meta##* }"
+    case "$mode" in 100644|100755) ;; *) got=1 ;; esac
+  fi
+  if [ "$got" -eq 0 ]; then
+    dir="$(mktemp -d 2>/dev/null)" || return 2
+    size="$(git cat-file -s "$sha" 2>/dev/null)" || { rm -rf "$dir"; return 2; }
+    case "$size" in ''|*[!0-9]*) rm -rf "$dir"; return 2 ;; esac
+    if [ "$size" -le 65536 ]; then
+      git cat-file blob "$sha" > "$dir/conf" 2>/dev/null || { rm -rf "$dir"; return 2; }
+    else
+      { git cat-file blob "$sha" 2>/dev/null || :; } | head -c 65536 > "$dir/conf"   # the cut ends the reader early
+      [ "$(wc -c < "$dir/conf" | tr -d '[:space:]')" = 65536 ] || { rm -rf "$dir"; return 2; }
+    fi
+  fi
+  out="$(
+    asdlc_conf_defaults
+    if [ "$got" -eq 0 ]; then asdlc_conf_parse "$dir/conf" 2>/dev/null || :; fi
+    for k in "${keys[@]}"; do printf '%s\n' "${!k-}"; done
+    printf .   # keeps a last empty value: $(...) would strip its newline
+  )" || { [ -z "$dir" ] || rm -rf "$dir"; return 2; }
+  [ -z "$dir" ] || rm -rf "$dir"
+  printf '%s' "${out%.}"
+  return "$got"
+}
+
 # Extra sentence for the missing-config error when this is a linked worktree and the main checkout
 # has a config the worktree can't see. Empty otherwise, and when --conf / ASDLC_JIRA_CONF was given.
 # Only called on the missing-config path; it never refuses.

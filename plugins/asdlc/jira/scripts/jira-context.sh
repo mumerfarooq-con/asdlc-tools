@@ -728,6 +728,8 @@ EOF_LINKS
 # nothing. The type is compared as ticket_template_for does (TEMPLATE_BUG_TYPES, any case). The
 # known-traps file (KNOWN_TRAPS_PATH from the working tree's config, else the default) is read with
 # learn-lib.sh's path rule and learn_traps; a refused path or a missing file only means no "recorded".
+# It reads the working tree's config, not a commit's: /asdlc:merged runs after the merge in the project's own
+# checkout, where the working tree is the merged state, and the suggestion is advice only (a person runs /asdlc:jira-trap).
 cmd_trap_hint() {
   asdlc_refuse_test_modes "jira-context.sh trap-hint"
   [ $# -eq 1 ] && asdlc_is_key "$1" || usage

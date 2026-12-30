@@ -151,7 +151,7 @@
 # edited one), 2 bad usage; it never writes and takes no claim.
 # 3 = stamp wrote nothing (header not closed, empty body, more than one progress line, a progress line in a plan
 # with no header block, or a progress line not followed by "## Progress"), or find-branch/find-pr found no plan and ran from a linked
-# worktree (none found, run from a linked worktree; from the main checkout that is exit 1); 11 = reset-executing found the
+# worktree (from the main checkout that is exit 1); 11 = reset-executing found the
 # body changed, or the plan has no approval hash (stamped, never approved); 16 = no header block; 20 =
 # validate found the plan INVALID (approve exits 20 too, and writes nothing). diff-approved = 0 no change,
 # 1 changed, 2 refused, 16 no header block (see above).

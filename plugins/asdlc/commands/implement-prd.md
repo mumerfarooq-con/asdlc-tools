@@ -249,6 +249,7 @@ When the tasks of this run are DONE + APPROVED + PASS:
    - Say where the test signal came from, as one line: `Test signal: <passed>/<failed>/<skipped> now vs baseline
      <passed>/<failed>/<skipped>; pre-existing failures: <n>; accepted skips: <n>. Reviews were code-reading only; the tests
      were run by prd-tester and this wrap-up.`
+     After it, print each accepted skip's `Expected skip:` text from root `CLAUDE.md`, word for word, one per line, so a person sees what was accepted.
    - If the tester saved screenshots (`./plans/<ID>/screens/`), list every path under "Look at these yourself": the
      tester's eye is a first pass, and a person judges the layout.
    - Suggest a commit message (do not commit unless asked), unless the wrap-up counts break the run: then say so plainly

@@ -11,7 +11,8 @@
 # The file, in this order: "<KEY>: <JIRA_BASE_URL>/browse/<KEY>" (the key alone when the URL is empty
 #   or refused), "## Why" (the plan's Goal, at most 1500 bytes), "## What changed" (this slice's task
 #   titles, then the git shortstat), "## How it was tested" (the last TEST PASS note per task from the
-#   Progress log), "## Review", and a footer. At most 8192 bytes: when over, the test notes are cut
+#   Progress log; "TEST PASS (no note)" when the note is empty), "## Review", and a footer.
+#   ship.md section 5 repeats the Why / What changed / How it was tested headings: change both together. At most 8192 bytes: when over, the test notes are cut
 #   first (to 120 bytes), then the Goal. At most 30 task lines (then "...and <n> more").
 # Exit codes: 0 written (prints the line above); 2 refused (bad arguments or ref, no merge base, no
 #   stamped plan, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, over 8192
@@ -172,7 +173,8 @@ EOF
     v="$(printf '%s\n' "$verdicts" | awk -F'\t' -v n="$n" '$1 == n { print $2 }')"
     note="$(printf '%s\n' "$verdicts" | awk -F'\t' -v n="$n" '$1 == n { print $3 }')"
     case "$v" in
-      PASS) printf -- '- Task %s: %s\n' "$n" "$(cut_bytes "$note" "$ncap")" ;;
+      PASS) if [ -n "$note" ]; then printf -- '- Task %s: %s\n' "$n" "$(cut_bytes "$note" "$ncap")"
+            else printf -- '- Task %s: TEST PASS (no note)\n' "$n"; fi ;;
       FAIL) printf -- '- Task %s: last verdict TEST FAIL\n' "$n" ;;
       *)    printf -- '- Task %s: no tester verdict logged\n' "$n" ;;
     esac

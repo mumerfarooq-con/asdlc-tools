@@ -21,7 +21,7 @@
 # dest branch and TARGET_BRANCH empty, Bitbucket refused the call, its answer has no usable PR id or
 # https:// URL (the PR may be open: check before opening another), the MCP request could not be
 # written, or (--from-mcp) no valid capture, or BB_TRANSPORT is not mcp; 2 refused before any request:
-# a bad --description-file, --description-file with --from-mcp, no branch given to --from-mcp, a branch
+# a bad --description-file (or one whose text looks like a secret), --description-file with --from-mcp, no branch given to --from-mcp, a branch
 # that gives no slot name, BB_TRANSPORT not rest (REST) or not mcp (--mcp-args) or not valid, no Claude
 # Code session, an MCP server or profile that is not usable, or run from a plan worktree whose main
 # checkout cannot be entered.
@@ -48,7 +48,11 @@ fi
 # The description file is read before any request, so a bad one never opens a PR without a description.
 desc_refuse() { echo "--description-file: $1" >&2; exit 2; }
 DESC=""
-if [ -n "$DESC_FILE" ]; then asdlc_read_plans_file "$DESC_FILE" 32768 desc_refuse; DESC="$TEXT"; fi
+if [ -n "$DESC_FILE" ]; then asdlc_read_plans_file "$DESC_FILE" 32768 desc_refuse; DESC="$TEXT"
+  # Scan the text that will be sent (not the file again).
+  hits="$(printf '%s\n' "$DESC" | asdlc_secret_count /dev/stdin)"   # no temp copy of the text
+  if [ "${hits:-0}" -gt 0 ]; then desc_refuse "the text looks like it holds a secret; nothing was sent"; fi
+fi
 if [ -z "$MCP" ]; then
   asdlc_bb_mcp_check || exit 2
   [ "$BB_TRANSPORT" = rest ] || { echo "BB_TRANSPORT=mcp: run bb-open-pr.sh --mcp-args, make the call it prints, then bb-open-pr.sh --from-mcp" >&2; exit 2; }
