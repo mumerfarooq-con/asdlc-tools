@@ -52,6 +52,7 @@ _sd="${0%/*}"; [ "$_sd" != "$0" ] || _sd=.   # dirname "$0" without a process
 . "$_sd/lib.sh"
 . "$ASDLC_SHARED_SCRIPTS/fp-sources.sh"            # FP_SOURCES, fp_source_ok (one list, shared with plan-lib.sh)
 . "$_sd/context-lib.sh"                 # JQ_COMMON, JQ_FACTS, comments_all, asdlc_fingerprint, snapshot
+. "$ASDLC_SHARED_SCRIPTS/ledger-lib.sh"   # asdlc_ledger: one local run-ledger line per check verdict (never prints)
 . "$_sd/ticket-lib.sh"                  # ticket_parse, ticket_kind_of, ticket_template_file, ticket_template_validate: the sections and the Ticket check block
 case "${1:-}" in fingerprint|check|transport|meta|trap-hint|links) ASDLC_CONF_OPTIONAL=1 ;; esac  # hashing needs no site config; check reports a missing one itself
 
@@ -60,7 +61,10 @@ case "${1:-}" in fingerprint|check|transport|meta|trap-hint|links) ASDLC_CONF_OP
 TMPD=""; CHECK_DONE=""
 check_exit() {
   [ -z "$TMPD" ] || rm -rf "$TMPD"
-  if [ -z "$CHECK_DONE" ]; then echo "UNCHECKED unexpected failure (see above); the plan was not changed"; exit 21; fi
+  if [ -z "$CHECK_DONE" ]; then
+    asdlc_ledger ticket_check id="${KEY-}" result=unchecked source="${LSRC-}"
+    echo "UNCHECKED unexpected failure (see above); the plan was not changed"; exit 21
+  fi
 }
 case "${1:-}" in check) trap check_exit EXIT ;; esac
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
@@ -510,7 +514,7 @@ cmd_build() {
 #                       data, unknown source): nothing is written and the plan must not run
 #   exit 2              not applicable (plan not RUNNABLE, not a Jira ticket, no fingerprint)
 
-unchecked() { CHECK_DONE=1; echo "UNCHECKED $*"; exit 21; }
+unchecked() { asdlc_ledger ticket_check id="${KEY-}" result=unchecked source="${LSRC-}"; CHECK_DONE=1; echo "UNCHECKED $*"; exit 21; }
 refuse() { CHECK_DONE=1; echo "$*" >&2; exit 2; }
 
 # A unified diff of two files without its header lines, at most 200 lines.
@@ -608,6 +612,7 @@ cmd_check() {
   fp="$("$PS" get "$plan" ticket_fingerprint)" || fp=""
   [[ $fp =~ ^sha256:[0-9a-f]{64}$ ]] || refuse "refusing: $plan has no ticket fingerprint (planned before the stale check existed, or not from a Jira ticket); re-plan it"
   src="$("$PS" get "$plan" fingerprint_source)" || src=""
+  if [ "$src" = rest ]; then LSRC=rest; elif [ "$src" = mcp ]; then LSRC=mcp; fi   # the ledger's source: only these two words
   source_readable "$src" || unchecked "source ${src:-none} not available"
 
   if [ "$src" = mcp ]; then
@@ -629,7 +634,10 @@ cmd_check() {
   new="$(asdlc_fingerprint "$TMPD/raw" 2>/dev/null)" || unchecked "ticket data of $KEY is malformed; not comparing"
   [[ $new =~ ^sha256:[0-9a-f]{64}$ ]] || unchecked "ticket data of $KEY is malformed; not comparing"
 
-  if [ "$new" = "$fp" ]; then CHECK_DONE=1; echo FRESH; exit 0; fi
+  if [ "$new" = "$fp" ]; then
+    asdlc_ledger ticket_check id="${KEY-}" result=fresh source="${LSRC-}"
+    CHECK_DONE=1; echo FRESH; exit 0
+  fi
 
   # The ticket changed. Work out the details first, then write: stale, .prev, changes.md.
   branch="$("$PS" get "$plan" branch 2>/dev/null)" || branch=""
@@ -641,6 +649,7 @@ cmd_check() {
     echo "warn: could not copy $plan to $root.plan.prev.md" >&2
   { mkdir -p "$root" && tmp="$(mktemp "$root/changes.md.XXXXXX")" && cp "$TMPD/changes.md" "$tmp" && mv -f "$tmp" "$root/changes.md"; } ||
     echo "warn: could not write $root/changes.md" >&2
+  asdlc_ledger ticket_check id="${KEY-}" result=stale source="${LSRC-}"
   CHECK_DONE=1
   echo "STALE $CHANGES"
   if [ -n "$branch" ]; then echo "branch: $branch"; fi

@@ -308,6 +308,7 @@ PLANS="./plans"
 LOCK="$PLANS/.jira-run.lock"
 RUNS="$PLANS/.runs"
 . "$ASDLC_SHARED_SCRIPTS/plan-lib.sh"      # die, re_ok, compute_state, slice_info, restore_approved, the temp-file trap
+. "$ASDLC_SHARED_SCRIPTS/ledger-lib.sh"     # the run ledger (1.28.0): never prints, always returns 0
 . "$ASDLC_SHARED_SCRIPTS/claim-lib.sh"     # claim records: identity, state, guard, removal
 . "$ASDLC_SHARED_SCRIPTS/tree-lib.sh"      # plan worktrees: tree_of_plan, start-branch, stage, main-status (needs PS)
 . "$ASDLC_SHARED_SCRIPTS/gc-lib.sh"        # gc, gc --remove, cleanup-plan (needs PS, PLANS, RUNS)
@@ -795,6 +796,7 @@ case "$cmd" in
           die 11 "the approved part of the plan changed since it was approved — re-stamp and have a human re-approve" ;;
       *) die 2 "refusing: $plan is no longer WAITING" ;;
     esac
+    if asdlc_ledger_on; then asdlc_ledger plan_status "id=$(plan_id "$plan")" "from=waiting" "to=approved" "sha=${STORED_HASH:0:16}"; fi
     echo "$(plan_id "$plan"): slice $SL_CUR merged; now on slice $((SL_CUR + 1)) of $SL_N (approved)"
     ;;
   *) echo "unknown command: $cmd" >&2; exit 2 ;;

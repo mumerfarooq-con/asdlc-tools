@@ -240,6 +240,7 @@ Then set `use_seed_checklist: true` and the `seed_checklist` path in your repo's
 - **What the approval gate stops, and what it doesn't.** It stops an honest agent and an accidental edit. It is not a security control against an agent that deliberately forges an approval with its own shell (for example, by recomputing the approval hash): the hash is a checksum, not a signature. Against that, Claude Code's permission prompts are the control. Plans stamped by 1.16.0 or earlier and still pending can still be approved by editing their status line; re-plan or approve them after upgrading. Details are in the [Jira leg guide](plugins/asdlc/jira/README.md#planning-and-approving-a-plan).
 - **No silent writes to shared systems.** Commits, pushes and Bitbucket writes are not pre-approved; each one is shown to you first.
 - **Tokens stay in your environment.** The Jira token, when you use one, is sent only to your configured Jira URL. Over the Atlassian MCP connector, no token is used and a plugin hook keeps ticket text out of the orchestrator's context.
+- **A local run ledger, off with `ASDLC_LEDGER=0`.** Since 1.28.0 each run appends a few counts and times (no ticket text) to `~/.asdlc/<hash>/ledger.jsonl` on your machine; `plugins/asdlc/scripts/ledger.sh digest` shows where time goes. Nothing is sent anywhere. Details are in the [Jira leg guide](plugins/asdlc/jira/README.md#run-ledger-since-1280).
 
 ### Human review
 

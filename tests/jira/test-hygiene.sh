@@ -25,7 +25,7 @@ assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
-  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/learn-lib.sh|*/learn-draft-lib.sh|*/key-lib.sh) continue ;; esac   # sourced libraries, never run
+  case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/learn-lib.sh|*/learn-draft-lib.sh|*/key-lib.sh|*/ledger-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
   grep -q '^set -euo pipefail' "$f" && ok || nok "$(basename "$f") lacks set -euo pipefail"
@@ -1663,7 +1663,7 @@ exit_codes_unlisted() {  # <script>
 ec_n=0; ec_seen=""
 for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
   case "$f" in
-    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh)
+    */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/ledger-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
       continue ;;
   esac
@@ -2313,5 +2313,48 @@ assert_eq "$OUT/$CODE" $'H\nU\n---\n2 test file(s), 0 failed/0' "a script named 
 git checkout -q plugins/p/scripts/only-in-common.sh; echo 'z=2' > tests/fake/fixtures/q/x-common.sh
 run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/q/x-common.sh is a fixture of q, not the shared part"
+
+t "1.28.0: the run ledger is loaded by an exact list of files, never by lib.sh, plan-lib.sh, plan-approve.sh or trap-write.sh"
+# The list is final (Tasks B-D add the sourcing lines): the pin says no file OUTSIDE it sources ledger-lib.sh.
+# A file in the list that does not source it yet passes. An unlisted file naming the library fails, comments aside.
+ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh ledger.sh "
+ledger_bad=""
+for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$ROOT"/plugins/*/hooks/*.sh; do
+  [ -f "$f" ] || continue
+  [ "${f##*/}" != ledger-lib.sh ] || continue
+  if grep -vE '^[[:space:]]*#' "$f" | grep -E '(^|[;&|[:space:]])(\.|source)[[:space:]].*ledger-lib\.sh' >/dev/null; then
+    case "$ledger_ok" in *" ${f##*/} "*) ok ;; *) ledger_bad="$ledger_bad ${f#"$ROOT"/}" ;; esac
+  fi
+done
+assert_eq "$ledger_bad" "" "files outside the allowlist that source ledger-lib.sh"
+for f in lib.sh plan-lib.sh plan-approve.sh trap-write.sh; do
+  g="$(find "$P" -name "$f" -type f)"
+  [ -n "$g" ] && ok || nok "$f exists"
+  assert_eq "$(grep -cE 'asdlc_ledger|ledger-lib' $g | tr -d ' ')" "0" "$f never mentions the ledger"
+done
+# An asdlc_ledger call never sits between a command and the line that reads its $?.
+adj_awk='!/^[[:space:]]*#/ && /(^|[;&|{[:space:]])asdlc_ledger[[:space:]]/ {prev = NR; next} prev == NR - 1 && !/^[[:space:]]*#/ && /\$\?/ {print FILENAME ":" NR} {prev = 0}'
+adj=""
+for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
+  [ "${f##*/}" != ledger-lib.sh ] || continue
+  hit="$(awk "$adj_awk" "$f")"
+  [ -z "$hit" ] || adj="$adj $hit"
+done
+assert_eq "$adj" "" "an asdlc_ledger line immediately before a line reading \$?"
+# The lines above each other, in a fixture: the awk finds the bad shape and passes the good one.
+bad_fx=$'cmd\nasdlc_ledger x a=1\nrc=$?\n'; good_fx=$'cmd\nrc=$?\nasdlc_ledger x a=1\nother\n'
+assert_eq "$(printf '%s' "$bad_fx" | awk "$adj_awk" | sed "s/.*:.*/hit/")" "hit" "the adjacency check finds the bad shape"
+assert_eq "$(printf '%s' "$good_fx" | awk "$adj_awk")" "" "the adjacency check passes the good shape"
+if_fx=$'cmd\nif asdlc_ledger_on; then asdlc_ledger x a=1; fi\nrc=$?\n'; if_good=$'cmd\nrc=$?\nif asdlc_ledger_on; then asdlc_ledger x a=1; fi\nother\n'
+assert_eq "$(printf '%s' "$if_fx" | awk "$adj_awk" | sed "s/.*:.*/hit/")" "hit" "the adjacency check finds the if-then call form"
+assert_eq "$(printf '%s' "$if_good" | awk "$adj_awk")" "" "the adjacency check passes the if-then call form placed after the read"
+assert_eq "$(printf '%s' $'x\nif asdlc_ledger_on; then\n  y\nfi\nrc=$?\n' | awk "$adj_awk")" "" "asdlc_ledger_on alone is not a call"
+
+t "1.28.0: ledger.sh reads the writer's event table (no second copy of the types or required keys), and its event list matches the table"
+tbl_evs="$(sed -n '/^asdlc_ledger__table()/,/^}/p' "$P/scripts/ledger-lib.sh" | grep -oE '^[[:space:]]+[a-z_]+\)' | tr -d ' \t)' | tr '\n' ' ')"
+sh_evs="$(sed -n 's/^  for ev in \(.*\); do$/\1/p' "$P/scripts/ledger.sh" | sed -n 1p | tr -s ' ' | sed 's/ *$//; s/$/ /')"
+[ -n "$tbl_evs" ] && assert_eq "$sh_evs" "$tbl_evs" "build_tables lists exactly the table's events" || nok "no events found in the table"
+assert_eq "$(grep -cE '^def (types|reqs): \{' "$P/scripts/ledger.sh" | tr -d ' ')" "0" "no literal types/reqs object in ledger.sh"
+assert_eq "$(grep -vE '^[[:space:]]*#' "$P/scripts/ledger.sh" | grep -c 'asdlc_ledger__' | tr -d ' ')" "1" "ledger.sh calls only the table among the private functions"
 
 finish

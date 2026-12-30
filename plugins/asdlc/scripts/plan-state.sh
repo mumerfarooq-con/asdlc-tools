@@ -167,6 +167,7 @@ _psd="${BASH_SOURCE[0]%/*}"; [ "$_psd" != "${BASH_SOURCE[0]}" ] || _psd=.   # di
 . "$_psd/plan-lib.sh"
 . "$_psd/worktree-lib.sh"
 . "$_psd/claim-lib.sh"     # sources session-lib.sh
+. "$_psd/ledger-lib.sh"    # the run ledger (1.28.0): asdlc_ledger never prints and always returns 0
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
 # Explicit, not ${1:?}: under bash 3.2 the EXIT trap in plan-lib.sh turns that failure into exit 0
@@ -266,6 +267,42 @@ case "$plan" in
      fi
      plan="./plans/$plan.plan.md" ;;
 esac
+
+# Ledger helpers (1.28.0). lg_id: the ticket header, else the plan's file name, in LG_ID. lg_counts: the stamped
+# plan's counts for plan_stamp, in LG_COUNTS (tasks, open questions, critic blocker, should-fix, note, other,
+# slices; the one section walk, WALK_AWK, and validate's severity rule). Both only run when the ledger is on.
+lg_id() { LG_ID="$(hdr_get "$plan" ticket 2>/dev/null || true)"; if [ -z "$LG_ID" ]; then plan_base; LG_ID="$PLAN_BASE"; fi; }
+lg_counts() {
+  LG_COUNTS="$(body_of "$plan" | approved_part | awk "$ISHINT_AWK$WALK_AWK"'
+    function norm(s) { gsub(/[*_`]/, "", s); return tolower(wtrim(s)) }
+    {
+      k = walk($0); line = W_LINE
+      if (k == "comment" || k == "heading" || k == "blank") next
+      sec = W_SEC
+      if (k == "thead") {
+        if (sec == "critic notes") { sevc = 0; hn = W_N; for (i = 2; i <= W_N; i++) if (index(tolower(wtrim(W_C[i])), "severity")) sevc = i }
+        next
+      }
+      if (k == "tsep" || k == "thint") next
+      if (k == "trow") {
+        if (sec == "pr slices") sl++
+        else if (sec == "critic notes") {
+          s = (hn && W_N != hn) ? "" : norm(W_C[sevc ? sevc : 3])
+          if (s ~ /^blocker([^a-z]|$)/) cb++
+          else if (s ~ /^should-fix([^a-z]|$)/) cs++
+          else if (s ~ /^note([^a-z]|$)/) cn++
+          else co++
+        }
+        next
+      }
+      if (k == "hint") next
+      if (sec == "changes" && tolower(line) ~ /^###[ \t]+task[ \t]+[0-9]+/) tk++
+      if (sec == "open questions" && line ~ /^[ \t]*[-*][ \t]+\[[ xX]\]/) oq++
+    }
+    END { print tk + 0, oq + 0, cb + 0, cs + 0, cn + 0, co + 0, sl + 0 }' 2>/dev/null || true)"
+  # shellcheck disable=SC2086
+  set -- $LG_COUNTS; LG_COUNTS="tasks=${1-} open_questions=${2-} critic_blocker=${3-} critic_should_fix=${4-} critic_note=${5-} critic_other=${6-} slices=${7-}"
+}
 
 # Every writer of the plan: refused while another session holds its claim live. Each one also calls
 # claim_guard_final (D8, claim-lib.sh) right before the mv that replaces the plan, with its temp file
@@ -438,6 +475,11 @@ case "$cmd" in
       cat "$btmp"; } > "$otmp"
     claim_guard_final   # D8: the claim afresh, right before the mv (exit 10 leaves the plan as it was)
     mv "$otmp" "$plan"
+    if asdlc_ledger_on; then
+      lg_id; lg_counts
+      # shellcheck disable=SC2086
+      asdlc_ledger plan_stamp "id=${LG_ID-}" "sha=${h:0:16}" $LG_COUNTS
+    fi
     echo "stamped $plan (pending, $STAMPED_PREFIX${h:0:12}…)"
     ;;
   check)
@@ -478,6 +520,7 @@ case "$cmd" in
       { [ "$field" = status ] && { [ "$val" = skip ] || [ "$val" = rejected ]; }; } \
         || die 2 "refusing: $plan is a stub, not a plan; only 'set status skip|rejected' parks it"
       otmp="$(plan_tmp)"; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"
       V="$val" NOW="$now" awk '
         NR==1 {inb=1; print; next}
         inb && /^-->[ \t]*$/ {if (!s) print "status: " ENVIRON["V"]; inb=0; print; next}
@@ -487,6 +530,7 @@ case "$cmd" in
         {print}' "$plan" > "$otmp"
       claim_guard_final
       mv "$otmp" "$plan"
+      if asdlc_ledger_on; then lg_id; asdlc_ledger plan_status "id=${LG_ID-}" "from=${lg_from-}" "to=${val-}"; fi
       echo "set status=$val on $plan (a stub, parked: no stub line, the stub body kept)"
       exit 0
     fi
@@ -504,7 +548,12 @@ case "$cmd" in
           [ "$STATE" = EXECUTING ] || { [ "$val" = failed ] && [ "$STATE" = EDITED ] && [ "$(hdr_get "$plan" status)" = executing ]; } || die 2 "refusing: '$val' only follows executing (this plan is $STATE)" ;;
       esac
     fi
+    lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"
     write_field "$field" "$val"
+    if [ "$field" = status ] && asdlc_ledger_on; then
+      lg_id; lg_sha=""; [ -z "${STORED_HASH-}" ] || lg_sha="${STORED_HASH:0:16}"
+      asdlc_ledger plan_status "id=${LG_ID-}" "from=${lg_from-}" "to=${val-}" "sha=${lg_sha-}"
+    fi
     echo "set $field=$val on $plan"
     ;;
   reset-executing)
@@ -521,6 +570,7 @@ case "$cmd" in
     fi
     rc=0; restore_approved EXECUTING "" || rc=$?
     [ "$rc" -eq 0 ] || die 11 "the approved part of the plan changed during the crashed run — re-stamp ('plan-state.sh stamp') and have a human re-approve"
+    if asdlc_ledger_on; then lg_id; asdlc_ledger plan_status "id=${LG_ID-}" "from=executing" "to=approved" "sha=${STORED_HASH:0:16}"; fi
     echo "reset $plan: executing -> approved"
     # A crashed run's dead claim goes with the reset (claim_guard set CL_STATE; a live one refused above).
     case "${CL_STATE:-none}" in
@@ -579,6 +629,7 @@ case "$cmd" in
       printf -- '- Task %s: %s %s — %s\n' "$lg_task" "$lg_role" "$lg_verd" "$lg_note"; } > "$otmp"
     claim_guard_final   # D8
     mv "$otmp" "$plan"
+    if asdlc_ledger_on; then lg_id; asdlc_ledger plan_log "id=${LG_ID-}" "task=${lg_task-}" "role=${lg_role-}" "verdict=${lg_verd-}"; fi
     echo "logged Task $lg_task: $lg_role $lg_verd"
     ;;
   report-id)

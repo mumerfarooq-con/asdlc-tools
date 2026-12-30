@@ -38,10 +38,18 @@ REASONS=" migration authz irreversible billing infra concurrency api-contract en
 usage() { echo "usage: review-report.sh must-read <report> [--diff <base> <head>]" >&2; exit 2; }
 command -v jq >/dev/null || { echo "review-report.sh: jq is required" >&2; exit 2; }
 . "$(dirname "$0")/../jira/scripts/lib.sh"   # asdlc_conf_defaults/_parse; review-lib.sh (asdlc_valid_hunk), worktree-lib.sh
+. "$(dirname "$0")/ledger-lib.sh"             # asdlc_ledger: one local run-ledger line per tier (never prints)
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
+
+# The ledger's id: the report's name without pr-review- and .md (empty for any other name: no event).
+ledger_id() {
+  local b="${report-}"; b="${b##*/}"
+  case "$b" in pr-review-?*.md) b="${b#pr-review-}"; printf '%s' "${b%.md}" ;; esac
+}
 
 # Fail closed: print the high-tier object with one warning and exit 3.
 fail() {
+  [ "${ASDLC_LEDGER_NESTED-}" = 1 ] || asdlc_ledger review_tier id="$(ledger_id)" tier=high rows=0 warnings=1 exit=3
   jq -nc --arg w "$1" '{tier: "high", reasons: [], rows: [], skim: null, warnings: [$w]}'
   exit 3
 }
@@ -229,6 +237,10 @@ reasons_json="$(printf '%s\n' $reasons | jq -R . | jq -sc 'map(select(. != ""))'
 rows_json="$(printf '%s' "$rows_tsv" | jq -Rnc '[inputs | select(. != "") | split("\t")
   | {n: (.[0] | tonumber), file: .[1], start: (.[2] | tonumber), end: (.[3] | tonumber), reason: .[4]}]')"
 warn_json="$(printf '%s' "$warnings" | jq -Rnc '[inputs | select(. != "")]')"
+if [ "${ASDLC_LEDGER_NESTED-}" != 1 ]; then
+  lrows="$(printf '%s' "$rows_tsv" | grep -c . || true)"; lwarn="$(printf '%s' "$warnings" | grep -c . || true)"
+  asdlc_ledger review_tier id="$(ledger_id)" tier="$tier" reasons="$(printf '%s' "${reasons# }" | tr ' ' ',')" rows="${lrows-}" skim="${skim-}" warnings="${lwarn-}" exit=0
+fi
 jq -nc --arg tier "$tier" --arg skim "$skim" --argjson reasons "$reasons_json" \
   --argjson rows "$rows_json" --argjson warnings "$warn_json" \
   '{tier: $tier, reasons: $reasons, rows: $rows, skim: (if $skim == "" then null else $skim end), warnings: $warnings}'

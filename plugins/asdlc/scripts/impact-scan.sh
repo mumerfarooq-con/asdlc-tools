@@ -28,6 +28,8 @@ ASDLC_CONF_OPTIONAL=1
 . "$HERE/jira/scripts/lib.sh"
 # shellcheck source=learn-lib.sh
 . "$HERE/scripts/learn-lib.sh"
+# shellcheck source=ledger-lib.sh
+. "$HERE/scripts/ledger-lib.sh"
 
 # Skipped only at the root being searched (a nested src/plans is real code). .ovo holds the ovo
 # plugin's reports. .worktrees holds the plan worktrees of parallel builds (run-state.sh start-branch):
@@ -113,6 +115,9 @@ while IFS= read -r p; do [ -n "$p" ] && core+=(--also "$p"); done < <(asdlc_spli
 [ "${ASDLC_IMPACT_NO_RG:-0}" != "1" ] || core+=(--no-rg)
 [ -z "${ASDLC_IMPACT_NOW:-}" ] || core+=(--now "$ASDLC_IMPACT_NOW")
 done_line="$("${core[@]}")" || exit $?
+# The run ledger (1.28.0): "pass <n>, <m> term(s) -> <out>" -> pass and terms; a line of another shape drops the event.
+lg_p="${done_line#pass }"; lg_p="${lg_p%%,*}"; lg_t="${done_line#*, }"; lg_t="${lg_t%% *}"
+asdlc_ledger impact_scan "id=${id-}" "pass=${lg_p-}" "terms=${lg_t-}"
 
 # The template copy, only after the scan succeeded.
 ttmp=""
