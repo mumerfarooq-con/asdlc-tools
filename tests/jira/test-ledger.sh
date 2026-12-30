@@ -147,8 +147,8 @@ hits="$( cd "$LR" && { find . | cat; grep -r "" .; } | grep -iE 'example|org|rep
 assert_eq "$hits" "" "names under the root: hex slug directories and event lines only"
 assert_eq "$(find "$LR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" "1" "both spellings share one slug directory"
 assert_eq "$(lines_of "$LR/$sa/ledger.jsonl")" "2" "both wrote the same file"
-perm="$(stat -f %Lp "$LR/$sa" 2>/dev/null || stat -c %a "$LR/$sa")"; assert_eq "$perm" "700" "the slug directory is private"
-perm="$(stat -f %Lp "$LR/$sa/ledger.jsonl" 2>/dev/null || stat -c %a "$LR/$sa/ledger.jsonl")"; assert_eq "$perm" "600" "the file is private"
+perm="$(ls -ld "$LR/$sa" | cut -c1-10)"; assert_eq "$perm" "drwx------" "the slug directory is private"   # ls, not stat: BSD and GNU stat differ
+perm="$(ls -l "$LR/$sa/ledger.jsonl" | cut -c1-10)"; assert_eq "$perm" "-rw-------" "the file is private"
 
 t "unsafe places give no event, no output and status 0: a symlinked root, <slug> or file; a read-only directory; a directory for the file; no HOME"
 check_none() {  # <what>: after an ev call, nothing on the streams, rc 0, and no line in $LF
