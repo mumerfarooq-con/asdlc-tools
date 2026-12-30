@@ -438,7 +438,11 @@ if [ "$TOOL" = addCommentToJiraIssue ]; then
   exit 0
 fi
 if [ "$TOOL" != getJiraIssue ]; then
-  receipt "asdlc captured the $TOOL response for $KEY ($PURPOSE)."
+  if [ "$PURPOSE" = transition ] && [ "$TOOL" = transitionJiraIssue ]; then
+    receipt "asdlc captured the $TOOL response for $KEY ($PURPOSE). Next: the move is made, never repeat it; run jira-transition.sh --verify-args $KEY, make the call it prints, then jira-transition.sh --verify-from-mcp $KEY <target>"
+  elif [ "$PURPOSE" = transition ]; then
+    receipt "asdlc captured the $TOOL response for $KEY ($PURPOSE). Next: once the status read is captured too, run jira-transition.sh --from-mcp $KEY <target>"
+  else receipt "asdlc captured the $TOOL response for $KEY ($PURPOSE)."; fi
   exit 0
 fi
 
@@ -469,6 +473,9 @@ if [ -n "$PK" ] && [ "$(rq '.calls | has("parent")')" = true ]; then
     '{tool: $t, args: {cloudId: $c, issueIdOrKey: $k, fields: $f, responseContentFormat: "markdown", updateHistory: false}}')"
 elif [ "$PURPOSE" = check ]; then NEXT="run jira-context.sh check plans/$KEY.plan.md"
 elif [ "$PURPOSE" = fetch ]; then NEXT="run jira-context.sh fetch $KEY --source mcp"
+elif [ "$PURPOSE" = transition ]; then
+  # The first status read and the read-back after the move look the same here: name both, and the rule.
+  NEXT="before the transition call (once the transitions read is captured too), run jira-transition.sh --from-mcp $KEY <target>; after it, run jira-transition.sh --verify-from-mcp $KEY <target>; never repeat the transition call"
 else NEXT="continue with the $PURPOSE step"; fi
 # Counts only: numbers and a validated key, never a word of the ticket.
 STATS="$(jq -r --arg pk "$PK" '.issues.nodes[0].fields as $f

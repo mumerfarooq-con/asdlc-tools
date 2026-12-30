@@ -269,4 +269,48 @@ mkdir -p docs; git mv app/old.py docs/old.md; git commit -qm "move into docs"
 run "$RR" must-read "$FX/high.md" --diff main feature
 assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "renamed out of code"
 
+t "--diff: every file and directory the header's exclusion sentence names is not a doc (a list entry the code lacks fails)"
+hdr="$(grep '^# A doc here is' "$RR")"; [ -n "$hdr" ] && ok || nok "the header sentence is missing"
+ex_files="$(printf '%s' "${hdr#*except }" | grep -oE '[A-Za-z][A-Za-z./_-]*\.md' || true)"
+ex_dirs="$(printf '%s' "${hdr#*anything under }" | sed 's/, docs\/.*//' | grep -oE '[.A-Za-z]+/' || true)"
+assert_eq "$(printf '%s\n' "$ex_files" | wc -l | tr -d ' ')" "6" "six named files"
+assert_eq "$(printf '%s\n' "$ex_dirs" | wc -l | tr -d ' ')" "13" "thirteen named directories"
+# doc_path itself, taken from the script, run in this shell: fast, and the CLI cases above cover the wiring.
+dp_src="$(sed -n '/^doc_path() {/,/^}/p' "$RR")"; [ -n "$dp_src" ] && ok || nok "doc_path is missing from review-report.sh"
+eval "$dp_src"
+conf_read=1; conf_failed=0; ACCESS_LC=docs/access-rules.md; TRAPS_LC=docs/known-traps.md; i=0
+pin_not_doc() {  # <path>: doc_path says it is not a doc
+  i=$((i + 1))
+  if doc_path "$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')"; then nok "$1 is a doc here, but the header excludes it"; else ok; fi
+}
+doc_path readme.md && doc_path sub/guide.rst && ok || nok "doc_path no longer takes a plain doc"
+for f in $ex_files; do
+  pin_not_doc "$f"
+  case "$f" in */*) ;; *) pin_not_doc "sub/$f" ;; esac
+done
+for d in $ex_dirs; do pin_not_doc "${d}x.md"; pin_not_doc "sub/${d}x.md"; done
+[ "$i" -eq 36 ] && ok || nok "expected 36 pinned paths, got $i"
+unset -f doc_path pin_not_doc
+
+t "--diff: a config at the head that cannot be read fails closed: no path counts as a doc, with a warning"
+sandbox; echo base > README.md; git add -A; git commit -qm base
+git checkout -qb feature; mkdir -p docs; echo x > docs/guide.md; git add -A; git commit -qm change
+run "$RR" must-read "$FX/high.md" --diff main feature
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "skim" "readable config: a docs-only change is skim"
+confsha="$(git rev-parse feature:.asdlc/jira.conf)"; realgit="$(command -v git)"
+mkdir "$TEST_TMP/stubbin"
+printf '#!/bin/sh\ncf=0; hit=0\nfor a in "$@"; do [ "$a" = cat-file ] && cf=1; [ "$a" = "%s" ] && hit=1; done\n[ "$cf$hit" = 11 ] && exit 128\nexec "%s" "$@"\n' "$confsha" "$realgit" > "$TEST_TMP/stubbin/git"
+chmod +x "$TEST_TMP/stubbin/git"
+oldpath="$PATH"; PATH="$TEST_TMP/stubbin:$PATH"
+run "$RR" must-read "$FX/high.md" --diff main feature
+PATH="$oldpath"
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "high" "an unreadable config: the docs-only downgrade does not happen"
+assert_contains "$OUT" "the config at the head could not be read: no path counts as a doc" "the warning"
+PATH="$TEST_TMP/stubbin:$PATH"
+run "$RR" must-read "$FX/skim-docs.md" --diff main feature
+PATH="$oldpath"
+assert_eq "$(printf '%s' "$OUT" | jq -r '.tier')" "normal" "an unreadable config: a skim claim is normal"
+assert_contains "$OUT" "the config at the head could not be read" "the warning with a skim claim"
+
 finish

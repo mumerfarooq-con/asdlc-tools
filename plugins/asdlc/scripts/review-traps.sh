@@ -7,11 +7,11 @@
 #   review-traps.sh <id> <base> <head-sha>
 #       No options: any word starting with '-' is refused (so --conf and --fixtures are). <id> is a review
 #       id: 1 to 64 bytes of ASCII letters, digits, '.', '_' and '-', the first a letter or digit (42,
-#       feat-x, PROJ-1), the same rule as review-brief.sh --id. Both refs must resolve to commits.
+#       feat-x, PROJ-1), the review id rule (asdlc_is_review_id, key-lib.sh). Both refs must resolve to commits.
 #
 # Where the traps file comes from: the merge base of <base> and <head-sha>, as the reviewers read the
 # access rules, so a change cannot remove a trap from its own review. The config is .asdlc/jira.conf at
-# the merge base when it is a regular file there (its first 64 KB, parsed, never sourced); only
+# the merge base when it is a regular file there (its first 64 KB, parsed, never sourced: asdlc_conf_values_at in lib.sh); only
 # KNOWN_TRAPS_PATH is used. No config there: the default docs/known-traps.md, and every line says so.
 # The path must pass learn_path_ok by its text and be a regular file at the merge base (a symbolic
 # link there is refused by the path rule); its first 1 MiB is read from git. The working tree's config
@@ -50,7 +50,6 @@ set -euo pipefail
 . "$ASDLC_SHARED_SCRIPTS/learn-lib.sh"
 asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main checkout (worktree-lib.sh)
 
-CONF_CAP=65536        # bytes of .asdlc/jira.conf read at the merge base
 TRAPS_CAP=1048576     # bytes of the traps file read at the merge base (the parsers' own limit)
 TERMS_BATCH=200       # terms per learn_match call (its terms file's cap)
 TERMS_MAX=1000        # names matched at most (5 batches)
@@ -67,9 +66,9 @@ done
 [ $# -eq 3 ] || die2 "$USAGE"
 ID="$1"
 
-# The review id rule (the same rule as review-brief.sh --id). Bytes, so LC_ALL=C; ^...$ never matches
+# The review id rule: asdlc_is_review_id (key-lib.sh), as review-brief.sh --id. Bytes, so LC_ALL=C; ^...$ never matches
 # across a newline in [[ =~ ]]. The id is echoed only when every byte is printable ASCII.
-id_ok() { local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; [[ ${1:-} =~ $re ]]; }
+id_ok() { asdlc_is_review_id "${1:-}"; }
 printable() { local LC_ALL=C re='^[[:print:]]*$'; [[ ${1:-} =~ $re ]]; }
 if ! id_ok "$ID"; then
   if printable "$ID"; then die2 "'$ID' is not a review id like 42 or feat-x"; fi
@@ -122,18 +121,14 @@ remove_old() { rm -f "$OUT"; }
 # The config at the merge base: only KNOWN_TRAPS_PATH, parsed in a subshell (asdlc_conf_parse sets
 # every allowed key it reads, and none of them may reach this script).
 NOCONF=""
-entry_at "$MB" .asdlc/jira.conf
-if regular; then
-  blob_to "$BLOB_SHA" "$CONF_CAP" "$WORK/conf" || fail1 "cannot read .asdlc/jira.conf at the merge base"
-  TPATH="$(
-    asdlc_conf_defaults
-    asdlc_conf_parse "$WORK/conf" 2>/dev/null || :
-    printf '%s' "$KNOWN_TRAPS_PATH"
-  )"
-else
-  TPATH="$DEFAULT_TRAPS"
-  NOCONF=" (no config at the merge base: default path $DEFAULT_TRAPS)"
-fi
+st=0
+TPATH="$(asdlc_conf_values_at "$MB" KNOWN_TRAPS_PATH)" || st=$?
+case "$st" in
+  0) ;;
+  1) TPATH="$DEFAULT_TRAPS"
+     NOCONF=" (no config at the merge base: default path $DEFAULT_TRAPS)" ;;
+  *) fail1 "cannot read .asdlc/jira.conf at the merge base" ;;
+esac
 
 # The path rule by its text only: walked from an empty directory, so no file of the working tree is looked at.
 mkdir "$WORK/root"

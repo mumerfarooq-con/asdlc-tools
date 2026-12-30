@@ -180,6 +180,9 @@ tok_bad "ghp" "tok ghp_$(printf 'a%.0s' $(seq 1 36))" "ghp_aaaa"
 tok_bad "github_pat" "tok github_pat_$(printf 'B%.0s' $(seq 1 30))" "github_pat_BBBB"
 tok_bad "slack" "tok xoxb-1234567890-abcdef" "xoxb-1234"
 tok_bad "atlassian" "tok ATATT$(printf 'c%.0s' $(seq 1 30))" "ATATTcccc"
+tok_bad "bitbucket" "tok ATBB$(printf 'd%.0s' $(seq 1 30))" "ATBBdddd"
+tok_bad "jwt" "tok eyJfakefake1.eyJfakefake2.fakesig" "eyJfakefake1"
+tok_bad "jwt with a newline-free tail" "Authorization: eyJnotreal123.eyJnotreal456.x" "eyJnotreal123"
 mkbrief PROJ-1 x; printf 'see commit 0123456789abcdef0123456789abcdef01234567\n' >> plans/PROJ-1/review-brief.md
 run "$RB" check PROJ-1; assert_eq "$CODE" "0" "a commit sha is not a secret"
 

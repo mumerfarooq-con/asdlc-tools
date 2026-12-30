@@ -208,6 +208,8 @@ hook "$(stdin_json "mcp__${SERVER}__getTransitionsForJiraIssue" PROJ-1 '[]' mark
 assert_eq "$(ncaps)" "1" "transitions captured"
 assert_eq "$(jq -r .role "$(caps)")" "getTransitionsForJiraIssue" "role"
 assert_contains "$(receipt_text)" "captured the getTransitionsForJiraIssue response for PROJ-1" "receipt"
+assert_contains "$(receipt_text)" "Next: once the status read is captured too, run jira-transition.sh --from-mcp PROJ-1 <target>" "the transitions read names --from-mcp"
+assert_not_contains "$(receipt_text)" "verify" "the transitions read comes before the move: no read-back yet"
 
 # ---- the PreToolUse guard -------------------------------------------------------------------
 guard_in() {  # <tool> <tool_input json>
@@ -310,6 +312,8 @@ open_req PROJ-1 transition
 hook "$(write_in transitionJiraIssue "" '{"cloudId":"example.atlassian.net","issueIdOrKey":"PROJ-1","transition":{"id":"21"}}')"
 assert_eq "$(ncaps)" "1" "captured"; assert_eq "$(jq -c '[.role, .response]' "$(caps)")" '["transitionJiraIssue",{}]' "empty answer"
 assert_contains "$(receipt_text)" "captured the transitionJiraIssue response" "receipt"
+assert_contains "$(receipt_text)" "Next: the move is made, never repeat it; run jira-transition.sh --verify-args PROJ-1, make the call it prints, then jira-transition.sh --verify-from-mcp PROJ-1 <target>" "the move's receipt names the read-back, never --from-mcp"
+assert_not_contains "$(receipt_text)" "--from-mcp PROJ-1" "no second --from-mcp after the move"
 rm -f "$(caps)"
 hook "$(write_in getTransitionsForJiraIssue '{"nope":1}')"
 expect_rejected "a transitions answer without a list" "not a list of transitions"
@@ -527,6 +531,7 @@ hook "$(stdin_json "$TOOL" PROJ-1 "$FIELDS" markdown "$STATUS_BODY")"
 expect_rejected "verify read, other fields" "fields or format"
 hook "$(stdin_json "$TOOL" PROJ-1 '["status"]' markdown "$STATUS_BODY")"
 assert_eq "$(ncaps)" "1" "the printed verify read is captured"; assert_eq "$(jq -r '[.role, .response.issues.nodes[0].fields.status.name] | join(" ")' "$(caps)")" "issue In Progress" "role and status"
+assert_contains "$(receipt_text)" "Next: before the transition call (once the transitions read is captured too), run jira-transition.sh --from-mcp PROJ-1 <target>; after it, run jira-transition.sh --verify-from-mcp PROJ-1 <target>; never repeat the transition call" "the status read's receipt names both steps and the rule"
 
 sandbox 'NOTIFY_ACCOUNT_IDS=acc-1'; run "$S/jira-notify.sh" --adf PROJ-1 "Ready." >/dev/null
 hook "$(write_in addCommentToJiraIssue '{"id":"5"}' '{"cloudId":"other-site.atlassian.net","issueIdOrKey":"PROJ-1"}')"

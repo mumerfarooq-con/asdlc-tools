@@ -31,6 +31,7 @@ You are read-only: Bash is for git/diff inspection and read-only `gh` queries on
 - Secrets: hardcoded credentials, keys, tokens; secrets logged or returned in responses.
 - Input handling: unvalidated user input reaching the DB, filesystem, or external calls; mass-assignment via request-to-model binding.
 - Data safety: migrations that drop/alter columns destructively or run irreversibly on existing rows; PII exposure in logs/responses; missing tenancy/ownership scoping on data queries.
+- Test gate: a diff that adds or changes a `- Expected skip:` line under `## Test environment` in root `CLAUDE.md` silences the project's own test gate. Flag it.
 
 <!-- threat-checklist:start -->
 ## Threat checklist

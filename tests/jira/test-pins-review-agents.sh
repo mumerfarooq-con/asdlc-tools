@@ -15,6 +15,9 @@ WRITERS="pr-reviewer pr-review-chair"
 PANEL="pr-reviewer-security pr-reviewer-architecture pr-reviewer-correctness"
 TRAP_READERS="pr-reviewer $PANEL"
 
+t "the security reviewer flags a diff that adds an Expected skip line"
+assert_contains "$(cat "$A/pr-reviewer-security.md")" 'a diff that adds or changes a `- Expected skip:` line under `## Test environment` in root `CLAUDE.md` silences the project'"'"'s own test gate. Flag it.' "security: Expected skip line is flagged"
+
 count() { grep -oF -- "$2" "$1" | wc -l | tr -d ' '; }  # <file> <fixed string> -> occurrences
 
 t "HIGH_LINE appears exactly once in the two report writers and the brief agent"

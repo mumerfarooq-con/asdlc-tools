@@ -103,4 +103,42 @@ draft_verdict '2s/caused by PROJ-3/caused by proj-3/'; assert_eq "$DV_RC" "1" "h
 assert_contains "$DV_OUT" "the heading cause is not a ticket key or unknown" "the causes key copy says so"
 draft_verdict '2s/caused by PROJ-3/caused by PROJ-3x/'; assert_eq "$DV_RC" "1" "heading cause key with a trailing letter: refused"
 
+t "the one review-id rule (ASDLC_REVIEW_ID_RE): the string, the check, both scripts, the literal's places, the guard"
+RLIT='[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+assert_eq "$ASDLC_REVIEW_ID_RE" "$RLIT" "the review id string"
+case "$ASDLC_REVIEW_ID_RE" in *'('*|*'|'*|*'\'*) nok "ASDLC_REVIEW_ID_RE holds a group, an alternation or a backslash" ;; *) ok ;; esac
+assert_eq "$(env ASDLC_REVIEW_ID_RE='.*' bash -c '. "$1"; printf %s "$ASDLC_REVIEW_ID_RE"; asdlc_is_review_id "a b" && printf Y' _ "$P/scripts/key-lib.sh")" "$RLIT" "the environment cannot change it"
+assert_eq "$(grep -rlF "$RLIT" "$P" | sed "s|^$P/||" | LC_ALL=C sort | tr '\n' ' ')" "commands/review-pr.md scripts/key-lib.sh " "files holding the review id literal"
+ID64="$(printf 'a%.0s' $(seq 1 64))"; ID65="${ID64}a"
+# sample|verdict (1 = a review id). Fixed.
+RSAMPLES=(42 feat-x PROJ-1 a.b_c-d "$ID64" "$ID65" .x -x _x "" $'42\n' $'x\n42' "Ä1" "a b" "a/b")
+RWANT=(1 1 1 1 1 0 0 0 0 0 0 0 0 0 0)
+sandbox; MAIN="$SB"; mkdir plans
+RB="$P/scripts/review-brief.sh"; RT="$P/scripts/review-traps.sh"
+for i in "${!RSAMPLES[@]}"; do
+  k="${RSAMPLES[$i]}"; w="${RWANT[$i]}"; lbl="$(printf '%q' "$k")"
+  assert_eq "$(verdict asdlc_is_review_id "$k")" "$w" "asdlc_is_review_id $lbl"
+  run "$BASH" "$RT" "$k" HEAD HEAD; tv=1; if [ "$CODE" = 2 ]; then case "$OUT$ERR" in *"not a review id"*|*"no options are taken"*) tv=0 ;; esac; fi
+  assert_eq "$tv" "$w" "review-traps.sh id check $lbl"
+  run "$BASH" "$RB" check --id "$k"; bv=1; if [ "$CODE" = 2 ]; then case "$OUT$ERR" in *"not a review id"*) bv=0 ;; esac; fi
+  assert_eq "$bv" "$w" "review-brief.sh check --id $lbl"
+done
+asdlc_is_review_id; assert_eq "$?" "1" "asdlc_is_review_id with no argument"
+# brief_first_id_ok, through the first line of a brief
+mkdir -p plans/feat-x; printf '[asdlc] Reviewer brief \xe2\x80\x94 feat-x at abc1234\nx\n' > plans/feat-x/review-brief.md
+run "$BASH" "$RB" check --id feat-x
+assert_not_contains "$OUT$ERR" "first line" "brief_first_id_ok accepts a good id in the first line"
+mkdir -p plans/bad; printf '[asdlc] Reviewer brief \xe2\x80\x94 .bad at abc1234\nx\n' > plans/bad/review-brief.md
+run "$BASH" "$RB" check --id bad
+assert_contains "$OUT$ERR" "first line" "brief_first_id_ok refuses a bad id in the first line"
+
+t "review-lib.sh: a second sourcing returns 0 and keeps what is defined (the guard keys on the last function)"
+for fn in asdlc_need_key asdlc_plain_walk asdlc_need_dir asdlc_pr_id_ok asdlc_pr_id_from_url asdlc_valid_hunk asdlc_read_plans_file asdlc_secret_count; do
+  declare -F "$fn" >/dev/null && ok || nok "lib.sh defines $fn"
+done
+asdlc_need_dir() { echo marker; }
+. "$P/jira/scripts/review-lib.sh"; assert_eq "$?" "0" "second sourcing returns 0"
+assert_eq "$(asdlc_need_dir)" "marker" "the second sourcing did not redefine asdlc_need_dir"
+assert_eq "$(grep -E '^asdlc_[a-z_]+\(\)' "$P/jira/scripts/review-lib.sh" | tail -n1 | cut -d'(' -f1)" "asdlc_secret_count" "asdlc_secret_count is the last function"
+
 finish

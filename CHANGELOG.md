@@ -4,6 +4,31 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.27.1] - 2026-12-30
+
+Small fixes from earlier reviews: one reader for the project config at a commit, one review-id rule, and safer write scripts.
+
+### Fixed
+
+- **A failed status read after a Jira move is exit 3, not 1.** Over REST, when the status cannot be read back after the transition call, or comes back empty, `jira-transition.sh` prints `NOT MOVED: status unreadable after the transition (the call was made; do not repeat it)` and exits 3. Before, it exited 1 with a generic HTTP error, which looked like the call had not been made.
+- **`bb-open-pr.sh --description-file` checks the text for secrets.** A description that looks like it holds a token is refused (exit 2) before any request, as the reviewer brief already was.
+- **The secret check knows two more shapes:** Bitbucket tokens (`ATBB…`) and JSON web tokens. It is a best-effort check, and its comment now says so.
+- **`review-report.sh must-read --diff` fails closed when it cannot read the config at the head.** It then counts no path as a doc and says `the config at the head could not be read: no path counts as a doc`. Before, it used the default paths, which could count a custom access-rules or known-traps file as a doc.
+- The PR description says `TEST PASS (no note)` for a passing task with no note, not an empty line.
+- Over MCP, each receipt of a transition names its next step: after the transitions read, `jira-transition.sh --from-mcp`; after the move, `--verify-args` and then `--verify-from-mcp`, never the move again; after a status read, which can come before or after the move, both, with the rule never to repeat the move.
+
+### Changed
+
+- **One reader for `.asdlc/jira.conf` at a commit.** `review-traps.sh` and `review-report.sh` now share `asdlc_conf_values_at` in `jira/scripts/lib.sh`: the file only when it is a regular file at that commit, its first 64 KB, parsed and never sourced. The output of both scripts is unchanged.
+- **One review-id rule.** `ASDLC_REVIEW_ID_RE` and `asdlc_is_review_id` in `scripts/key-lib.sh`; `review-traps.sh` and `review-brief.sh` use them, and a test compares `/asdlc:review-pr`'s copy with them.
+- The security reviewer flags a diff that adds or changes an `Expected skip:` line in root `CLAUDE.md`, because such a line silences the project's own test gate. `/asdlc:implement-prd`'s wrap-up prints each accepted skip's text, not only the count.
+- The tester counts a renamed or re-parametrized test as removed, and a "fewer tests run" note says it is a count only.
+- `/asdlc:jira-run` states the one-command rule for its pre-approved scripts, as `/asdlc:implement-prd` does. `/asdlc:merged` says what else its exit 2 can mean.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.27.0] - 2026-12-30
 
 A reviewer brief without Jira, one line for a high tier in every mode, and the known traps in every review.

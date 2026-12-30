@@ -39,12 +39,9 @@ MAX_HUNK_ROWS=5
 die2() { echo "review-brief: $*" >&2; exit 2; }
 # asdlc_need_key and asdlc_need_dir (review-lib.sh) report through die2.
 
-# The review id rule (the same rule as review-traps.sh and review-pr's brief step). Bytes, so LC_ALL=C;
+# The review id rule (asdlc_is_review_id, key-lib.sh; review-pr's brief step keeps the literal). Bytes, so LC_ALL=C there;
 # ^...$ never matches across a newline in [[ =~ ]].
-brief_id_ok() {
-  local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
-  [[ ${1:-} =~ $re ]]
-}
+brief_id_ok() { asdlc_is_review_id "${1:-}"; }
 # <id> -> exit 2 unless it is a review id. The id is echoed only when every byte is printable ASCII.
 need_id() {
   brief_id_ok "${1:-}" && return 0
@@ -121,9 +118,9 @@ brief_first_ok() {
   local LC_ALL=C re="^\[asdlc\] Reviewer brief — (${ASDLC_KEY_RE}) at ([0-9a-f]{7,40})\$"
   [[ $1 =~ $re ]]
 }
-# The same with a review id in group 1 (the review id rule of brief_id_ok).
+# The same with a review id in group 1 (ASDLC_REVIEW_ID_RE, in one group).
 brief_first_id_ok() {
-  local LC_ALL=C re="^\[asdlc\] Reviewer brief — ([A-Za-z0-9][A-Za-z0-9._-]{0,63}) at ([0-9a-f]{7,40})\$"
+  local LC_ALL=C re="^\[asdlc\] Reviewer brief — (${ASDLC_REVIEW_ID_RE}) at ([0-9a-f]{7,40})\$"
   [[ $1 =~ $re ]]
 }
 
