@@ -4,6 +4,22 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.27.2] - 2026-12-30
+
+The tester's prompt has one section per mode, and the config reader never parses a cut-off line.
+
+### Changed
+
+- **`prd-tester` has one section per mode.** The rules every mode uses (the test env file, what counts as a missing tool, accepted skips) come first, under *Shared rules*; then baseline mode, must-still-work mode and task mode. Baseline mode no longer points ahead to a rule defined inside the task steps. The wording of each rule is unchanged, and so is what the tester does.
+
+### Fixed
+
+- **A project config over 64 KB is read up to its last whole line.** `asdlc_conf_values_at` (used by `review-traps.sh` and `review-report.sh`) cuts the config at 64 KB as before, and now drops the line the cut ends in, so a cut value such as a half path is never used: that key gets its default.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.27.1] - 2026-12-30
 
 Small fixes from earlier reviews: one reader for the project config at a commit, one review-id rule, and safer write scripts.

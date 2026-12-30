@@ -11,7 +11,7 @@
 #
 # Where the traps file comes from: the merge base of <base> and <head-sha>, as the reviewers read the
 # access rules, so a change cannot remove a trap from its own review. The config is .asdlc/jira.conf at
-# the merge base when it is a regular file there (its first 64 KB, parsed, never sourced: asdlc_conf_values_at in lib.sh); only
+# the merge base when it is a regular file there (its first 64 KB, up to the last whole line, parsed, never sourced: asdlc_conf_values_at in lib.sh); only
 # KNOWN_TRAPS_PATH is used. No config there: the default docs/known-traps.md, and every line says so.
 # The path must pass learn_path_ok by its text and be a regular file at the merge base (a symbolic
 # link there is refused by the path rule); its first 1 MiB is read from git. The working tree's config
