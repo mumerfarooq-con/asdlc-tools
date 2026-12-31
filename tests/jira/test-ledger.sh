@@ -278,4 +278,92 @@ assert_eq "$(cat "$TEST_TMP/dr.out")" "path-ok" "asdlc_ledger_path names it"
 assert_eq "$(lines_of "$H2/.asdlc/$sa/ledger.jsonl")" "1" "the event is there"
 assert_eq "$(ledger_file "$A")" "$LR/$sa/ledger.jsonl" "with the override set, the override wins"
 
+t "asdlc_ledger_rotated: only the rotated names, oldest first by number, regular files only"
+reset_root; mkdir -p "$LR/$sa"
+for n in ledger.1000.5.jsonl ledger.200.5.jsonl ledger.200.40.jsonl ledger.200.7.jsonl ledger.9.1.jsonl; do : > "$LR/$sa/$n"; done
+for n in ledger.jsonl ledger.1.2.jsonl.bak ledger.x.2.jsonl ledger.1.jsonl ledger.1.2.3.jsonl old.ledger.1.2.jsonl; do : > "$LR/$sa/$n"; done
+mkdir "$LR/$sa/ledger.3.3.jsonl"; : > "$TEST_TMP/target"; ln -s "$TEST_TMP/target" "$LR/$sa/ledger.4.4.jsonl"
+assert_eq "$(asdlc_ledger_rotated "$LR/$sa" | tr '\n' ' ')" "ledger.9.1.jsonl ledger.200.5.jsonl ledger.200.7.jsonl ledger.200.40.jsonl ledger.1000.5.jsonl " "names only, numeric order, no dir or symlink"
+assert_eq "$(asdlc_ledger_rotated "$LR/nope" | wc -l | tr -d ' ')" "0" "a missing dir prints nothing"
+asdlc_ledger_rotated "$LR/nope"; assert_eq "$?" "0" "and returns 0"
+assert_eq "$(asdlc_ledger_rotated | wc -l | tr -d ' ')" "0" "no argument prints nothing (set -u safe)"
+
+t "prune: keeps exactly the newest 2 rotated files by number; never ledger.jsonl or a name that does not match"
+reset_root; mkdir -p "$LR/$sa"
+for n in ledger.100.5.jsonl ledger.200.5.jsonl ledger.1000.5.jsonl; do echo "$n" > "$LR/$sa/$n"; done
+for n in ledger.1.2.jsonl.bak ledger.x.2.jsonl notes.txt; do echo keep > "$LR/$sa/$n"; done
+fill > "$LR/$sa/ledger.jsonl"
+ev "$A" plan_log id=PROJ-1 task=1 role=tester verdict=pass
+assert_eq "$(asdlc_ledger_rotated "$LR/$sa" | grep -c .)" "2" "two rotated files remain"
+[ ! -e "$LR/$sa/ledger.100.5.jsonl" ] && [ ! -e "$LR/$sa/ledger.200.5.jsonl" ] && ok || nok "the two oldest are deleted"
+[ -f "$LR/$sa/ledger.1000.5.jsonl" ] && ok || nok "the 1000-epoch file is newer than 200 (numeric, not text, order) and stays"
+for n in ledger.1.2.jsonl.bak ledger.x.2.jsonl notes.txt ledger.jsonl; do [ -f "$LR/$sa/$n" ] && ok || nok "$n is never deleted"; done
+assert_eq "$(lines_of "$LR/$sa/ledger.jsonl")" "1" "the live file is the new one"
+# a symlink named like a rotated file is neither counted nor followed
+reset_root; mkdir -p "$LR/$sa"; echo precious > "$TEST_TMP/precious"
+ln -s "$TEST_TMP/precious" "$LR/$sa/ledger.5.5.jsonl"
+for n in ledger.100.5.jsonl ledger.200.5.jsonl; do echo "$n" > "$LR/$sa/$n"; done
+fill > "$LR/$sa/ledger.jsonl"
+ev "$A" plan_log id=PROJ-1 task=1 role=tester verdict=pass
+assert_eq "$(cat "$TEST_TMP/precious")" "precious" "a symlink's target is untouched"
+[ -L "$LR/$sa/ledger.5.5.jsonl" ] && ok || nok "the symlink itself is left alone"
+[ ! -e "$LR/$sa/ledger.100.5.jsonl" ] && [ -f "$LR/$sa/ledger.200.5.jsonl" ] && ok || nok "only the oldest regular rotated file went"
+
+t "asdlc_ledger_state: why the location is unusable"
+st() { ( cd "$1"; shift; "$@"; echo "rc=$?" ) 2>&1; }
+reset_root
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "ok rc=0 " "a missing root is ok (nothing is created)"
+[ ! -e "$LR" ] && ok || nok "state creates nothing"
+assert_eq "$(ASDLC_LEDGER=0 st "$A" asdlc_ledger_state | tr '\n' ' ')" "off rc=1 " "off"
+assert_eq "$(ASDLC_LEDGER_HOME="" HOME="" st "$A" asdlc_ledger_state | tr '\n' ' ')" "no-home rc=1 " "no home"
+assert_eq "$(ASDLC_LEDGER_HOME=relative/x st "$A" asdlc_ledger_state | tr '\n' ' ')" "no-home rc=1 " "a relative override"
+assert_eq "$(st "$NG" asdlc_ledger_state | tr '\n' ' ')" "no-repo rc=1 " "not a repository"
+mkdir -p "$LR/$sa"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "ok rc=0 " "an existing slug directory"
+rm -rf "$LR"; mkdir -p "$TEST_TMP/realroot"; ln -s "$TEST_TMP/realroot" "$LR"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "symlink rc=1 " "root is a symlink"
+rm -f "$LR"; mkdir -p "$LR"; ln -s "$TEST_TMP/realroot" "$LR/$sa"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "symlink rc=1 " "slug is a symlink"
+rm -rf "$LR"; mkdir -p "$LR"; : > "$LR/$sa"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "not-dir rc=1 " "slug is a file"
+rm -rf "$LR"; : > "$LR"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "not-dir rc=1 " "root is a file"
+rm -f "$LR"; mkdir -p "$LR/$sa/ledger.jsonl"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "not-file rc=1 " "the live file is a directory"
+rm -rf "$LR"; mkdir -p "$LR/$sa"; : > "$TEST_TMP/lt"; ln -s "$TEST_TMP/lt" "$LR/$sa/ledger.jsonl"
+assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "symlink rc=1 " "the live file is a symlink"
+rm -rf "$LR"; mkdir -p "$LR/$sa"; chmod 500 "$LR/$sa"
+if [ -w "$LR/$sa" ]; then echo "  SKIP not-writable (running as a user the mode does not bind)"; else
+  assert_eq "$(st "$A" asdlc_ledger_state | tr '\n' ' ')" "not-writable rc=1 " "slug directory is read-only"
+fi
+chmod 700 "$LR/$sa"
+
+t "the owner check (through the overridable asdlc_ledger__owned seam: a directory owned by someone else cannot be built in a test)"
+reset_root; mkdir -p "$LR/$sa"
+run bash -c 'cd "$1"; . "$2"; asdlc_ledger__owned() { return 1; }; asdlc_ledger_state; echo "rc=$?"' _ "$A" "$LIB"
+assert_eq "$OUT" "not-owned"$'\n'"rc=1" "state reports not-owned"
+run bash -c 'cd "$1"; . "$2"; asdlc_ledger__owned() { return 1; }; asdlc_ledger plan_log id=PROJ-1 task=1 role=tester verdict=pass; echo "rc=$?"' _ "$A" "$LIB"
+assert_eq "$OUT" "rc=0" "a refused write is silent and status 0"
+assert_eq "$(lines_of "$LR/$sa/ledger.jsonl")" "0" "no event in a slug directory that is not ours"
+reset_root; mkdir -p "$LR"
+run bash -c 'cd "$1"; . "$2"; R="$3"; asdlc_ledger__owned() { [ "$1" != "$R" ]; }; asdlc_ledger plan_log id=PROJ-1 task=1 role=tester verdict=pass; asdlc_ledger_state' _ "$A" "$LIB" "$LR"
+assert_eq "$OUT" "not-owned" "a root that is not ours is refused too"
+[ ! -e "$LR/$sa" ] && ok || nok "and no slug directory is created under it"
+reset_root
+ev "$A" plan_log id=PROJ-1 task=1 role=tester verdict=pass
+assert_eq "$(lines_of "$LR/$sa/ledger.jsonl")" "1" "the real test on our own directories passes"
+
+t "stdin: a caller with data on stdin still reads all of it after a ledger call"
+reset_root
+run bash -c 'cd "$1"; . "$2"; asdlc_ledger plan_log id=PROJ-1 task=1 role=tester verdict=pass; asdlc_ledger bogus_event x=1; cat' _ "$A" "$LIB" <<'EOF2'
+line one
+line two
+EOF2
+assert_eq "$OUT" "line one"$'\n'"line two" "both lines are still there"
+run bash -c 'cd "$1"; . "$2"; read -r a; asdlc_ledger plan_log id=PROJ-1 task=2 role=tester verdict=pass; read -r b; echo "$a|$b"' _ "$A" "$LIB" <<'EOF2'
+first
+second
+EOF2
+assert_eq "$OUT" "first|second" "a read before and after the call sees consecutive lines"
+
 finish

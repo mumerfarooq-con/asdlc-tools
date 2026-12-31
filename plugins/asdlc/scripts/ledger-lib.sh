@@ -12,9 +12,16 @@
 #   asdlc_ledger_slug                  prints the 16-hex repository slug; status 1 outside a git work tree
 #   asdlc_ledger_on                    status 0 when ASDLC_LEDGER is unset, empty or exactly 1; any other value is off
 #   asdlc_ledger_id <id>               prints the id as the writer stores it (a ticket key as is, else p-<12 hex>); status 1 if refused
+#   asdlc_ledger_rotated <dir>         prints the rotated file NAMES (ledger.<epoch>.<pid>.jsonl, nothing else) in <dir>, oldest
+#                                      first (epoch, then pid, numerically), one per line; regular non-symlink files only; status 0
+#                                      (prints nothing for an empty or missing dir). The one place the rotated-name rule lives.
+#   asdlc_ledger_state                 prints one word and returns 0 only for "ok": off, no-home, no-repo, symlink, not-dir,
+#                                      not-owned, not-writable, not-file (the live file is not a regular file), else ok. Creates
+#                                      nothing: a root or <slug> directory that does not exist yet is "ok". For ledger.sh check.
 #
-# Inert by construction: asdlc_ledger runs its whole body in a subshell with all three streams closed. The subshell sets
-# its own `set -euo pipefail`, drops the caller's EXIT trap, so a caller's cleanup never runs from here. Arguments are
+# Inert by construction: asdlc_ledger runs its whole body in a subshell with all three streams closed. The subshell drops
+# the caller's EXIT trap, so a caller's cleanup never runs from here. Do not rely on `set -e` in there: the call is
+# followed by `|| true`, so bash ignores errexit inside it; every step guards itself with `|| return 0` or a test. Arguments are
 # expanded in the CALLER, so a call must pass `${var-}` for anything not certainly set (an empty value is left out).
 # Never put a call between a command and the line that reads its $?. Values are enumerated words, integers, ticket keys
 # and hashes only: a value that fails its key's rule drops the whole event (no partial line).
@@ -23,8 +30,8 @@
 # of sha256("asdlc-ledger-repo-v1\n" + source), source = the origin URL with scheme and userinfo dropped, host
 # lower-cased and a trailing "/" and ".git" dropped (scp form host:path becomes host/path; a local path or file:// URL
 # as is), else the first root commit, else the absolute git common dir. The slug moves when a remote is added later or
-# an unborn repo gets its first commit. The root, <slug> and the file must not be symlinks, and the file must be a
-# regular file or absent. Over 5 MiB the file is renamed to ledger.<epoch>.<pid>.jsonl and the newest 2 of those are kept.
+# an unborn repo gets its first commit. The root, <slug> and the file must not be symlinks, the root and <slug> must be
+# directories owned by the user (an existing one owned by someone else is refused), and the file must be a regular file or absent. Over 5 MiB the file is renamed to ledger.<epoch>.<pid>.jsonl and the newest 2 of those are kept.
 #
 # Exit codes: it never exits on its own; every function returns a status (asdlc_ledger always 0).
 if declare -F asdlc_ledger >/dev/null 2>&1; then return 0; fi
@@ -47,6 +54,8 @@ asdlc_ledger__table() {
     plan_stamp)   printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'sha:sha' 'tasks:int' 'open_questions:int' 'critic_blocker:int' \
                     'critic_should_fix:int' 'critic_note:int' 'critic_other:int' 'slices:int' ;;
     plan_status)  printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'from:enum' 'to:enum!' 'sha:sha' ;;
+    approval_edit) printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'sha:sha' 'stamp:sha' 'sections:int' 'lines:int' 'l_what_else:int' \
+                    'l_must_still_work:int' 'l_changes:int' 'l_tests:int' 'l_risk:int' 'l_other:int' 'answered:int' 'accepted:int' ;;
     plan_log)     printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'task:int!' 'role:enum!' 'verdict:enum!' ;;
     ticket_check) printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'result:enum!' 'source:enum' ;;
     review_mode)  printf -v ASDLC_LEDGER__T '%s ' 'id:id' 'mode:enum!' 'capped:int' 'files:int' 'lines:int' ;;
@@ -188,7 +197,71 @@ asdlc_ledger__plugin() {
   ASDLC_LEDGER__P="$v"
 }
 
-# The body of asdlc_ledger; runs only inside its subshell (set -euo pipefail, LC_ALL=C, umask 077 are set there).
+# Is <path> owned by the user? A function so a test can override it (a file made by another user cannot be built in a test).
+asdlc_ledger__owned() { [ -O "${1-}" ]; }
+
+# <root> <slug>: sets ASDLC_LEDGER__S to ok or why the location is unusable (see asdlc_ledger_state); status 0 only for ok.
+# Looks only; a root or <slug> directory that is absent is fine (the writer creates it).
+asdlc_ledger__loc() {
+  local root="${1-}" dir="${1-}/${2-}" file="${1-}/${2-}/ledger.jsonl"
+  ASDLC_LEDGER__S=symlink
+  [ ! -L "$root" ] || return 1
+  if [ -e "$root" ]; then
+    ASDLC_LEDGER__S=not-dir; [ -d "$root" ] || return 1
+    ASDLC_LEDGER__S=not-owned; asdlc_ledger__owned "$root" || return 1
+  fi
+  ASDLC_LEDGER__S=symlink
+  [ ! -L "$dir" ] || return 1
+  if [ -e "$dir" ]; then
+    ASDLC_LEDGER__S=not-dir; [ -d "$dir" ] || return 1
+    ASDLC_LEDGER__S=not-owned; asdlc_ledger__owned "$dir" || return 1
+    ASDLC_LEDGER__S=not-writable; [ -w "$dir" ] || return 1
+  fi
+  ASDLC_LEDGER__S=symlink
+  [ ! -L "$file" ] || return 1
+  ASDLC_LEDGER__S=not-file
+  [ ! -e "$file" ] || [ -f "$file" ] || return 1
+  ASDLC_LEDGER__S=ok
+}
+
+asdlc_ledger_state() {
+  local LC_ALL=C slug
+  if ! asdlc_ledger_on; then echo off; return 1; fi
+  if ! asdlc_ledger_root; then echo no-home; return 1; fi
+  slug="$(asdlc_ledger_slug)" || { echo no-repo; return 1; }
+  asdlc_ledger__loc "$ASDLC_LEDGER__R" "$slug" || { printf '%s\n' "$ASDLC_LEDGER__S"; return 1; }
+  echo ok
+}
+
+# <dir>: the rotated ledger file names in it, oldest first (see the header).
+asdlc_ledger_rotated() {
+  local LC_ALL=C d="${1-}" f n i j t k=() e1 p1 e2 p2 re='^ledger\.([0-9]+)\.([0-9]+)\.jsonl$'
+  [ -n "$d" ] && [ -d "$d" ] || return 0
+  for f in "$d"/ledger.[0-9]*.jsonl; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    n="${f##*/}"
+    [[ $n =~ $re ]] || continue
+    k+=("$n")
+  done
+  # Insertion sort by (epoch, pid) as numbers: the list is at most a few names, and a glob sorts as text.
+  i=1
+  while [ "$i" -lt "${#k[@]}" ]; do
+    t="${k[i]}"; j=$((i - 1))
+    [[ $t =~ $re ]]; e1=$((10#${BASH_REMATCH[1]})); p1=$((10#${BASH_REMATCH[2]}))
+    while [ "$j" -ge 0 ]; do
+      [[ ${k[j]} =~ $re ]]; e2=$((10#${BASH_REMATCH[1]})); p2=$((10#${BASH_REMATCH[2]}))
+      if [ "$e2" -gt "$e1" ] || { [ "$e2" -eq "$e1" ] && [ "$p2" -gt "$p1" ]; }; then
+        k[j+1]="${k[j]}"; j=$((j - 1))
+      else break; fi
+    done
+    k[j+1]="$t"; i=$((i + 1))
+  done
+  for n in ${k[@]+"${k[@]}"}; do printf '%s\n' "$n"; done
+  return 0
+}
+
+# The body of asdlc_ledger; runs only inside its subshell (LC_ALL=C and umask 077 are set there). It does not depend on
+# errexit: every step that can fail guards itself.
 asdlc_ledger__emit() {
   local ev="${1-}" spec k rule req a val key found n line="" root slug dir file size gen keep f
   local keys=() arg
@@ -223,11 +296,10 @@ asdlc_ledger__emit() {
   asdlc_ledger_root || return 0; root="$ASDLC_LEDGER__R"
   slug="$(asdlc_ledger_slug)" || return 0
   dir="$root/$slug"; file="$dir/ledger.jsonl"
-  [ ! -L "$root" ] || return 0
-  mkdir -p "$dir"
-  [ ! -L "$root" ] && [ ! -L "$dir" ] && [ -d "$dir" ] && [ -w "$dir" ] || return 0
-  [ ! -L "$file" ] || return 0
-  [ ! -e "$file" ] || [ -f "$file" ] || return 0
+  asdlc_ledger__loc "$root" "$slug" || return 0
+  mkdir -p "$dir" || return 0
+  asdlc_ledger__loc "$root" "$slug" || return 0
+  [ -d "$dir" ] && [ -w "$dir" ] || return 0
   asdlc_ledger__plugin
   line="{\"v\":1,\"at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"ev\":\"$ev\",\"plugin\":\"$ASDLC_LEDGER__P\"$line}"
   if [ -f "$file" ]; then
@@ -238,10 +310,9 @@ asdlc_ledger__emit() {
       gen="$(sh -c 'echo $PPID')" || gen=$RANDOM
       mv "$file" "$dir/ledger.$(date +%s).$gen.jsonl" 2>/dev/null || true
       keep=()
-      for f in "$dir"/ledger.[0-9]*.jsonl; do
-        [ -e "$f" ] || continue
-        [[ ${f##*/} =~ ^ledger\.[0-9]+\.[0-9]+\.jsonl$ ]] && keep+=("$f")
-      done
+      while IFS= read -r f; do
+        [ -n "$f" ] && keep+=("$dir/$f")
+      done < <(asdlc_ledger_rotated "$dir")
       if [ "${#keep[@]}" -gt 2 ]; then
         n=$(( ${#keep[@]} - 2 ))
         for f in "${keep[@]}"; do

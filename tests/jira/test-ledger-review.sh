@@ -171,6 +171,19 @@ assert_eq "${G1%%|*}" "3" "missing report"
 assert_eq "$(evs)" '{"v":1,"ev":"review_tier","id":"PROJ-1","tier":"high","rows":0,"warnings":1,"exit":3}' "missing report event"
 assert_not_contains "$(ledger_text)" "report not found" "no warning text"
 
+t "review_tier: with the ledger off the pre-work does no work (no grep -c, no tr)"
+PW="$TEST_TMP/prework"; mkdir -p "$PW"
+for c in grep tr; do printf '#!/bin/sh\necho "$*" >> "%s/%s.log"\nexec %s "$@"\n' "$PW" "$c" "$(command -v $c)" > "$PW/$c"; chmod +x "$PW/$c"; done
+t_box; rm -f "$PW"/*.log; run env ASDLC_LEDGER=0 PATH="$PW:$PATH" "$RP" must-read plans/pr-review-PROJ-1.md
+assert_eq "${CODE}" "0" "exit (off)"
+assert_eq "$(cat "$PW/tr.log" 2>/dev/null | grep -c '^ ,$' || true)" "0" "off: no tr of the reasons"
+assert_eq "$(grep -c '^-c \.$' "$PW/grep.log" 2>/dev/null || true)" "0" "off: no grep -c ."
+t_box; rm -f "$PW"/*.log; run env ASDLC_LEDGER=1 PATH="$PW:$PATH" "$RP" must-read plans/pr-review-PROJ-1.md
+assert_eq "$(grep -c '^-c \.$' "$PW/grep.log" 2>/dev/null || true)" "2" "on: the two counts run (so the probe sees them)"
+t_bad; rm -f "$PW"/*.log; run env ASDLC_LEDGER=0 PATH="$PW:$PATH" "$RP" must-read plans/pr-review-PROJ-1.md
+assert_eq "$CODE" "3" "fail-closed exit (off)"
+assert_eq "$(grep -c '^-c \.$' "$PW/grep.log" 2>/dev/null || true)" "0" "off: still no counts on the fail path"
+
 t "review_tier: ASDLC_LEDGER_NESTED=1 writes nothing, on success and on failure; a usage error writes nothing"
 t_box; rm -rf "$LR"; run env ASDLC_LEDGER_NESTED=1 "$RP" must-read plans/pr-review-PROJ-1.md
 assert_eq "$CODE" "0" "success exit"; assert_eq "$(nlines)" "0" "nested success"

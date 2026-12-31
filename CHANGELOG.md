@@ -4,6 +4,26 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.29.0] - 2026-12-31
+
+The run ledger now shows which plan sections people fix before they approve.
+
+### Added
+
+- **Approval edits in the run ledger.** While the ledger is on, `stamp` keeps a copy of the stamped plan's approved part in `plans/<ID>/.stamped.md` (next to `.approved.md`; keep `plans/` git-ignored). When the plan starts executing, the ledger records how many lines the person changed in each required section (What else uses this, Must still work, Changes, Tests, Risk, other) before approving: counts only, whitespace and blank-line changes ignored. Answering open questions and `human accepted:` notes are counted apart, because approval requires them. With the ledger off, no copy is written, and a stamp removes an older one.
+- **`ledger.sh digest` reports approval edits:** plans approved with and without planner edits, median sections and lines changed (over the edited plans only), changed lines per section and plans touching each, and the forced answers, per plan and overall.
+
+### Changed
+
+- `ledger.sh digest --since` pairs each phase over all events first, then keeps the samples that end on or after the day, so a phase that crosses the day is no longer lost.
+- `ledger.sh` skips a ledger file over 20 MiB with a note, and `check` reports a ledger directory you do not own. The writer refuses such a directory, too. `ASDLC_LEDGER_HOME` should be a private directory.
+- `ledger.sh check` reports a rotated ledger file that is a symlink, not a regular file or not readable; `digest` skips an unreadable file with a note and says so when it skipped everything.
+- With the ledger off, `review-report.sh` and `plan-state.sh` do no ledger work at all.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.28.0] - 2026-12-30
 
 A local run ledger: where the time goes, with no ticket text.

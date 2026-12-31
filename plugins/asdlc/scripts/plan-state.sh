@@ -304,6 +304,118 @@ lg_counts() {
   set -- $LG_COUNTS; LG_COUNTS="tasks=${1-} open_questions=${2-} critic_blocker=${3-} critic_should_fix=${4-} critic_note=${5-} critic_other=${6-} slices=${7-}"
 }
 
+# approval_edit helpers (1.29.0). The stamped copy: plans/<ID>/.stamped.md, the approved part as stamp wrote it, kept only while
+# the ledger is on. lg_stamped (after stamp's mv) writes it and never fails the stamp; lg_edit (after set status executing) compares
+# it with the approved part now and sets LG_EDIT (key=value words) and LG_STAMP, or leaves LG_EDIT empty (no event). Both are
+# called as `fn 2>/dev/null </dev/null || true`; every step guards itself.
+lg_unstamp() {   # ledger off: a stale copy must not survive a re-stamp
+  local d f
+  case "$plan" in *.plan.md) ;; *) return 0 ;; esac
+  d="${plan%.plan.md}"; f="$d/.stamped.md"
+  { [ ! -L "$d" ] && [ -d "$d" ] && [ ! -L "$f" ] && [ -f "$f" ]; } || return 0
+  rm -f "$f" || return 0
+}
+lg_stamped() {
+  local d f
+  case "$plan" in *.plan.md) ;; *) return 0 ;; esac
+  d="${plan%.plan.md}"; f="$d/.stamped.md"
+  [ ! -L "$d" ] || return 0
+  if [ ! -e "$d" ]; then mkdir "$d" || return 0; fi
+  { [ -d "$d" ] && [ ! -L "$d" ]; } || return 0
+  [ ! -L "$f" ] || return 0
+  [ ! -e "$f" ] || [ -f "$f" ] || return 0
+  rm -f "$f" || return 0
+  otmp=""; otmp="$(plan_tmp)" || { otmp=""; return 0; }
+  approved_part < "$btmp" > "$otmp" || return 0
+  mv -f "$otmp" "$f" || return 0
+  otmp=""
+}
+# Mode t: the approved part as tagged, normalised lines "<category>\001<section>#<n>\001<line>" (comments dropped; trailing blanks
+# stripped; per section leading and trailing blank lines dropped and inner runs collapsed;
+# the heading line is part of the stream, so an added or removed section shows). A fence is not special: sections are walked as
+# WALK_AWK walks them for validate and lg_counts. Mode f: one line per open-question bullet (Q0 open, Q1 checked) and per
+# well-formed critic row (C0, C1 once its response cell holds "human accepted:"), then \001 and the item's identity: a bullet's
+# text without the checkbox and without any "->" answer, a row's cells without the response column, whitespace normalised.
+LG_EDIT_AWK='
+function norm(s) { gsub(/[*_`]/, "", s); return tolower(wtrim(s)) }
+function cat_of(n) {
+  if (n == "open questions" || n == "critic notes") return "x"
+  if (n == "what else uses this") return "what"
+  if (n == "must still work") return "must"
+  if (n == "changes") return "changes"
+  if (n == "tests") return "tests"
+  if (n == "risk") return "risk"
+  return "other"
+}
+function emit(c, k, s) { print c "\001" k "\001" s }
+function ident(s) { gsub(/[\001-\037]/, " ", s); gsub(/[ \t\r]+/, " ", s); return wtrim(s) }
+BEGIN { cat = "other"; key = "preamble#1"; sec = "" }
+{
+  raw = $0
+  k = walk($0)
+  if (k == "comment") next
+  if (mode == "t") {
+    if (k == "heading") {
+      name = W_SEC; gsub(/[\001-\037]/, " ", name)
+      occ[name]++; key = name "#" occ[name]; cat = cat_of(name); c = 0; pend = 0
+      s = raw; gsub(/[ \t\r]+$/, "", s); emit(cat, key, s); next
+    }
+    s = raw; gsub(/[ \t\r]+$/, "", s)
+    if (s == "") { if (c > 0) pend = 1; next }
+    if (pend) emit(cat, key, "")
+    pend = 0; c++; emit(cat, key, s)
+    next
+  }
+  if (k == "heading") { sec = W_SEC; next }
+  if (k == "thead") {
+    if (sec == "critic notes") { hn = W_N; respc = 0; for (i = 2; i <= W_N; i++) if (index(tolower(wtrim(W_C[i])), "response")) respc = i }
+    next
+  }
+  if (k == "trow" && sec == "critic notes") {
+    if (hn && W_N != hn) next
+    rc = respc ? respc : 6; id = ""
+    for (i = 1; i <= W_N; i++) if (i != rc) id = id "|" W_C[i]
+    print ((index(norm(W_C[rc]), "human accepted:") > 0) ? "C1" : "C0") "\001" ident(id)
+    next
+  }
+  if (k == "text" && sec == "open questions" && raw ~ /^[ \t]*[-*][ \t]+\[[ xX]\]/) {
+    q = raw; sub(/^[ \t]*[-*][ \t]+\[[ xX]\]/, "", q); if (i = index(q, "->")) q = substr(q, 1, i - 1)
+    print ((raw ~ /^[ \t]*[-*][ \t]+\[[xX]\]/) ? "Q1" : "Q0") "\001" ident(q)
+  }
+}'
+lg_edit() {
+  local d f ta tb fa fb dd lines
+  LG_EDIT=""; LG_STAMP=""
+  case "$plan" in *.plan.md) ;; *) return 0 ;; esac
+  d="${plan%.plan.md}"; f="$d/.stamped.md"
+  { [ ! -L "$d" ] && [ -d "$d" ] && [ ! -L "$f" ] && [ -f "$f" ] && [ -r "$f" ]; } || return 0
+  LG_STAMP="$(stamp_hash_body < "$f")" || { LG_STAMP=""; return 0; }
+  LG_STAMP="${LG_STAMP:0:16}"
+  ta="$(LC_ALL=C awk -v mode=t "$ISHINT_AWK$WALK_AWK$LG_EDIT_AWK" "$f")" || return 0
+  tb="$(body_of "$plan" | approved_part | LC_ALL=C awk -v mode=t "$ISHINT_AWK$WALK_AWK$LG_EDIT_AWK")" || return 0
+  fa="$(LC_ALL=C awk -v mode=f "$ISHINT_AWK$WALK_AWK$LG_EDIT_AWK" "$f")" || return 0
+  fb="$(body_of "$plan" | approved_part | LC_ALL=C awk -v mode=f "$ISHINT_AWK$WALK_AWK$LG_EDIT_AWK")" || return 0
+  dd="$(LC_ALL=C diff <(printf '%s\n' "$ta") <(printf '%s\n' "$tb"); echo "rc:$?")" || return 0
+  case "$dd" in *$'\n'rc:[01]|rc:[01]) ;; *) return 0 ;; esac
+  lines="$(printf '%s\n' "$dd" | LC_ALL=C awk '
+    /^[<>] / {
+      r = substr($0, 3); i = index(r, "\001"); if (i == 0) next
+      c = substr(r, 1, i - 1); r = substr(r, i + 1); j = index(r, "\001"); if (j == 0) next
+      if (c == "x") next
+      n++; lc[c]++
+      if (!(substr(r, 1, j - 1) in seen)) { seen[substr(r, 1, j - 1)] = 1; ns++ }
+    }
+    END { print "sections=" ns + 0, "lines=" n + 0, "l_what_else=" lc["what"] + 0, "l_must_still_work=" lc["must"] + 0, "l_changes=" lc["changes"] + 0, "l_tests=" lc["tests"] + 0, "l_risk=" lc["risk"] + 0, "l_other=" lc["other"] + 0 }')" || return 0
+  # Pair by identity (kind + text, then the occurrence number of equal text): an item counts when it is in both and gained its mark.
+  fa="${fa//$'\n'/$'\002'}"; fb="${fb//$'\n'/$'\002'}"
+  LG_EDIT="$lines $(LC_ALL=C awk -v a="$fa" -v b="$fb" 'BEGIN {
+    na = split(a, A, "\002"); nb = split(b, B, "\002")
+    for (i = 1; i <= na; i++) { if (A[i] == "") continue; t = substr(A[i], 1, 1); k = t substr(A[i], 3); sa[k, ++ca[k]] = substr(A[i], 2, 1) }
+    for (i = 1; i <= nb; i++) { if (B[i] == "") continue; t = substr(B[i], 1, 1); k = t substr(B[i], 3); n = ++cb[k]
+      if (n <= ca[k] && substr(B[i], 2, 1) == 1 && sa[k, n] == 0) got[t]++ }
+    print "answered=" got["Q"] + 0, "accepted=" got["C"] + 0 }')" || { LG_EDIT=""; return 0; }
+}
+
 # Every writer of the plan: refused while another session holds its claim live. Each one also calls
 # claim_guard_final (D8, claim-lib.sh) right before the mv that replaces the plan, with its temp file
 # in the global otmp: stamp and log here, set and reset-executing in plan-lib.sh (write_field,
@@ -476,9 +588,12 @@ case "$cmd" in
     claim_guard_final   # D8: the claim afresh, right before the mv (exit 10 leaves the plan as it was)
     mv "$otmp" "$plan"
     if asdlc_ledger_on; then
+      lg_stamped 2>/dev/null </dev/null || true   # the stamped copy (1.29.0); never changes stamp's output or exit
       lg_id; lg_counts
       # shellcheck disable=SC2086
       asdlc_ledger plan_stamp "id=${LG_ID-}" "sha=${h:0:16}" $LG_COUNTS
+    else
+      lg_unstamp 2>/dev/null </dev/null || true   # ledger off: drop an older stamped copy (1.29.0)
     fi
     echo "stamped $plan (pending, $STAMPED_PREFIX${h:0:12}…)"
     ;;
@@ -520,7 +635,7 @@ case "$cmd" in
       { [ "$field" = status ] && { [ "$val" = skip ] || [ "$val" = rejected ]; }; } \
         || die 2 "refusing: $plan is a stub, not a plan; only 'set status skip|rejected' parks it"
       otmp="$(plan_tmp)"; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-      lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"
+      lg_from=""; if asdlc_ledger_on; then lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"; fi
       V="$val" NOW="$now" awk '
         NR==1 {inb=1; print; next}
         inb && /^-->[ \t]*$/ {if (!s) print "status: " ENVIRON["V"]; inb=0; print; next}
@@ -548,11 +663,16 @@ case "$cmd" in
           [ "$STATE" = EXECUTING ] || { [ "$val" = failed ] && [ "$STATE" = EDITED ] && [ "$(hdr_get "$plan" status)" = executing ]; } || die 2 "refusing: '$val' only follows executing (this plan is $STATE)" ;;
       esac
     fi
-    lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"
+    lg_from=""; if asdlc_ledger_on; then lg_from="$(hdr_get "$plan" status 2>/dev/null || true)"; fi
     write_field "$field" "$val"
     if [ "$field" = status ] && asdlc_ledger_on; then
       lg_id; lg_sha=""; [ -z "${STORED_HASH-}" ] || lg_sha="${STORED_HASH:0:16}"
       asdlc_ledger plan_status "id=${LG_ID-}" "from=${lg_from-}" "to=${val-}" "sha=${lg_sha-}"
+      if [ "$val" = executing ]; then
+        lg_edit 2>/dev/null </dev/null || LG_EDIT=""
+        # shellcheck disable=SC2086
+        [ -z "${LG_EDIT-}" ] || asdlc_ledger approval_edit "id=${LG_ID-}" "sha=${lg_sha-}" "stamp=${LG_STAMP-}" $LG_EDIT
+      fi
     fi
     echo "set $field=$val on $plan"
     ;;

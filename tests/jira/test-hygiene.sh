@@ -303,6 +303,20 @@ for h in $(printf '%s' "$req" | tr ' ' '_' | tr '|' ' '); do
 done
 assert_not_contains "$(cat "$tpl")" "asdlc:progress -->" "template has no progress line"
 assert_not_contains "$(head -n1 "$tpl")" "<!-- asdlc" "template has no header block"
+t "the approval_edit section map (cat_of in plan-state.sh) names only REQUIRED_SECTIONS; the unmapped ones are knowingly 'other'"
+mapped="$(sed -n '/^function cat_of(n)/,/^}/p' "$P/scripts/plan-state.sh" | grep -o 'n == "[^"]*"' | sed 's/^n == "//; s/"$//' | LC_ALL=C sort)"
+reql="$(printf '%s\n' "$req" | tr '|' '\n' | tr 'A-Z' 'a-z' | LC_ALL=C sort)"
+assert_eq "$(printf '%s\n' "$mapped" | wc -l | tr -d ' ')" "7" "cat_of maps seven section names"
+has_line() { case $'\n'"$1"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; esac; return 1; }
+unk=""; while IFS= read -r m; do has_line "$reql" "$m" || unk="$unk[$m]"; done <<EOF_M
+$mapped
+EOF_M
+assert_eq "$unk" "" "every mapped name is in REQUIRED_SECTIONS (a rename fails here)"
+unm=""; while IFS= read -r m; do has_line "$mapped" "$m" || unm="$unm[$m]"; done <<EOF_R
+$reql
+EOF_R
+assert_eq "$unm" "[context used][goal]" "REQUIRED_SECTIONS not mapped are exactly goal and context used (l_other); a new section must be mapped or listed here"
+for k in what_else must_still_work changes tests risk other; do assert_contains "$(grep -c "l_$k" "$P/scripts/ledger-lib.sh" | tr -d ' ')" "1" "l_$k is in the event table"; done
 t "validate on the unfilled template: INVALID, naming the sections still empty"
 sandbox; mkdir plans; cp "$tpl" plans/PROJ-1.plan.md
 run "$SHARED/plan-state.sh" validate PROJ-1
