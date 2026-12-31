@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The run ledger writer, sourced (never run) by the instrumented scripts and ledger.sh only: impact-scan.sh,
-# plan-state.sh, run-state.sh, jira-context.sh, review-mode.sh, review-report.sh, review-queue.sh, review-record.sh, ledger.sh.
+# plan-state.sh, run-state.sh, jira-context.sh, review-mode.sh, review-report.sh, review-queue.sh, review-record.sh, ledger.sh,
+# and the maintainer tool tools/replay/escape-mine.sh (for the repository slug only).
 # lib.sh and plan-lib.sh never source it (so trap-write.sh, edit-guard.sh and plan-approve.sh never load it);
 # tests/jira/test-hygiene.sh pins the list. It sets no shell option and no trap outside its own subshells, prints
 # nothing when sourced, and sources scripts/key-lib.sh (ASDLC_KEY_RE) once. A second sourcing does nothing (the guard

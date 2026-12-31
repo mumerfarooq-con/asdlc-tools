@@ -91,7 +91,7 @@ changed_tests() {
   while [ -n "$new" ]; do
     set -- $new; new=""
     # The suite's shared parts count too: a script named only in context-common.sh reaches every part.
-    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" 2>/dev/null
+    for p in $(grep -rlE --include='*.sh' "$(pat "$@")" "$TOP/plugins" "$TOP/shared" "$TOP/tools" 2>/dev/null
                grep -lE "$(pat "$@")" ./*-common.sh 2>/dev/null); do add "${p##*/}"; done
   done
   set -- $names

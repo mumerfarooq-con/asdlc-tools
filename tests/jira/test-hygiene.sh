@@ -9,7 +9,7 @@ t "no project-specific values in plugin files outside templates"
 # locally (never commit them here): ASDLC_HYGIENE_WORDS="NAME,KEY" tests/jira/run.sh
 words="develop"
 [ -n "${ASDLC_HYGIENE_WORDS:-}" ] && words="$words|$(printf '%s' "$ASDLC_HYGIENE_WORDS" | tr ',' '|')"
-hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)"   # the shipped ticket templates are checked too
+hits="$(grep -rnIiwE "$words" "$P" --exclude-dir=templates || true)$(grep -rnIiwE "$words" "$P/jira/templates/tickets" || true)$(grep -rnIiwE "$words" "$ROOT/tools" || true)"   # the shipped ticket templates and the maintainer tools (tools/) are checked too
 assert_eq "$hits" "" "project-specific words"
 # tests/ too, for the local words only (the built-in "develop" is a plain word in tests)
 if [ -n "${ASDLC_HYGIENE_WORDS:-}" ]; then
@@ -24,7 +24,7 @@ hits="$(grep -rnIE '(TOKEN|SECRET|PASSWORD)=[A-Za-z0-9_-]{8,}' "$P/jira" "$P/scr
 assert_eq "$hits" "" "hardcoded secrets"
 
 t "scripts are executable, use bash, and set strict mode"
-for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh; do
+for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/tools/*/*.sh; do
   case "$f" in */lib.sh|*/plan-lib.sh|*/context-lib.sh|*/mcp-lib.sh|*/review-lib.sh|*/fp-sources.sh|*/worktree-lib.sh|*/session-lib.sh|*/claim-lib.sh|*/tree-lib.sh|*/gc-lib.sh|*/test-env-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/learn-lib.sh|*/learn-draft-lib.sh|*/key-lib.sh|*/ledger-lib.sh) continue ;; esac   # sourced libraries, never run
   [ -x "$f" ] && ok || nok "$(basename "$f") not executable"
   [ "$(head -n1 "$f")" = "#!/usr/bin/env bash" ] && ok || nok "$(basename "$f") shebang"
@@ -1675,7 +1675,7 @@ exit_codes_unlisted() {  # <script>
 # The libraries that do exit (lib.sh, plan-lib.sh, tree-lib.sh, gc-lib.sh, claim-lib.sh) have a header,
 # which may name the caller's header as the specification of what each code means.
 ec_n=0; ec_seen=""
-for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh; do
+for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugins/ovo/scripts/*.sh "$ROOT"/tools/*/*.sh; do
   case "$f" in
     */context-lib.sh|*/mcp-lib.sh|*/fp-sources.sh|*/session-lib.sh|*/test-env-lib.sh|*/worktree-lib.sh|*/ticket-lib.sh|*/ticket-state-lib.sh|*/msw-lib.sh|*/ledger-lib.sh)
       assert_eq "$(exit_codes_literal "$f" | tr '\n' ' ')" "" "$(basename "$f") only returns: no literal exit code"
@@ -1685,6 +1685,8 @@ for f in "$P"/jira/scripts/*.sh "$P"/scripts/*.sh "$P"/hooks/*.sh "$ROOT"/plugin
   assert_eq "$(exit_codes_unlisted "$f" | tr '\n' ' ')" "" "${f#"$ROOT"/plugins/}: codes missing from its Exit codes header"
 done
 [ "$ec_n" -ge 36 ] && ok || nok "the Exit codes check covered $ec_n scripts, want at least 36"
+assert_contains "$ec_seen " "/tools/replay/escape-mine.sh " "the Exit codes check covers the maintainer tools (tools/)"
+assert_contains "$ec_seen " "/tools/replay/replay-score.sh " "the Exit codes check covers replay-score.sh too"
 # the sourced libraries whose codes are their callers' are checked too (gc-lib.sh moved out of run-state.sh in 1.17.0)
 for lib in asdlc/scripts/gc-lib.sh asdlc/scripts/tree-lib.sh asdlc/scripts/plan-lib.sh asdlc/scripts/claim-lib.sh asdlc/jira/scripts/lib.sh; do
   assert_contains "$ec_seen " " $lib " "the Exit codes check covers $lib"
@@ -1709,7 +1711,7 @@ pipe_q_lines() {  # <file>...: the code lines that pipe into a quiet grep, witho
   grep -nHE -- "$PIPE_Q" "$@" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# pipe-q-ok: ' || true
 }
 pq_n=0
-for f in "$ROOT"/plugins/*/*.sh "$ROOT"/plugins/*/*/*.sh "$ROOT"/plugins/*/*/*/*.sh "$ROOT"/shared/scripts/*.sh "$ROOT"/tests/jira/*.sh "$ROOT"/tests/ovo/*.sh; do
+for f in "$ROOT"/plugins/*/*.sh "$ROOT"/plugins/*/*/*.sh "$ROOT"/plugins/*/*/*/*.sh "$ROOT"/shared/scripts/*.sh "$ROOT"/tests/jira/*.sh "$ROOT"/tests/ovo/*.sh "$ROOT"/tests/replay/*.sh "$ROOT"/tools/*/*.sh; do
   [ -f "$f" ] || continue
   pq_n=$((pq_n + 1))
   assert_eq "$(pipe_q_lines "$f")" "" "${f#"$ROOT"/}: no pipe into grep -q"
@@ -2029,11 +2031,12 @@ ident_hits() {  # <csv of words> <dir>...  -> "file:line" per hit
 }
 
 t "the word check also catches a word inside a name (user_<word>, <Word>Service, plurals), over both plugins and shared/ (one matcher)"
-IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared $ROOT/tests"
+IDENT_DIRS="$ROOT/plugins/asdlc $ROOT/plugins/ovo $ROOT/shared $ROOT/tests $ROOT/tools"
 assert_contains "$IDENT_DIRS" "$ROOT/shared" "shared/ is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/ovo" "Ovo is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/plugins/asdlc" "asdlc is in the pass"
 assert_contains "$IDENT_DIRS" "$ROOT/tests" "tests/ is in the pass"
+assert_contains "$IDENT_DIRS" "$ROOT/tools" "tools/ is in the pass"
 IT="$(mktemp -d)"; SANDBOXES+=("$IT")
 printf 'let user_voucher = 1\n' > "$IT/a.txt"; printf 'new VoucherService()\n' > "$IT/b.txt"; printf 'prevoucher voucherx\n' > "$IT/c.txt"; printf 'vouchers\n' > "$IT/d.txt"
 mkdir -p "$IT/shared"; printf 'x_voucher_y\n' > "$IT/shared/f.txt"
@@ -2238,8 +2241,10 @@ assert_eq "$(grep -l 'true & DEAD''=' "$ROOT"/tests/*/test-*.sh || true)" "" "no
 VY="$(<"$ROOT/.github/workflows/validate.yml")"
 assert_contains "$VY" 'run: bash tests/jira/run.sh -j 4' "CI runs the jira suite 4 files at a time"
 assert_contains "$VY" 'run: bash tests/ovo/run.sh -j 4' "CI runs the ovo suite 4 files at a time"
+assert_contains "$VY" 'run: bash tests/replay/run.sh -j 4' "CI runs the replay-tool suite 4 files at a time"
+assert_contains "$(<"$ROOT/tests/replay/run.sh")" 'exec bash "$here/../jira/run.sh" --suite "$here" "$@"' "tests/replay/run.sh is the same runner"
 CB="$(<"$ROOT/CONTRIBUTING.md")"
-for s in '## Running the tests' 'bash tests/jira/run.sh --changed' 'bash tests/jira/run.sh -j 1' \
+for s in '## Running the tests' 'bash tests/replay/run.sh' 'bash tests/jira/run.sh --changed' 'bash tests/jira/run.sh -j 1' \
          'runs single test files or `run.sh --changed`, never the full suite. Only the orchestrating session runs the full suite'; do
   assert_contains "$CB" "$s" "CONTRIBUTING has: $s"
 done
@@ -2305,7 +2310,7 @@ assert_contains "$tm" "7 test-b.sh" "a file not run keeps its time"
 assert_not_contains "$tm" "test-gone.sh" "a deleted file's time drops out"
 
 t "every test-*.sh the runners pick up is a test (it calls finish); a shared part is named x-common.sh, never test-*"
-for f in "$ROOT"/tests/jira/test-*.sh "$ROOT"/tests/ovo/test-*.sh; do
+for f in "$ROOT"/tests/jira/test-*.sh "$ROOT"/tests/ovo/test-*.sh "$ROOT"/tests/replay/test-*.sh; do
   grep -q '^finish' "$f" && ok || nok "${f#"$ROOT"/} never calls finish: a shared part named like a test file?"
 done
 
@@ -2329,11 +2334,11 @@ run bash "$ROOT/tests/jira/run.sh" --suite tests/fake --changed -j 1
 assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/q/x-common.sh is a fixture of q, not the shared part"
 
 t "1.28.0: the run ledger is loaded by an exact list of files, never by lib.sh, plan-lib.sh, plan-approve.sh or trap-write.sh"
-# The list is final (Tasks B-D add the sourcing lines): the pin says no file OUTSIDE it sources ledger-lib.sh.
+# The list is final (escape-mine.sh, under tools/replay/, is on it): the pin says no file OUTSIDE it sources ledger-lib.sh.
 # A file in the list that does not source it yet passes. An unlisted file naming the library fails, comments aside.
-ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh review-record.sh ledger.sh "
+ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh review-record.sh ledger.sh escape-mine.sh "
 ledger_bad=""
-for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$ROOT"/plugins/*/hooks/*.sh; do
+for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$ROOT"/plugins/*/hooks/*.sh "$ROOT"/tools/*/*.sh; do
   [ -f "$f" ] || continue
   [ "${f##*/}" != ledger-lib.sh ] || continue
   if grep -vE '^[[:space:]]*#' "$f" | grep -E '(^|[;&|[:space:]])(\.|source)[[:space:]].*ledger-lib\.sh' >/dev/null; then
@@ -2341,6 +2346,7 @@ for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$RO
   fi
 done
 assert_eq "$ledger_bad" "" "files outside the allowlist that source ledger-lib.sh"
+assert_contains "$(<"$ROOT/tools/replay/escape-mine.sh")" "ledger-lib.sh" "escape-mine.sh sources the ledger library (the one slug rule)"
 for f in lib.sh plan-lib.sh plan-approve.sh trap-write.sh; do
   g="$(find "$P" -name "$f" -type f)"
   [ -n "$g" ] && ok || nok "$f exists"
