@@ -49,7 +49,7 @@ ledger_id() {
 
 # Fail closed: print the high-tier object with one warning and exit 3.
 fail() {
-  [ "${ASDLC_LEDGER_NESTED-}" = 1 ] || asdlc_ledger review_tier id="$(ledger_id)" tier=high rows=0 warnings=1 exit=3
+  if [ "${ASDLC_LEDGER_NESTED-}" != 1 ] && asdlc_ledger_on; then asdlc_ledger review_tier id="$(ledger_id)" tier=high rows=0 warnings=1 exit=3; fi
   jq -nc --arg w "$1" '{tier: "high", reasons: [], rows: [], skim: null, warnings: [$w]}'
   exit 3
 }
@@ -237,7 +237,7 @@ reasons_json="$(printf '%s\n' $reasons | jq -R . | jq -sc 'map(select(. != ""))'
 rows_json="$(printf '%s' "$rows_tsv" | jq -Rnc '[inputs | select(. != "") | split("\t")
   | {n: (.[0] | tonumber), file: .[1], start: (.[2] | tonumber), end: (.[3] | tonumber), reason: .[4]}]')"
 warn_json="$(printf '%s' "$warnings" | jq -Rnc '[inputs | select(. != "")]')"
-if [ "${ASDLC_LEDGER_NESTED-}" != 1 ]; then
+if [ "${ASDLC_LEDGER_NESTED-}" != 1 ] && asdlc_ledger_on; then
   lrows="$(printf '%s' "$rows_tsv" | grep -c . || true)"; lwarn="$(printf '%s' "$warnings" | grep -c . || true)"
   asdlc_ledger review_tier id="$(ledger_id)" tier="$tier" reasons="$(printf '%s' "${reasons# }" | tr ' ' ',')" rows="${lrows-}" skim="${skim-}" warnings="${lwarn-}" exit=0
 fi

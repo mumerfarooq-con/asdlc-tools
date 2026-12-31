@@ -46,7 +46,7 @@ Add these lines to `.gitignore`: `plans/.jira-run.lock`, `plans/*.plan.md`, `pla
 `plans/*.plan.prev.md` and `prds/`. Plans and PRDs hold ticket text, `plans/<ID>/impact.md` can
 quote code, and `.plan.prev.md` holds an old plan. A run stages only the files the executor
 reports, never these. `plans/*/` also covers the claims and run registrations (`plans/<ID>/.run.lock`,
-`plans/.runs/`) and the copy of each approved plan (`plans/<ID>/.approved.md`, 1.17.0). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.17.0), as a new build claim does for `plans/<ID>/`.
+`plans/.runs/`) and the copy of each approved plan (`plans/<ID>/.approved.md`, 1.17.0), and, while the run ledger is on, the copy of the plan as stamped (`plans/<ID>/.stamped.md`, 1.29.0). `jira-setup.sh check` warns when any of them is not ignored. `run-state.sh lock` also warns once when `plans/.runs/` is not ignored (1.17.0), as a new build claim does for `plans/<ID>/`.
 
 ### Where your token goes
 Your Jira token is sent only to `JIRA_BASE_URL`, so that URL is checked before every call. It must
@@ -81,7 +81,7 @@ After a planning run, open `./plans/<KEY>.plan.md`:
    pre-approved, and editing the `status:` line approves nothing (since 1.17.0 the plan then stays
    `PENDING`, see below). `plan-state.sh` has no `approve` command any more. `approve` refuses a plan
    whose check says `STALE` (the ticket changed): re-plan it instead. `plan-approve.sh` keeps a copy
-   of the text you approved in `plans/<KEY>/.approved.md`; when you re-approve an edited plan,
+   of the text you approved in `plans/<KEY>/.approved.md` (while the run ledger is on, `plan-state.sh stamp` also keeps the text as stamped in `plans/<KEY>/.stamped.md`, so the ledger can count what you changed); when you re-approve an edited plan,
    `/asdlc:plan approve` first shows you the diff from that copy (`plan-state.sh diff-approved <KEY>`,
    read-only) and only then asks you to confirm.
 
@@ -1220,7 +1220,7 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
 - **Where:** `~/.asdlc/<slug>/ledger.jsonl`, one file per repository on this machine. `<slug>` is 16 hex
   characters hashed from the repository's `origin` URL (or its first commit, or its git directory when it
   has neither), so every clone and worktree of one repository shares a file, and no repository name is
-  written. `ASDLC_LEDGER_HOME=<absolute dir>` moves the root. Over 5 MB the file is renamed to
+  written. `ASDLC_LEDGER_HOME=<absolute dir>` moves the root; it must be a private directory (owned by you, not shared or writable by others). Over 5 MB the file is renamed to
   `ledger.<time>.<pid>.jsonl`; the newest two such files are kept.
 - **What:** one JSON line per event, with only enumerated words, numbers, ticket keys and hashes. Never a
   note, a reason, a branch name, a path, a title or any ticket text. Ticket keys are stored as they are
@@ -1228,7 +1228,7 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
   `p-<12 hex>` (pseudonymised, not secret: the hash is unsalted, so a short or guessable name can be
   found by hashing candidates). The events:
   `impact_scan` (id, pass, terms), `plan_stamp` (id, hash prefix, counts of tasks, open questions and
-  critic rows by severity, slices), `plan_status` (id, from, to, hash prefix), `plan_log` (id, task,
+  critic rows by severity, slices), `plan_status` (id, from, to, hash prefix), `approval_edit` (id, hash prefixes, and counts only: changed sections and lines between the stamped plan and the approved one when the build starts, lines per section kind, questions answered, critic rows you accepted), `plan_log` (id, task,
   role, verdict), `ticket_check` (id, fresh/stale/unchecked, rest/mcp), `review_mode` (mode, capped,
   files, lines; id with `--plan`), `review_tier` (id, tier, reasons, rows, skim, warnings, exit code),
   `review_queue` (waiting, building, max, full).
@@ -1242,7 +1242,16 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
   for your approval), task build (from the end of the previous task's passing test, or the start of
   execution, to this task's passing test, so it covers the executor, review and test steps), and AI review (review start to PR opened or waiting), plus verdict
   counts, the tier mix, review modes, queue-full counts and ticket-check results. It needs jq.
-  `ledger.sh check` prints off, ok, or what is wrong; `ledger.sh path` prints the file's path. The digest
+  A phase is paired over all of a plan's events; `--since` then keeps the samples that end on or after that
+  day. Reviews started again before the plan is done overlap in the AI review samples. The "approval
+  edits" block counts the first `approval_edit` per plan and stamp (taken over all events, before `--id`
+  and `--since` filter): plans approved with your edits (sections changed) versus without, the median
+  sections and lines changed (over the edited plans only, so untouched approvals do not pull it to 0),
+  the changed lines per required section and how many plans touched each (which sections get fixed
+  most), and, apart because approval forces them, the questions answered and critic rows accepted. A "stale
+  copy" is an approval whose stamp matches no recorded stamp of that plan. A ledger file over 20 MiB is
+  skipped with a note on stderr, as is a file it cannot read. `ledger.sh check` prints off, ok, or what is wrong (including a
+  directory owned by someone else); `ledger.sh path` prints the file's path. The digest
   prints a word from the file only when it is a plain lower-case word; anything else shows as `?`.
 - **`ASDLC_LEDGER_NESTED` is internal.** `review-queue.sh` sets it for its own `review-report.sh` calls so
   those do not write a second `review_tier` line. Do not set it yourself.

@@ -317,8 +317,7 @@ done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$)|PR20|PR22)' || true)" "0" "no private ids in the 1.27.2 entry"
 t "release 1.28.0"
 assert_eq "$(grep -c '^## \[1.28.0\] - 2026-12-30$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.28.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.28.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.28.0"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.28.0" "1.28.0 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.28.0\]/,/^## \[1.27.2\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.28.0 has $h"; done
 for w in 'ledger.jsonl' 'ledger.sh' 'ASDLC_LEDGER=0' 'ASDLC_LEDGER_HOME' 'digest' '/reload-plugins'; do
@@ -326,4 +325,14 @@ for w in 'ledger.jsonl' 'ledger.sh' 'ASDLC_LEDGER=0' 'ASDLC_LEDGER_HOME' 'digest
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.28.0 entry"
 assert_contains "$(cat "$P/jira/README.md")" "## Run ledger (since 1.28.0)" "the guide documents the ledger"
+t "release 1.29.0"
+assert_eq "$(grep -c '^## \[1.29.0\] - 2026-12-31$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.29.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.29.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.29.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.29.0\]/,/^## \[1.28.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.29.0 has $h"; done
+for w in '.stamped.md' 'human accepted:' '--since' '20 MiB' 'ASDLC_LEDGER_HOME' '/reload-plugins'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.29.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.29.0 entry"
 finish
