@@ -65,3 +65,34 @@ URL (`scheme://user:pass@host`), and the value of any assignment (`=` or `:`) to
 `password`, `passwd`, `pass` or `pwd` (any case). Every shape that `review-lib.sh` looks for is in the list (a test fails when
 one is added there and not here). It is a **best effort** for common shapes, not a guarantee, and the file paths and the `key`
 are not redacted: keep the candidate file private (it stays local, 0700/0600) and use `--no-text` when even that is too much.
+
+# Cases file (written by the owner, read by `replay-run.sh`)
+
+Plain text, one case per line: `<fix-sha>[ <pr_merge-sha>] <arm>`. The shas are 7 to 40 lowercase hex digits matching the start of
+a candidate's `fix` and `pr_merge`; give `pr_merge` only when the same fix appears in two PRs. `arm` is `review-solo`,
+`review-council`, `review-auto` or `impact`. Blank lines and text after `#` are ignored. Only cases listed here run.
+
+# Result line (`results.jsonl`, schema version 1)
+
+`replay-run.sh` appends one JSON line per run to `<out>/results.jsonl`. Keys in this order; readers ignore unknown keys.
+
+| key | meaning |
+| --- | --- |
+| `v` | `1` |
+| `fix`, `pr_merge`, `pr` | the case (full shas; `pr` is a number or `null`) |
+| `arm` | the arm that ran |
+| `cases_sha256` | sha256 of the cases file that allowed the run |
+| `plugin_ref` | the `version` in the plugin directory's `plugin.json` (`unknown` when it has none) |
+| `model` | the model pinned with `--model` |
+| `models` | the keys of `modelUsage` in claude's JSON (`[]` when there is no JSON) |
+| `cost_usd` | claude's `total_cost_usd`, or the cap when claude gave none |
+| `subtype`, `is_error`, `num_turns` | from claude's JSON, else `null` |
+| `wall_s`, `exit`, `timed_out` | seconds, the exit status of `claude`, whether the watchdog killed it |
+| `dirty` | the run left files beyond the arm's expected outputs |
+| `tampered` | the run changed what git reads or runs under `.git` (config, info, hooks, commondir, config.worktree, alternates); it was reset and not scored |
+| `verdict` | the best `caught` / `weak` / `missed` over the PR's escapes, `no-report` when no report was written, `tainted` when `tampered`, or `score-error` |
+| `best` | the best finding (replay-score.sh's `best`) plus `fix`, the escape it matched, or `null` |
+| `run` | the run directory name, last |
+
+While a run is in flight the file holds a pending line instead: `{"v":1,"status":"pending","run","plugin_ref","arm","fix","cost_usd":<cap>}`;
+the result replaces it. The budget counts both.

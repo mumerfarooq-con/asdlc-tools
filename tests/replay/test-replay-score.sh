@@ -266,9 +266,10 @@ assert_eq "$(cd "$TEST_TMP" && "$BASH" "$SC" --candidate "$CAND" --report "$RFIX
 
 t "read-only: neither input is changed, nothing is left behind"
 cp "$CAND" "$TEST_TMP/c.copy"; cp "$RFIX/report-solo.md" "$TEST_TMP/r.copy"
-before="$(ls "${TMPDIR:-/tmp}" | wc -l)"
-run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md"
+PT="$TEST_TMP/ptmp"; mkdir -p "$PT"   # a private TMPDIR: sibling test files running in parallel do not disturb the count
+before="$(ls "$PT" | wc -l)"
+run env TMPDIR="$PT" "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md"
 assert_eq "$(cmp "$CAND" "$TEST_TMP/c.copy" && echo same)" "same" "candidate file"; assert_eq "$(cmp "$RFIX/report-solo.md" "$TEST_TMP/r.copy" && echo same)" "same" "report file"
-assert_eq "$(ls "${TMPDIR:-/tmp}" | wc -l | tr -d ' ')" "$(printf '%s' "$before" | tr -d ' ')" "no temporary directory left in TMPDIR"
+assert_eq "$(ls "$PT" | wc -l | tr -d ' ')" "$(printf '%s' "$before" | tr -d ' ')" "no temporary directory left in TMPDIR"
 
 finish
