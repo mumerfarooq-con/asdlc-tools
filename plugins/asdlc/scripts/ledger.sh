@@ -37,7 +37,12 @@
 # in sections), and "stale copy" = the stamp matches no `plan_stamp` sha of the id (or has no stamp).
 # Counts: per-role verdicts (executor blocked, review changes_requested, test fail, and every other role/verdict seen),
 # tier mix (the last `review_tier` per id), review modes, review_queue invocations and how many were full (invocations, not
-# runs), ticket-check results.
+# runs), ticket-check results, and review tours (`review_tour`, per id and overall, filtered by their own time): tours with outcomes,
+# hunks answered, counts per outcome (match, partly, mismatch-code, mismatch-reader, mismatch undecided), tours with plain hunks
+# (no outcomes, counted apart), and the code mismatches with the AI risk tier at the time (a PR-level proxy, not a rating of
+# the hunk): each tour pairs with the latest `review_tier`
+# of the same base id at or before the tour's own time (taken over all events, before --since); an exit=3 tier, or no tier, shows as
+# "no report". Tours before 1.30.0 are not in the ledger.
 #
 # Exit codes:
 #   0  digest printed (also when there is no ledger yet), check ok or off (also with a skipped-file note), path printed
@@ -134,7 +139,7 @@ cmd_check() {
 # (asdlc_ledger__table in ledger-lib.sh), so the reader and the writer cannot drift apart.
 build_tables() {
   local ev spec k rule req tj="" rj="" rl
-  for ev in impact_scan plan_stamp plan_status approval_edit plan_log ticket_check review_mode review_tier review_queue; do
+  for ev in impact_scan plan_stamp plan_status approval_edit plan_log ticket_check review_mode review_tier review_queue review_tour; do
     asdlc_ledger__table "$ev" || { echo "ledger.sh: the event table has no $ev" >&2; exit 1; }
     rl=""
     for spec in $ASDLC_LEDGER__T; do
@@ -206,7 +211,25 @@ def approvals($A):
       "    plans touching each section: " + ([apprkeys[] as $k | "\($k[2:]) \([$A[] | select((.[$k] // 0) > 0)] | length)"] | join(", ")),
       "    forced by approval: answered \([$A[] | (.answered // 0)] | add), accepted \([$A[] | (.accepted // 0)] | add)"
   end;
-def counts($evs; $q):
+def tourtier($all):
+  . as $t
+  | ([$all[] | select(.ev == "review_tier" and (.id | base) == ($t.id | base) and .at <= $t.at)] | last) as $r
+  | if $r == null or $r.exit == 3 then "no report" else ($r.tier | safe) end;
+def tours($evs; $all):
+  ([$evs[] | select(.ev == "review_tour" and .has_outcomes == 1)]) as $o
+  | ([$evs[] | select(.ev == "review_tour" and .has_outcomes != 1)] | length) as $plain
+  | def sum($k): [$o[] | (.[$k] // 0)] | add // 0;
+    if ($o | length) == 0 and $plain == 0 then "    none" else
+      "    tours with outcomes: \($o | length), hunks answered: \(sum("hunks"))",
+      "    match \(sum("match")), partly \(sum("partly")), mismatch-code \(sum("mismatch_code")), mismatch-reader \(sum("mismatch_reader")), mismatch undecided \(sum("mismatch"))",
+      ([$o[] | select((.mismatch_code // 0) > 0) | {t: tourtier($all), n: .mismatch_code}] | group_by(.t)
+        | map({t: .[0].t, n: (map(.n) | add)}) | sort_by(-.n, .t)) as $b
+      | "    code mismatches: \(sum("mismatch_code"))" + (if ($b | length) == 0 then ""
+          elif ($b | length) == 1 then " (AI tier at the time: \($b[0].t))"
+          else " (AI tier at the time: " + ($b | map("\(.t) \(.n)") | join(", ")) + ")" end),
+      "    tours with plain hunks (no outcomes): \($plain)"
+    end;
+def counts($evs; $q; $all):
   ("  verdicts (role verdict):"),
   (([$evs[] | select(.ev == "plan_log")] | group_by((.role | safe) + " " + (.verdict | safe)) | map("    \(.[0].role | safe) \(.[0].verdict | safe): \(length)")) as $v
     | if ($v | length) == 0 then "    none" else $v[] end),
@@ -219,7 +242,9 @@ def counts($evs; $q):
   (if $q then "  review queue: \([$evs[] | select(.ev == "review_queue")] | length) invocation(s), \([$evs[] | select(.ev == "review_queue" and .full == 1)] | length) full" else empty end),
   ("  ticket checks:"),
   (([$evs[] | select(.ev == "ticket_check")] | group_by(.result | safe) | map("    \(.[0].result | safe): \(length)")) as $v
-    | if ($v | length) == 0 then "    none" else $v[] end);
+    | if ($v | length) == 0 then "    none" else $v[] end),
+  ("  review tours:"),
+  tours($evs; $all);
 [inputs | select(test("[^[:space:]]"))] as $lines
 | [ $lines[] | (try fromjson catch null) | select(try valid catch false) ] as $ok
 | ($lines | length) as $nl
@@ -238,11 +263,11 @@ def counts($evs; $q):
   + (if $nl > ($ok | length) then ", \($nl - ($ok | length)) invalid line(s) skipped" else "" end)
   + (if $bad > 0 then ", \($bad) invalid value(s) shown as ?" else "" end),
   ($per[] | "", "id \(.id)", (.ph.planning | phase("planning")), (.ph.s2e | phase("stamp to execute")),
-     (.ph.build | phase("task build")), (.ph.review | phase("AI review")), approvals(.apps), counts(.evs; false)),
+     (.ph.build | phase("task build")), (.ph.review | phase("AI review")), approvals(.apps), counts(.evs; false; $all)),
   (if $id == "" then
      "", "overall (\($per | length) id(s))",
      ([$per[].ph.planning[]] | phase("planning")), ([$per[].ph.s2e[]] | phase("stamp to execute")),
-     ([$per[].ph.build[]] | phase("task build")), ([$per[].ph.review[]] | phase("AI review")), approvals($apps), counts($evs; true)
+     ([$per[].ph.build[]] | phase("task build")), ([$per[].ph.review[]] | phase("AI review")), approvals($apps), counts($evs; true; $all)
    else empty end)
 JQ
 

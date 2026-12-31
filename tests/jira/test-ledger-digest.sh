@@ -318,6 +318,59 @@ assert_contains "$ERR" "note: skipped ledger.jsonl (over 20 MiB)" "the note"
 lg check; assert_eq "$CODE" "0" "check exit"; assert_contains "$OUT" "0 line(s) in 0 file(s), 1 skipped" "check says so"
 rm -rf "$LD"
 
+t "digest: review tours (counts, the tier pairing, plain hunks, --id and --since)"
+T() { E "$1" "$2" review_tour ",\"id\":\"$3\",\"hunks\":$4,\"match\":$5,\"partly\":$6,\"mismatch_code\":$7,\"mismatch_reader\":$8,\"mismatch\":$9,\"has_outcomes\":${10}"; }
+K2="DEMO-2"; K3="DEMO-3"; K4="DEMO-4"
+mkdir -p "$LD"
+{ E $D1 09:00:00 review_tier ",\"id\":\"$K\",\"tier\":\"normal\",\"rows\":1,\"exit\":0"
+  T $D1 09:30:00 $K 5 2 1 1 1 0 1                                                     # tour 1: pairs with normal
+  E $D1 10:00:00 review_tier ",\"id\":\"$K\",\"tier\":\"high\",\"rows\":4,\"exit\":0"   # a re-review after the tour: does not change it
+  T $D2 09:30:00 $K 3 1 0 1 1 0 1                                                     # tour 2 (next day): pairs with high
+  T $D2 09:40:00 $K 2 0 0 0 0 0 0                                                     # plain hunks
+  E $D1 09:00:00 review_tier ",\"id\":\"$K2-s1\",\"tier\":\"skim\",\"rows\":0,\"exit\":0"
+  E $D1 09:10:00 review_tier ",\"id\":\"$K2-s2\",\"tier\":\"high\",\"rows\":2,\"exit\":0"
+  T $D1 09:20:00 $K2-s1 2 0 0 2 0 0 1                                                 # slice 1 tour: pairs with the latest at or before (slice 2 high)
+  E $D1 09:00:00 review_tier ",\"id\":\"$K3\",\"tier\":\"high\",\"rows\":2,\"exit\":3"  # exit 3: no report
+  T $D1 09:20:00 $K3 1 0 0 1 0 0 1
+  T $D1 09:20:00 $K4 2 0 0 1 0 1 1; } > "$LD/ledger.jsonl"                         # no review_tier at all
+lg digest
+assert_eq "$CODE" "0" "exit"; assert_eq "$ERR" "" "stderr"
+OVER="${OUT#*overall}"
+IDK="${OUT#*id $K$'\n'}"; IDK="${IDK%%id $K2*}"
+assert_contains "$IDK" "tours with outcomes: 2, hunks answered: 8" "per id: two tours with outcomes, 5+3 hunks"
+assert_contains "$IDK" "match 3, partly 1, mismatch-code 2, mismatch-reader 2, mismatch undecided 0" "per id: outcome counts"
+assert_contains "$IDK" "code mismatches: 2 (AI tier at the time: high 1, normal 1)" "per id: each tour pairs with the tier before it"
+assert_contains "$IDK" "tours with plain hunks (no outcomes): 1" "plain hunks apart"
+assert_contains "$OVER" "tours with outcomes: 5, hunks answered: 13" "overall tours and hunks"
+assert_contains "$OVER" "match 3, partly 1, mismatch-code 6, mismatch-reader 2, mismatch undecided 1" "overall counts, the undecided apart"
+assert_contains "$OVER" "code mismatches: 6 (AI tier at the time: high 3, no report 2, normal 1)" "overall pairing: slices, exit 3 and no tier read as no report"
+assert_contains "$OVER" "tours with plain hunks (no outcomes): 1" "overall plain hunks"
+IDK2="${OUT#*id $K2$'\n'}"; IDK2="${IDK2%%id $K3*}"
+assert_contains "$IDK2" "code mismatches: 2 (AI tier at the time: high)" "two slices: the tour of slice 1 pairs with the later tier of slice 2"
+IDK3="${OUT#*id $K3$'\n'}"; IDK3="${IDK3%%id $K4*}"
+assert_contains "$IDK3" "code mismatches: 1 (AI tier at the time: no report)" "an exit=3 tier shows as no report, not high"
+IDK4="${OUT#*id $K4$'\n'}"; IDK4="${IDK4%%overall*}"
+assert_contains "$IDK4" "code mismatches: 1 (AI tier at the time: no report)" "an id with no review_tier"
+assert_contains "$IDK4" "mismatch undecided 1" "the undecided count"
+lg digest --id "$K"
+assert_contains "$OUT" "tours with outcomes: 2, hunks answered: 8" "--id keeps one id's tours"
+assert_not_contains "$OUT" "tours with outcomes: 5" "and no other"
+lg digest --id "$K-s1"; assert_contains "$OUT" "tours with outcomes: 2" "--id with a slice suffix is the base id"
+lg digest --since $D2
+OVER="${OUT#*overall}"
+assert_contains "$OVER" "tours with outcomes: 1, hunks answered: 3" "--since filters tours by their own time"
+assert_contains "$OVER" "code mismatches: 1 (AI tier at the time: high)" "and the pairing still sees the earlier tier events"
+assert_contains "$OVER" "tours with plain hunks (no outcomes): 1" "plain hunks of the day"
+lg digest --since 2026-12-03
+assert_contains "$OUT" "review tours:" "heading"; assert_not_contains "$OUT" "tours with outcomes" "no tours in the window"
+printf '%s\n' "$(E $D1 10:00:00 review_mode ",\"id\":\"$K\",\"mode\":\"single\"")" > "$LD/ledger.jsonl"
+lg digest; assert_contains "$OUT" "review tours:"$'\n'"    none" "no tours: none"
+# A tier written at the same second as the tour (the tour's own must-read call) pairs with it.
+{ E $D1 09:00:00 review_tier ",\"id\":\"DEMO-5\",\"tier\":\"skim\",\"rows\":0,\"exit\":0"
+  T $D1 09:00:00 DEMO-5 1 0 0 1 0 0 1; } > "$LD/ledger.jsonl"
+lg digest; assert_contains "$OUT" "code mismatches: 1 (AI tier at the time: skim)" "a tier at the same second as the tour pairs with it"
+rm -rf "$LD"; mkdir -p "$LD"
+
 t "check and digest: a rotated name that is a symlink, a directory or unreadable"
 mkdir -p "$LD"; fixture > "$LD/ledger.jsonl"
 ln -s "$TEST_TMP/outside.jsonl" "$LD/ledger.1700000001.222.jsonl"

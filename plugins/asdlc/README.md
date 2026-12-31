@@ -12,7 +12,7 @@ Agentic SDLC workflows for Claude Code. ASDLC takes a spec or a Jira ticket, wri
 | `/asdlc:jira-setup` | Sets up `/asdlc:jira-run` in a repository. |
 | `/asdlc:jira-trap <BUG>` | After an escaped bug, drafts a known-traps entry and a guard test, shows them, and writes the entry only after you say yes. Only you can run it. |
 | `/asdlc:review-pr <pr>` | Reviews a GitHub or Bitbucket PR, or a local branch. With no flag it picks one reviewer, or the security depth (the security lens, then the reviewer) when the change touches security-relevant code. `--solo`, `--security` or `--council` (a security, correctness and architecture panel with a chair) chooses. `--brief` writes a reviewer brief after an approval, with or without Jira. |
-| `/asdlc:review-tour <PR>` | Walks you through the riskiest hunks of a PR, one question each, and records what you answered. Never approves or merges. |
+| `/asdlc:review-tour <PR>` | Walks you through the riskiest hunks of a PR, one question each, and records what you answered, with an outcome per hunk. Never approves or merges. |
 | `/asdlc:ship [pr]` | Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
 | `/asdlc:merged [PR]` | After a merge: moves the ticket to Testing and removes the branch's worktree, local branch and test databases. |
 | `/asdlc:pdqc` | Runs a pre-delivery quality check across the whole codebase and produces findings and remediation work items. |

@@ -4,6 +4,21 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.30.0] - 2026-12-31
+
+`/asdlc:review-tour` now records how each answer compared with the code, so the run ledger can show the bugs a person caught that the AI review missed.
+
+### Added
+
+- **Tour outcomes.** For each hunk you answer, the tour records an outcome: `match`, `partly`, or, when your answer does not match the code, one of `mismatch-code` (the code was wrong) and `mismatch-reader` (your reading was wrong). Only on a mismatch does the tour ask one more question, "Was the code wrong, or your reading of it?"; if you don't say, the outcome is `mismatch`, and the tour never decides for you. You can also say "your check was wrong", and the tour checks again. Skipped hunks are still not recorded.
+- `review-record.sh add` takes `<path:start-end>=<outcome>` (every hunk or none). Plain hunks work as before.
+- **The outcomes stay local.** They go into `plans/<KEY>/human-review.jsonl` and the run ledger (`review_tour` event: counts only). The comment posted on a Bitbucket PR is unchanged, so a teammate's PR does not show who misread what.
+- **`ledger.sh digest` reports review tours:** hunks answered, counts per outcome, and the code mismatches next to the risk tier the AI review gave the PR at the time ("no report" when there was none). The tier is a PR-level proxy, not a rating of the hunk.
+
+### Upgrading
+
+- Nothing to do. Old records stay readable; tours before 1.30.0 are not in the ledger. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.29.0] - 2026-12-31
 
 The run ledger now shows which plan sections people fix before they approve.

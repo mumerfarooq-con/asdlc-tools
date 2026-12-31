@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The run ledger writer, sourced (never run) by the instrumented scripts and ledger.sh only: impact-scan.sh,
-# plan-state.sh, run-state.sh, jira-context.sh, review-mode.sh, review-report.sh, review-queue.sh, ledger.sh.
+# plan-state.sh, run-state.sh, jira-context.sh, review-mode.sh, review-report.sh, review-queue.sh, review-record.sh, ledger.sh.
 # lib.sh and plan-lib.sh never source it (so trap-write.sh, edit-guard.sh and plan-approve.sh never load it);
 # tests/jira/test-hygiene.sh pins the list. It sets no shell option and no trap outside its own subshells, prints
 # nothing when sourced, and sources scripts/key-lib.sh (ASDLC_KEY_RE) once. A second sourcing does nothing (the guard
@@ -61,6 +61,7 @@ asdlc_ledger__table() {
     review_mode)  printf -v ASDLC_LEDGER__T '%s ' 'id:id' 'mode:enum!' 'capped:int' 'files:int' 'lines:int' ;;
     review_tier)  printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'tier:enum!' 'reasons:reasons' 'rows:int' 'skim:enum' 'warnings:int' 'exit:int' ;;
     review_queue) printf -v ASDLC_LEDGER__T '%s ' 'waiting:int' 'building:int' 'max:int' 'full:int' ;;
+    review_tour)  printf -v ASDLC_LEDGER__T '%s ' 'id:id!' 'hunks:int' 'match:int' 'partly:int' 'mismatch_code:int' 'mismatch_reader:int' 'mismatch:int' 'has_outcomes:int' ;;
     *) ASDLC_LEDGER__T=""; return 1 ;;
   esac
 }

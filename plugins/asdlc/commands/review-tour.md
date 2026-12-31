@@ -49,18 +49,27 @@ anything else stops me with a permission prompt. All git goes through `${CLAUDE_
    never "is this right?".
 3. **STOP and wait for my answer.** Do not show the next hunk, and do not answer for me, until I have answered.
 4. Check my answer against the code and cite `file:line`: "matches the code", "partly: <file:line>" or
-   "doesn't match: <file:line shows ...>".
+   "doesn't match: <file:line shows ...>". Note the outcome for the hunk: "matches the code" is `match`,
+   "partly" is `partly` (on "partly", ask nothing more).
+   On "doesn't match", ask ONE more question, "Was the code wrong, or your reading of it?", and STOP for
+   my answer. "The code was wrong" is `mismatch-code`; "my reading was wrong" is `mismatch-reader`. If I
+   don't say, ask once more (at most two asks in all); if I still don't say, the outcome is `mismatch`.
+   Never decide for me.
+   If I say "your check was wrong", check again, cite `file:line`, and say which way it came out: `match`
+   or `partly` from that second check, or, if it still doesn't match, ask the mismatch question above.
+   The outcome from the second check replaces the one noted before.
 5. If I say "skip", that hunk is not reviewed.
 6. A reply that is not an answer ("ok", "next", "go on", "?") is not one: ask once whether I mean an
    answer or a skip, and do not check it until I say.
 
 ## 4. The record
-- List the hunks I answered and every mismatch.
+- List each hunk I answered with its outcome (`match`, `partly`, `mismatch-code`, `mismatch-reader` or `mismatch`).
 - Show the exact command and run it only after I confirm:
   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-record.sh add <KEY> <PR> <sha40> <answered hunks>`
-  Build each hunk from the report's JSON row as `<file>:<start>-<end>`, never from the report's text;
+  Build each hunk from the report's JSON row as `<file>:<start>-<end>=<outcome>`, never from the report's text;
   a hunk picked by the tour uses its own file and head-version line range, in the same form
-  (no answered hunks: record nothing and say so).
+  (no answered hunks: record nothing and say so). The outcomes stay in the local record; the posted
+  comment does not show them.
 - Bitbucket PR: then show, and run only after I confirm:
   `${CLAUDE_PLUGIN_ROOT}/jira/scripts/bb-pr-comment.sh <PR_ID> --record --file <path add printed>`
 - GitHub or a local branch: stop after the local record.
