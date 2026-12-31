@@ -154,7 +154,48 @@ for rep in high normal; do
   run "$RR" add PROJ-1 7 "$SHA1" "${hunks[@]}"; assert_eq "$CODE" "0" "$rep.md: add accepts the rows"
   assert_eq "$(head -1 plans/PROJ-1/human-review.comment.md | "$RR" parse-comment)" "$SHA1" "$rep.md: parse-comment reads it back"
   assert_eq "$(tail -n1 plans/PROJ-1/human-review.jsonl | jq -c .hunks)" "$(printf '%s\n' "${hunks[@]}" | jq -R . | jq -sc .)" "$rep.md: hunks recorded as built"
+  oh=(); for h in "${hunks[@]}"; do oh+=("$h=match"); done
+  run "$RR" add PROJ-1 7 "$SHA2" "${oh[@]}"; assert_eq "$CODE" "0" "$rep.md: add accepts rows with =match"
+  assert_eq "$(tail -n1 plans/PROJ-1/human-review.jsonl | jq -c .hunks)" "$(printf '%s\n' "${hunks[@]}" | jq -R . | jq -sc .)" "$rep.md: hunks plain with outcomes"
 done
+
+t "add: outcomes are stored in order; the hunks stay plain; the comment is unchanged"
+sandbox
+run "$RR" add PROJ-1 7 "$SHA1" a.py:1-2=match b.py:3-4=partly c.py:5-6=mismatch-code d.py:7-8=mismatch-reader e.py:9-9=mismatch
+assert_eq "$CODE" "0" "exit"
+assert_eq "$(jq -c 'del(.at)' plans/PROJ-1/human-review.jsonl)" \
+  "{\"v\":1,\"pr\":7,\"sha\":\"$SHA1\",\"hunks\":[\"a.py:1-2\",\"b.py:3-4\",\"c.py:5-6\",\"d.py:7-8\",\"e.py:9-9\"],\"outcomes\":[\"match\",\"partly\",\"mismatch-code\",\"mismatch-reader\",\"mismatch\"]}" "record"
+assert_eq "$(cat plans/PROJ-1/human-review.comment.md)" "$(printf '[asdlc] Human review: hunks a.py:1-2, b.py:3-4, c.py:5-6, d.py:7-8, e.py:9-9 at %s\nReviewed in /asdlc:review-tour. This record is written by the reviewer'"'"'s own tooling.' "$SHA1")" "comment text has no outcomes"
+assert_eq "$(head -1 plans/PROJ-1/human-review.comment.md | "$RR" parse-comment)" "$SHA1" "parse-comment reads it"
+run "$RR" last PROJ-1 7; assert_eq "$OUT" "$SHA1" "last reads a line with outcomes"
+run "$RR" add PROJ-1 7 "$SHA2" 'dir/a=b.py:1-2'; assert_eq "$CODE" "0" "'=' in a name is a plain hunk"
+assert_eq "$(tail -n1 plans/PROJ-1/human-review.jsonl | jq -c '[.hunks, has("outcomes")]')" '[["dir/a=b.py:1-2"],false]' "stored plain"
+run "$RR" add PROJ-1 7 "$SHA2" 'dir/a=b.py:1-2=match'; assert_eq "$CODE" "0" "'=' in a name, with an outcome"
+assert_eq "$(tail -n1 plans/PROJ-1/human-review.jsonl | jq -c '[.hunks, .outcomes]')" '[["dir/a=b.py:1-2"],["match"]]' "stored with outcome"
+run "$RR" last PROJ-1 7; assert_eq "$OUT" "$SHA2" "last after outcomes"
+
+t "add: a mix of outcomes, or an unknown outcome, is refused and writes nothing"
+sandbox
+bad "mixed outcome and none"  PROJ-1 7 "$SHA1" a.py:1-2=match b.py:3-4
+bad "none then outcome"       PROJ-1 7 "$SHA1" a.py:1-2 b.py:3-4=partly
+bad "unknown outcome"         PROJ-1 7 "$SHA1" x:1-2=bogus
+bad "an outcome near a real one" PROJ-1 7 "$SHA1" x:1-2=mismatch-foo
+bad "an outcome in capitals"  PROJ-1 7 "$SHA1" x:1-2=Match
+bad "empty outcome"           PROJ-1 7 "$SHA1" x:1-2=
+bad "bad hunk with outcome"   PROJ-1 7 "$SHA1" ../x.py:1-2=match
+run "$RR" add PROJ-1 7 "$SHA1" a.py:1-2=match b.py:3-4; assert_contains "$ERR" "every hunk or to none" "says why"
+run "$RR" add PROJ-1 7 "$SHA1" x:1-2=bogus; assert_contains "$ERR" "want path:start-end[=outcome]" "usage text"
+
+t "hygiene: the tour asks the mismatch question and builds hunks with outcomes"
+assert_contains "$RT" "Was the code wrong, or your reading of it?" "tour: the mismatch question"
+assert_contains "$RT" "<file>:<start>-<end>=<outcome>" "tour: hunks carry an outcome"
+assert_contains "$RT" "your check was wrong" "tour: the user can dispute the check"
+assert_contains "$RT" "the outcome is \`mismatch\`" "tour: undecided is mismatch"
+assert_contains "$RT" "at most two asks in all" "tour: the undecided rule counts its asks"
+assert_contains "$RT" "if it still doesn't match, ask the mismatch question above" "tour: a disputed check that still fails goes back to the question"
+assert_contains "$RT" "The outcome from the second check replaces the one noted before." "tour: a second check replaces the outcome"
+assert_contains "$RT" "on \"partly\", ask nothing more" "tour: partly gets no extra question"
+assert_contains "$RT" "comment does not show them" "tour: the comment does not show outcomes"
 
 t "usage"
 run "$RR"; assert_eq "$CODE" "2" "no subcommand"; run "$RR" bogus; assert_eq "$CODE" "2" "unknown subcommand"

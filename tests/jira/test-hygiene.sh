@@ -2331,7 +2331,7 @@ assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/
 t "1.28.0: the run ledger is loaded by an exact list of files, never by lib.sh, plan-lib.sh, plan-approve.sh or trap-write.sh"
 # The list is final (Tasks B-D add the sourcing lines): the pin says no file OUTSIDE it sources ledger-lib.sh.
 # A file in the list that does not source it yet passes. An unlisted file naming the library fails, comments aside.
-ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh ledger.sh "
+ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh review-record.sh ledger.sh "
 ledger_bad=""
 for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$ROOT"/plugins/*/hooks/*.sh; do
   [ -f "$f" ] || continue

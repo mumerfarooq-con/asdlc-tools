@@ -1182,7 +1182,11 @@ confirmed before it is posted.
 a record only for the hunks you answered: a line in `plans/<KEY>/human-review.jsonl` and, for a
 Bitbucket PR and with your confirmation, the `[asdlc] Human review:` comment. For a GitHub PR or a
 local branch the record stays local (a branch with no PR records PR `0`; with no plan nothing is
-recorded). The record is an **honesty aid, not a security control**: a model with shell access could
+recorded). Since 1.30.0 each answered hunk also gets an outcome in the local record (`match`, `partly`,
+`mismatch-code`, `mismatch-reader`, or `mismatch` when you do not say which): on a mismatch the tour asks
+"Was the code wrong, or your reading of it?". The outcomes stay local (`human-review.jsonl` and the run
+ledger); the posted comment is unchanged, so nobody feels pushed to blame their own reading on a
+teammate's PR. The record is an **honesty aid, not a security control**: a model with shell access could
 write the same line or post the same comment, and nothing here proves a person read anything.
 What it gives you is a visible, checkable claim that leaves the queue only when it names the PR's
 current head commit; a new push makes it stale. Compare the trust model of the stale check above.
@@ -1231,7 +1235,7 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
   critic rows by severity, slices), `plan_status` (id, from, to, hash prefix), `approval_edit` (id, hash prefixes, and counts only: changed sections and lines between the stamped plan and the approved one when the build starts, lines per section kind, questions answered, critic rows you accepted), `plan_log` (id, task,
   role, verdict), `ticket_check` (id, fresh/stale/unchecked, rest/mcp), `review_mode` (mode, capped,
   files, lines; id with `--plan`), `review_tier` (id, tier, reasons, rows, skim, warnings, exit code),
-  `review_queue` (waiting, building, max, full).
+  `review_queue` (waiting, building, max, full), `review_tour` (id, hunks answered, counts per outcome, and `has_outcomes` (0/1); written by each `review-record.sh add`, so a second tour of the same PR counts again; tours before 1.30.0 are not in the ledger).
 - **Local only.** Nothing is sent anywhere, and nothing is written in the repository. The approval step
   (`plan-approve.sh`) and `trap-write.sh` never write to it.
 - **Off:** set `ASDLC_LEDGER=0` (any value other than empty or `1` turns it off) in the shell that starts
@@ -1241,7 +1245,8 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
   overall, the count and median minutes of planning (scan to stamp), stamp to execute (includes the wait
   for your approval), task build (from the end of the previous task's passing test, or the start of
   execution, to this task's passing test, so it covers the executor, review and test steps), and AI review (review start to PR opened or waiting), plus verdict
-  counts, the tier mix, review modes, queue-full counts and ticket-check results. It needs jq.
+  counts, the tier mix, review modes, queue-full counts, ticket-check results and review tours. It needs jq.
+  The review tours block counts tours with outcomes, the hunks answered, and each outcome (match, partly, mismatch-code, mismatch-reader, and mismatch where you did not say which); tours with plain hunks (no outcomes) are counted apart. Code mismatches show the AI review's risk tier at the time, a PR-level proxy (not a rating of the hunk; a code mismatch on a `skim` PR is the strongest signal): each tour pairs with the latest tier of the same ticket at or before the tour, and a report that failed to build shows as "no report". Tours before 1.30.0 are not in the ledger.
   A phase is paired over all of a plan's events; `--since` then keeps the samples that end on or after that
   day. Reviews started again before the plan is done overlap in the AI review samples. The "approval
   edits" block counts the first `approval_edit` per plan and stamp (taken over all events, before `--id`
@@ -1316,7 +1321,7 @@ confirm a merge or empty the review queue.
 - `impact-scan.sh` — the planner's repo search (see Impact scan above); also in the plugin's shared `scripts/`.
 - `bb-open-pr.sh`, `bb-pr-comment.sh` — open a PR (`--description-file <path>`: a file under `plans/`, same rules as `--file`), comment on it (marker rule, `--file`, `--record`).
 - `review-queue.sh` — the review queue (see Human review). `review-record.sh` — `add | last | parse-comment`,
-  the human-review record store; no network.
+  the human-review record store (`add` takes `path:start-end[=outcome]` hunks); no network.
 - `pr-description.sh` — `<plan> <base> <head>` writes `plans/<KEY>/pr-description.md` (Why, What changed, How it was tested, Review) for the PR `jira-run` opens; no network, never prints the text, so over REST the orchestrator never reads the description. (The MCP form, `bb-open-pr.sh --mcp-args`, prints the call with the description text, which reaches the session; `jira-run` never uses Bitbucket MCP, so that path is only for a manual run.) Pass it to `bb-open-pr.sh --description-file`.
 - `review-brief.sh` — `diff | check` for the reviewer brief, by ticket key or, with `--id <ID>` right
   after the verb, by review id (since 1.27.0, for `/asdlc:review-pr --brief`). `review-report.sh`
@@ -1393,7 +1398,7 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `pr-description.sh <plan> <base> <head>` | `0` written, prints path and counts; `1` git diff failed; `2` refused, no file written: bad arguments or ref, no merge base, no header block, a bad ticket key, no Goal, bad slices, a secret-like string, a symlink, too long |
 | `review-mode.sh [--cap security] [--plan <plan>] [base] [head] …` | `0` prints `council`, `security` or `solo` (`council` when the diff cannot be measured); `1` no base given and `TARGET_BRANCH` empty or unset, nothing printed (review-pr's automatic depth reads any non-zero exit as `security`, jira-run as `council`); `2` a ref with bad syntax, or `--cap` or `--plan` misused (no value, an empty or `-` value, twice, after the refs); a `--plan` path of the wrong form, an unreadable plan, a diff over the 20 MB scan cap or a bad `SENSITIVE_TOPICS` word is `council` (exit 0), not an error |
 | `review-queue.sh [--plans-dir] [--all]` | `0` under the cap (or `REVIEW_QUEUE_MAX=0`); `18` cap reached: no room for one more build; `2` refused: usage, bad `REVIEW_QUEUE_MAX`, `BB_WORKSPACE`/`BB_REPO` unset or bad, build claims could not be listed, `--fixtures`/`--conf` without the test opt-in |
-| `review-record.sh add <KEY> <PR> <sha40> <hunk>…` | `0` record written, prints the comment file path; `2` nothing written: a missing argument, bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, or a symlink |
+| `review-record.sh add <KEY> <PR> <sha40> <hunk>[=<outcome>]…` | `0` record written, prints the comment file path; `2` nothing written: a missing argument, bad key, PR id (not a plain number: no leading zero, at most 18 digits), sha, hunk, an unknown outcome, outcomes on only some hunks, or a symlink |
 | `review-record.sh last <KEY> [PR]` | `0` prints the newest sha, or nothing; `2` bad key or PR id (as `add`) |
 | `review-record.sh parse-comment` | `0` prints the sha; `1` the first line is not a human-review record |
 | `review-record.sh` (other verb) | `2` usage |

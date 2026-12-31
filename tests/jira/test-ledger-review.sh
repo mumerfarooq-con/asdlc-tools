@@ -234,4 +234,26 @@ assert_eq "$(evs | jq -r .ev | tr '\n' ' ')" "review_queue " "only the queue eve
 t "review_queue: a refusal (2) writes nothing"
 q_under; rm -rf "$LR"; run "$Q" --bogus; assert_eq "$CODE" "2" "exit"; assert_eq "$(nlines)" "0" "no event"
 
+# ---- review_tour -------------------------------------------------------------------------------
+r_box() { qbox; }
+t "review_tour: outcomes counted; golden with the ledger on and off"
+both r_box "$RRC" add PROJ-1 7 0123456789abcdef0123456789abcdef01234567 a.py:1-2=match b.py:3-4=partly c.py:5-6=mismatch-code d.py:7-8=mismatch-code e.py:9-9=mismatch-reader f.py:1-1=mismatch
+assert_eq "${G1%%|*}" "0" "exit"
+assert_eq "$(evs)" '{"v":1,"ev":"review_tour","id":"PROJ-1","hunks":6,"match":1,"partly":1,"mismatch_code":2,"mismatch_reader":1,"mismatch":1,"has_outcomes":1}' "event"
+
+t "review_tour: plain hunks write has_outcomes=0 and zero counts"
+both r_box "$RRC" add PROJ-1 7 0123456789abcdef0123456789abcdef01234567 a.py:1-2 b.py:3-4
+assert_eq "$(evs)" '{"v":1,"ev":"review_tour","id":"PROJ-1","hunks":2,"match":0,"partly":0,"mismatch_code":0,"mismatch_reader":0,"mismatch":0,"has_outcomes":0}' "event"
+
+t "review_tour: no path reaches the ledger"
+r_box; rm -rf "$LR"; run "$RRC" add PROJ-1 7 0123456789abcdef0123456789abcdef01234567 CANARY-dir/x.py:1-2=match
+assert_eq "$CODE" "0" "exit"; assert_not_contains "$(ledger_text)" "CANARY" "no path"; assert_eq "$(nlines)" "1" "one event"
+
+t "review_tour: refusals write nothing, same output on and off"
+both r_box "$RRC" add PROJ-1 7 0123456789abcdef0123456789abcdef01234567 a.py:1-2=match b.py:3-4
+assert_eq "${G1%%|*}" "2" "mixed refused"
+both r_box "$RRC" add PROJ-1 7 0123456789abcdef0123456789abcdef01234567 x:1-2=bogus
+assert_eq "${G1%%|*}" "2" "unknown outcome refused"
+assert_eq "$(nlines)" "0" "no event"
+
 finish
