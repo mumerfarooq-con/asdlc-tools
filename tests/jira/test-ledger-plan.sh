@@ -331,7 +331,11 @@ sandbox; mkdir -p plans; mkplan G; export ASDLC_LEDGER=1; fresh
 "$PS" stamp plans/G.plan.md >/dev/null; printf '\377\376 bad\n' > plans/G/.stamped.md; approve_plan plans/G.plan.md
 run "$PS" set plans/G.plan.md status executing; assert_eq "$CODE" "0" "exit"
 assert_eq "$(ledger | grep -c '"ev":"plan_status"')" "1" "the status event is still written"
-assert_eq "$(ledger | grep -c approval_edit || true)" "0" "and no approval_edit"
+# awk reads the bytes or gives up depending on the platform (macOS awk stops, Linux mawk/gawk read them under LC_ALL=C):
+# either way set's output and exit are unchanged (the golden above) and no raw byte reaches the ledger.
+ae="$(ledger | grep -c approval_edit || true)"
+case "$ae" in 0|1) ok ;; *) nok "at most one approval_edit for a non-UTF-8 copy, got $ae" ;; esac
+assert_eq "$(ledger | LC_ALL=C grep -c "$(printf '\377')" || true)" "0" "no raw byte from the copy reaches the ledger"
 unset ASDLC_LEDGER
 
 t "off: with ASDLC_LEDGER=0 nothing is written by any of them"
