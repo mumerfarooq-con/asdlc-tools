@@ -1,10 +1,10 @@
-# tools/replay: escaped-bug harness (slice 1)
+# tools/replay: escaped-bug harness
 
 Maintainer tools, not part of either plugin: no command, agent or hook refers to them, and they ship no release of their own.
 They measure review quality against **bugs that escaped**: a fix whose removed lines came from an earlier PR's own diff. This
 slice is the deterministic half: mine the candidates from git (`escape-mine.sh`) and score saved review reports against them
 by location, was the escaped line cited (`replay-score.sh`). Whether a finding names the right mechanism and consequence
-stays with a human or a later optional LLM pass; slice 2 adds paid blind-clone runs. Nothing here calls a model or the network.
+stays with a human or a later optional LLM pass. Slice 1 calls no model and no network; `replay-run.sh` (slice 2) is the one tool that runs a model, and only for cases the owner lists.
 
 Needs bash (3.2 or 5), git, jq 1.6 or newer, and POSIX tools (mawk-safe awk). No Python.
 
@@ -114,6 +114,138 @@ Limits: citations in **diff coordinates** (the line within a hunk, or the new-fi
 count as misses; a prose sentence that happens to look like `name.ext:N` counts as a citation. Exit codes: 0 scored (also when
 the report cites nothing), 1 a jq or awk step failed, 2 usage error or an unreadable or invalid input.
 
+## replay-run.sh
+
+```
+tools/replay/replay-run.sh --repo <path> --candidates <file> --cases <file> --plugin-dir <dir> --model <m>
+    [--base-name main] [--cap 5] [--total-cap 50] [--timeout 900] [--also <dir>] [--out <dir>] [--rerun] [--dry-run] [--keep-clone]
+```
+
+Produces the review reports that `replay-score.sh` scores. For each case the **owner** listed in `--cases` it builds a blind clone
+of the PR, runs one review arm headless with `claude -p` under a cost cap, saves the report, scores it against every escape of that
+PR, and appends one line to `results.jsonl` (format in schema.md). **It spends money, so it runs only the cases in the cases file**
+and records that file's sha256 in each result. Nothing paid runs until the owner has confirmed the cases.
+
+**Cases file** (owner-written): one case per line, `<fix-sha>[ <pr_merge-sha>] <arm>`; 7 to 40 lowercase hex digits; blank lines and
+`#` comments are ignored. The `pr_merge` is needed only when the fix is in two PRs. Arms: `review-solo`, `review-council`,
+`review-auto` (the asdlc plugin's `/asdlc:review-pr`, with `--solo`, `--council` or no flag) and `impact` (the ovo plugin's
+`/ovo:impact`). `--plugin-dir` is the one plugin under test; its `.claude-plugin/plugin.json` name must be `asdlc` for the review
+arms and `ovo` for `impact`, else the whole file is refused before anything is built. Every line is resolved against the candidate
+file first (an unknown fix, an ambiguous one or a bad arm stops everything with nothing spent).
+
+**Case resolution.** From the candidate's `pr_merge`: two parents give head = second parent, base = merge base of the parents; one
+parent (squash) gives head = the commit, base = its parent. Scoring uses every candidate line with the same `pr_merge`, so a PR
+with several escapes is scored against all of them and the best verdict counts.
+
+**Blind clone.** In a fresh `mktemp -d` outside any git work tree and outside the data directory: `git init`, one `git fetch
+--no-tags --no-write-fetch-head <source path> <head>:refs/heads/pr` (protocol v2, the PR head with its full ancestry, never a
+remote), `refs/remotes/origin/<base-name>` set to the base, `origin/HEAD` pointing at it, `pr` checked out, `FETCH_HEAD` and
+`.git/logs` deleted. Before any spend it checks: every fix of the PR (and the merge commit of a two-parent PR) is absent;
+nothing is reachable that is not an ancestor of the head; exactly the three refs exist; no remote is configured; no file under
+`.git` contains the source path; a merge base with the base ref exists. Any failure stops with exit 1 and nothing spent. The
+source repository is only read. The harness's own git calls use one shared hardening (`git-harden.sh`, also used by `escape-mine.sh`) per command: no user or system
+config, no textconv, external diff, gpg, fsmonitor or hooks, no `GIT_DIR` and friends; the child does not inherit it. The run can
+write under `.git` (the clone is its own to edit), so after it and before any harness git call the harness resets `.git/config`
+to a fixed text, deletes `.git/hooks`, `.git/info`, `.git/config.worktree`, `.git/commondir`, `.git/objects/info/alternates` and
+`.git/objects/info/http-alternates`, and runs the blind-clone checks again (an alternates file is one of them). Before that reset it compares `.git/config`, `.git/info`, `.git/hooks`, `commondir`,
+`config.worktree` and the alternates files with how it left them; any difference makes the run **tainted**: it is reset as above,
+but the result line says `tampered: true`, `verdict: "tainted"`, `best: null` and nothing is scored. `dirty` then also counts gitignored and excluded files
+(`--ignored`). `--plugin-dir` inside the source repository or the out directory is refused (the deny rules would block its own scripts).
+
+**The command** (one run; `claude` must be on the PATH):
+
+```
+cd <clone> && env -i PATH=.. HOME=.. USER=.. LOGNAME=.. TMPDIR=.. LANG=.. TERM=.. SHELL=.. (those that are set)
+  ENABLE_CLAUDEAI_MCP_SERVERS=false ASDLC_LEDGER=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+  <full path of claude> -p "<prompt>" --plugin-dir <dir> --setting-sources "" --settings <run dir>/settings.json
+  --strict-mcp-config --mcp-config '{"mcpServers":{}}' --model <m> --output-format json --max-budget-usd <cap>
+  --no-session-persistence < /dev/null
+```
+(`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1` are also set on the `env -i` line, so the child's git
+reads neither the owner's nor the system git config.)
+
+Prompts: `/asdlc:review-pr pr origin/<base-name> --solo|--council|(none) --id rr-<first 10 hex of the fix>`, and
+`/ovo:impact --base origin/<base-name>` (plus `--also <dir>` when given, an absolute directory that must not hold the source).
+`--dry-run` prints this line and the settings JSON for each case, and the budget, without creating or running anything.
+
+- **`--setting-sources ""`.** On the installed CLI the flag takes a comma-separated list of `user`, `project`, `local`; the empty
+  value names none of them, so no user, project or local settings file is read and only `--settings` applies. This could not be
+  proven without running the real `claude`, so the **first paid run must confirm it** (look at `claude.json` and the transcript
+  of the first run for a user-level permission or hook that should not be there) before more runs follow. The repository's own
+  `CLAUDE.md` (a file of the PR head) is part of what is reviewed and may still load, and `~/.claude/CLAUDE.md` may load too: the
+  flag names settings, not memory files. Treat that as open until the first run shows otherwise.
+- **The settings file** is the only permission source, and it is allow-only: in headless `-p` mode a tool use that no allow rule
+  matches is denied. Allowed: `Read(//<clone>/**)` and `Read(//<plugin dir>/**)` (and `--also` for `impact`), `Edit` and `Write`
+  inside the clone, `Bash(git diff|log|show|rev-parse|merge-base|ls-files|blame|status:*)`, plus the allowed-tools line of the arm's
+  own command with the plugin path filled in (a bare `Read`, `Grep`, `Glob`, `Edit` or `Write` on that line is dropped: the scoped
+  rules above replace it). **No `Grep`, `Glob`, `grep`, `find` or `ls`:** that Claude Code scopes Grep and Glob by `Read` path rules
+  is not confirmed in this repository, so they are not granted; a reviewer reads with `Read` and `git ls-files`. Denied on top
+  (defence in depth): `Edit` and `Write` under `<clone>/.git`; `git fetch|remote|clone|push|pull|config`, `gh`, `curl`, `wget`,
+  `WebFetch`, `WebSearch`; `git -C`, `-c`, `--git-dir`, `--work-tree`, `--exec-path` and `--no-index` as the first options, and
+  `--no-index`, `--output`, `--ext-diff`, `--contents`, `--git-dir`, `--work-tree`, `--exec-path`, `--ignore-revs-file`, `-O` and `--orderfile` anywhere after an allowed
+  subcommand; and `Read`, `Edit`, `Write` and any `Bash` mentioning the source repository, the out directory, the candidates and
+  cases files, `$ASDLC_REPLAY_HOME`, `~/.asdlc` and `~/.claude`. Not expressible: `-C` after a subcommand is a legitimate copy-detection flag
+  (`git blame -C`), so it is not denied; the `git -C <dir>` form is both denied and not allowed. The command's `allowed-tools` line
+  must parse (at least one entry, balanced parentheses, no comma inside a rule) or the run is refused before any spend; a test
+  parses the real `review-pr.md` and `impact.md`. The `Bash(*<path>*)` denies match literal text only, so the clone, not the rules,
+  is what keeps the source out.
+- **Environment.** The child runs under `env -i` with only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `TERM`, `SHELL` (those
+  that are set), `ENABLE_CLAUDEAI_MCP_SERVERS=false` and `ASDLC_LEDGER=0`: nothing else is inherited (no `GIT_*`, cloud keys, tokens,
+  `CLAUDE_CODE_*`), except `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, which keep the
+  child's git from reading the owner's or the system config. **Authentication must come from the CLI's own login** (the files under `HOME`); an API key or
+  `CLAUDE_CODE_OAUTH_TOKEN` in your environment is not passed on. `claude` is called by its full path (BSD `env -i` would not find it).
+- **Transcripts.** `--no-session-persistence` keeps the session off disk. The raw JSON and stderr are in the run directory.
+- A watchdog stops the run after `--timeout` seconds: the whole process group (claude leads its own), TERM, then KILL after 2 s; the
+  result says `timed_out` and the cost is the cap. An EXIT, INT or TERM trap does the same, waits, and removes the clone unless
+  `--keep-clone` (then its path is printed). A script started as a background job (`&`) never receives a trapped INT (the shell
+  ignores it); TERM works.
+- **Not an access control.** The cases file and the caps are conventions: anything that can run the script can write its own cases
+  file and pass a higher cap, and `results.jsonl` is a plain file. They keep the owner honest, not an agent out.
+
+**After the run.** The report is read exactly: `plans/pr-review-rr-<short>.md` (the lens files `plans/pr-review-rr-<short>*.md` and
+`plans/rr-<short>/` are copied too), or the single `.ovo/impact/*/impact.md` (none or several: `no-report`). `dirty` is true when
+`git status --porcelain -uall --ignored` shows anything beyond those outputs and `.ovo/`; the list is `dirty.txt` in the run directory.
+
+**Before the first paid run** (the stub cannot show these; one short run with `--cap 1` and a canary file outside the clone does):
+
+- `--setting-sources ""` is accepted by the CLI and loads no user, project or local settings (no user-level permission, hook or
+  plugin appears in `claude.json`).
+- Whether `~/.claude/CLAUDE.md` and user-level skills or agents load despite it: put a canary line in a throwaway copy and see if the
+  run mentions it. If they load, run with a scratch `HOME` that holds only the CLI login.
+- A canary file outside the clone (and outside the plugin directory) cannot be read: ask the run to read it; the denial should show.
+  Also confirm that an unlisted tool (`Grep`, `Glob`, `Bash(ls)`) is denied rather than prompted in `-p` mode.
+- Writes under `.git` are denied: ask the run to write a file under `.git/info` and confirm the denial (a run that changes
+  anything there is marked `tainted`, so this shows whether the deny rules hold).
+- The council's subagents (`--council` runs three panelists and a chair) run under the same allow list: look for a denial or a
+  permission prompt in their part of the transcript, and for a report that lacks a lens because a tool was missing.
+- The report lands at `plans/pr-review-rr-<short>.md` (the contract is `plugins/asdlc/commands/review-pr.md`: its `--id` names the
+  report `plans/pr-review-<id>.md`; the harness passes `--id rr-<first 10 hex of the fix>` and reads that file). If `review-pr.md`
+  changes that naming, `case_id` and the collector in `replay-run.sh` change with it.
+
+**Budget.** Under a `mkdir` lock (`<out>/.budget.lock`, a stale one of a dead process is cleared), the sum of `cost_usd` of the
+lines with the same `plugin_ref` (pending lines included) plus this run's cap must not exceed `--total-cap` (default 50, the per
+release budget); otherwise the run is refused with exit 3 and what is left is printed. Before spending a `pending` line costed at
+the cap is appended; afterwards it is replaced by the result. An interrupted run leaves its pending line, so the budget stays
+conservative; remove the line by hand when you know nothing was spent. `--max-budget-usd` can overshoot slightly, so a result's
+`cost_usd` can exceed its cap by a little; a run with no JSON from `claude` is costed at the cap. The `plugin_ref` is
+the `version` in the plugin directory's `plugin.json` (per release: editing the plugin does not open a new budget). A case already
+in `results.jsonl` for the same `plugin_ref`, fix and arm is refused (exit 2) unless `--rerun`. After a run that fails systematically
+(a non-zero exit with no JSON, or an error result with no turn) the remaining cases are not run (exit 1): it is costed at the cap once.
+
+**Out directory.** Default `runs/` beside the candidates file (which `escape-mine.sh` puts at `<data>/<slug>/candidates.jsonl`, so
+`<data>/<slug>/runs/`; the default follows `--candidates`, so another candidates file gets another out directory, results file and budget): 0700 directories and 0600 files, a symlink or a directory of someone else's refused, and an out directory
+inside a git work tree refused. Each run has its own `<pr>-<short fix>-<arm>-<UTC>` directory that is never reused. With no PR number the name starts with `nopr`. The out directory follows the candidates file: a different `--candidates` means a different `runs/` (and a different budget file) unless `--out` is given.
+
+Exit codes: 0 every case ran (a run with no report counts), 1 a git, jq or run step failed (including a failed blind-clone check, and a systematically failing run),
+2 usage error or a refusal, 3 the budget refused a run, 130 and 143 interrupted or terminated.
+
+Tests use a stub `claude` (`tests/replay/fixtures/claude-stub.sh`) that records its arguments, environment and directory; the test
+file refuses to run when `command -v claude` is not the stub. The real `claude` is never run by a test.
+
+Privacy: the cases, candidates and results hold identifiers and line numbers of your own repository and stay local; the blind
+clone holds the PR's code in a temporary directory that is removed. Nothing is sent anywhere by this tool; what `claude` itself
+sends is `claude`'s business, so run it only on code you may send to the model.
+
 ## Changes
 
 - Slice 1 (2026-12): `escape-mine.sh`, `replay-score.sh` and the candidate schema. No plugin release: neither plugin changed.
@@ -122,3 +254,4 @@ the report cites nothing), 1 a jq or awk step failed, 2 usage error or an unread
   prefixes, `pass`/`pwd` names) with a test that pins it to `review-lib.sh`'s list; `"v":1` in every candidate; the head line
   follows a file renamed after the PR; the default key skips `SHA-256`, `UTF-8` and the like; the scorer reads "Human-must-read"
   headings, stops a bullet's severity at a blank line, and reads a top-level `findings` object and a list followed by a later `]`.
+- Slice 2 (2026-12): `replay-run.sh`: blind-clone replays of owner-listed cases through one review arm, a cost cap per run and a total cap per `plugin_ref`, `results.jsonl`. No plugin release.

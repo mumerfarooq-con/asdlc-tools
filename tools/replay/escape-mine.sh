@@ -30,16 +30,16 @@
 #
 # Exit codes: 0 done (also when no candidate was found), 1 a git or jq step failed, 2 usage error or a refused repository or path.
 set -euo pipefail
-export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
-# No user or system git config (git 2.32 and newer honour GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM; GIT_CONFIG_NOSYSTEM is older).
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+export LC_ALL=C
 umask 077
 TAB=$'\t'
 HERE="$(cd "$(dirname "$0")" && pwd -P)" || exit 1
 # One hash rule for the slug: the run ledger's.
 # shellcheck source=../../plugins/asdlc/scripts/ledger-lib.sh
 . "$HERE/../../plugins/asdlc/scripts/ledger-lib.sh"
+# The one git hardening (per command, not exported).
+# shellcheck source=git-harden.sh
+. "$HERE/git-harden.sh"
 
 usage() { sed -n '2,/^# Exit codes:/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die() { echo "escape-mine: $*" >&2; exit 2; }
@@ -109,8 +109,7 @@ fi
 # Every git call reads only, and runs no program the mined repository names: its config (textconv, external diff, gpg.program, fsmonitor,
 # hooks) is never allowed to start one (the wrapper below, plus --no-textconv, --no-ext-diff and --no-show-signature on each call that
 # could use them). Paths print raw (no octal quoting of non-ASCII), with the a/ b/ prefixes whatever the user's config says.
-g() { git -c core.quotePath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.external= -c log.showSignature=false \
-  -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$REPO" "$@" </dev/null; }
+g() { gh_git "$REPO" "$@"; }
 g rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git work tree: $REPO"
 BASESHA="$(g rev-parse --verify --quiet "$BASE^{commit}")" || die "no such branch or commit in $REPO: $BASE"
 
@@ -129,7 +128,7 @@ if [ -z "$OUT" ]; then
   if [ -n "${ASDLC_REPLAY_HOME-}" ]; then HOME_DIR="$ASDLC_REPLAY_HOME"
   else [ -n "${HOME-}" ] || die "no HOME and no ASDLC_REPLAY_HOME"; HOME_DIR="${HOME%/}/.asdlc/replay"; fi
   case "$HOME_DIR" in /*) ;; *) die "ASDLC_REPLAY_HOME must be an absolute path" ;; esac
-  SLUG="$(cd "$REPO" && asdlc_ledger_slug)" || die "cannot work out the repository slug for $REPO"
+  SLUG="$(gh_env_here; cd "$REPO" && asdlc_ledger_slug)" || die "cannot work out the repository slug for $REPO"
   [ -e "$HOME_DIR" ] || mkdir -p "$HOME_DIR" || die "cannot create $HOME_DIR"   # umask 077: every directory it makes is 0700
   ensure_dir "$HOME_DIR"; ensure_dir "$HOME_DIR/$SLUG"
   OUT="$HOME_DIR/$SLUG/candidates.jsonl"
