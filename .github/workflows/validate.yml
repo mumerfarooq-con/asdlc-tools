@@ -19,3 +19,4 @@ jobs:
       - run: claude plugin validate --strict plugins/ovo
       - run: bash tests/jira/run.sh -j 4   # the runners have 4 cores
       - run: bash tests/ovo/run.sh -j 4
+      - run: bash tests/replay/run.sh -j 4

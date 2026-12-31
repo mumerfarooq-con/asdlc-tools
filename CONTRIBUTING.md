@@ -22,6 +22,7 @@ This repository holds two plugins and their marketplace: `plugins/ovo` (Ovo) and
    claude plugin validate --strict plugins/ovo
    bash tests/jira/run.sh        # asdlc's offline script tests (needs jq)
    bash tests/ovo/run.sh         # Ovo's offline script tests (needs jq)
+   bash tests/replay/run.sh      # the maintainer replay tools (tools/replay; needs jq and git)
    ```
 
    The scripts are written for macOS's bash 3.2 as well as bash 5; run a changed test file under `/bin/bash` too. CI runs bash 5 only.
@@ -45,7 +46,7 @@ This repository holds two plugins and their marketplace: `plugins/ovo` (Ovo) and
 
 ## Running the tests
 
-`tests/jira/run.sh` and `tests/ovo/run.sh` take the same options:
+`tests/jira/run.sh`, `tests/ovo/run.sh` and `tests/replay/run.sh` take the same options:
 
 ```
 bash tests/jira/run.sh                 # every file, as many at once as there are CPUs, slowest first

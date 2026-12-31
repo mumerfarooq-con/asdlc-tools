@@ -1,0 +1,67 @@
+# Candidate file format (schema version 1)
+
+`escape-mine.sh` writes one candidate per line (JSON Lines, UTF-8, no blank lines; an empty file means no candidate).
+`replay-score.sh` reads it. A candidate is one pair: a fix commit that removed or changed lines which an earlier PR's own
+diff had added. Readers must ignore keys they do not know; writers add new keys at the end of an object.
+
+```json
+{"pr":12,"pr_merge":"<40 hex>","pr_time":1700000000,"pr_files":3,"pr_lines":58,"key":"PROJ-31","fix":"<40 hex>",
+ "fix_time":1700432000,"fix_lines":6,"gap_days":5,
+ "blames":[{"file":"src/calc/total.txt","line":34,"head_file":"src/calc/total.txt","head_line":4,"sha10":"9f8e7d6c5b","text":"total = price * qty"}],
+ "score":76,"v":1}
+```
+
+Keys appear in this order; `v` is last. All integers are JSON numbers without a fraction.
+
+| key | type | meaning |
+| --- | --- | --- |
+| `pr` | integer or `null` | the PR number read from the subject of the commit that brought the PR to the base (the last `#N` of the matched text); `null` when `--pr-re` matched a subject with no number |
+| `pr_merge` | string, 40 hex | that commit: the merge commit (two parents) or the squash commit (one parent) |
+| `pr_time` | integer | its committer time, epoch seconds |
+| `pr_files` | integer | files the PR changed (`git diff --numstat -M`, merge base to PR head; for a squash PR, parent to commit; nothing excluded) |
+| `pr_lines` | integer | lines added plus removed in that diff (binary files count 0) |
+| `key` | string or `null` | the first match of `--key-re` in the fix message (default: a Jira-style key, two or more capitals then a dash and digits, such as `PROJ-12`, without the look-alikes `SHA-256`, `UTF-8`, `ISO-8601`, `RFC-`, `CVE-` and a few more; `--fix-key-re` when that was given and `--key-re` was not, with no such list), else `null`; a match holding a tab or a newline is `null` |
+| `fix` | string, 40 hex | the fix commit |
+| `fix_time` | integer | when the fix reached the base: the committer time of the first-parent commit that brought it (the commit itself when it was committed directly), epoch seconds |
+| `fix_lines` | integer | lines added plus removed by the fix in files that `--exclude` did not skip |
+| `gap_days` | integer | `(fix_time - pr_time) / 86400`, rounded down, never negative |
+| `blames` | array, at least one | the removed or changed lines of the fix that the PR's own commits wrote, ordered by `file` then `line` |
+| `score` | integer 0 to 100 | the ranking score below; higher means a more probable real escape |
+| `v` | integer | the schema version of this line, `1`; a reader that meets another value must not guess |
+
+Each element of `blames`:
+
+| key | type | meaning |
+| --- | --- | --- |
+| `file` | string | the path at the fix's parent (the fix's own diff, old side). Raw UTF-8: no quoting of non-ASCII characters |
+| `line` | integer, 1 based | the line number at the fix's parent (old side of the fix) |
+| `head_file` | string or `null` | the same file at the PR head; `null` when `head_line` is `null` |
+| `head_line` | integer or `null` | the number of that same line (same commit and original line) in the file at the PR head, which is the line the review saw; `null` when it was not found there (the file was absent at the head and no rename to it was found, or the line was changed by a later commit of the PR itself). A file renamed between the PR head and the fix is followed (`git diff -M` from the head to the fix's parent), so `head_file` can differ from `file` |
+| `sha10` | string, 10 hex | the first 10 characters of the commit that wrote the line |
+| `text` | string, optional | the line, at most 80 bytes cut on a UTF-8 boundary, with secret-looking values replaced by `[redacted]`; absent with `--no-text` |
+
+**Which coordinates to use.** A review report cites the lines of the PR as it was reviewed, so a scorer uses `head_file` and
+`head_line`, and falls back to `file` and `line` only when `head_line` is `null`. Those fall-back numbers describe a later
+state of the file and may be off by a few lines.
+
+**One line per (PR, fix) pair.** A fix touching lines of two PRs gives two lines (same `fix`, different `pr_merge`). A PR
+with several fixes gives several lines (same `pr_merge`). Lines of the same fix that belong to different PRs are separate
+candidates.
+
+**Ranking and the score.** The file is sorted by `score` descending, then `gap_days` ascending, then `fix`, then `pr_merge`.
+
+    score = 25 if key is not null
+          + 8 * min(number of blames, 5)
+          + 20 if fix_lines <= 20, else 10 if fix_lines <= 60, else 0
+          + 15 if gap_days <= 14,  else  5 if gap_days <= 30, else 0
+
+A named bug key, several removed lines of the PR, a small fix and a quick fix are each a reason to believe the fix repaired a
+real bug of that PR. The score is a hint for ordering a list for a human, not a measure of review quality.
+
+**Redaction.** Before the 80-byte cut, these are replaced by `[redacted]`: a PEM private key header, an AWS access key id,
+GitHub tokens (`ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_`, `github_pat_`), GitLab (`glpat-`), npm (`npm_`), Google API (`AIza`) and
+`sk-` / `sk_live_` keys, Slack tokens, Atlassian tokens (`ATATT`, `ATBB`), JWTs, `Bearer <token>`, the user and password of a
+URL (`scheme://user:pass@host`), and the value of any assignment (`=` or `:`) to a name containing `key`, `secret`, `token`,
+`password`, `passwd`, `pass` or `pwd` (any case). Every shape that `review-lib.sh` looks for is in the list (a test fails when
+one is added there and not here). It is a **best effort** for common shapes, not a guarantee, and the file paths and the `key`
+are not redacted: keep the candidate file private (it stays local, 0700/0600) and use `--no-text` when even that is too much.

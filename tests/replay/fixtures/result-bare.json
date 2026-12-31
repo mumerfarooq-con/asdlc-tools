@@ -1,0 +1,7 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "I found two places. [{\"file\": \"./src/naïve/parse.txt\", \"line\": 12, \"issue\": \"decoding\"}, {\"file\": \"src/calc/total.txt\", \"line\": 90}] That is all.",
+  "session_id": "s-2"
+}

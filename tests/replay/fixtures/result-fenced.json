@@ -1,0 +1,7 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "Here are my findings:\n\n```json\n[{\"file\":\"src/calc/total.txt\",\"line\":5,\"severity\":\"major\",\"issue\":\"rounding\"},{\"file\":\"src/with space/note.txt\",\"line\":\"8-9\",\"severity\":\"minor\",\"issue\":\"naming\"}]\n```\n\nNothing else.",
+  "session_id": "s-1"
+}
