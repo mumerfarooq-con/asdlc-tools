@@ -79,6 +79,10 @@
 # A symbolic link at <tree>/.asdlc, at the file, at <git-common-dir>/info or at its exclude file is
 # refused, as is a tracked .asdlc/test.env.
 #
+# Review trees (1.31.0): scripts/review-tests.sh keeps a state per review (plans/<id>/review-tests.state) with a
+# port and a suffix of its own. write skips the port of every state whose owner is not dead, and refuses (exit 2)
+# a suffix one records, like a build's. The port and suffix helpers (te_suffix_of, te_pick_port, the probe seam,
+# te_collect_claim_ports) are in test-env-lib.sh, which both scripts use.
 # Port: a stable hash of the id (POSIX cksum) picks the start in 8100-8899. From there, stepping by
 # one and wrapping inside the range, it skips every port recorded ("port: <n>") in another build
 # claim in this checkout (this session's on another plan, another live session's, or one on
@@ -104,7 +108,6 @@ asdlc_home_from_plan_tree || exit 2   # from a plan worktree: work in the main c
 TE_PS="$TE_HERE/plan-state.sh"
 ps_() { "$BASH" "$TE_PS" "$@"; }     # the same bash as this script (a /bin/bash run covers both)
 
-TE_PORT_LO=8100; TE_PORT_N=800
 te_tmp=""
 te_cleanup() { cleanup; if [ -n "$te_tmp" ]; then rm -f "$te_tmp"; fi; }
 trap te_cleanup EXIT
@@ -153,18 +156,7 @@ te_file_key() {
 }
 
 # --- claims (claim_each in claim-lib.sh, the one walk over plans/<ID>/.run.lock) ---------------
-# A claim counts when it is held for building and is not known dead: mine, live or other-host (the
-# claims plan-state.sh holds-build lists). A record that cannot be read (unknown, CL_MALFORMED=1: a
-# newer asdlc's or a damaged one, D4) counts too, whatever its purpose, since it may be a live build:
-# its file is not cleared or replaced. A planning claim, a dead one and a claim still being written
-# (unknown with no record yet) do not count.
-te_build_held() {
-  if [ "$CL_STATE" = unknown ] && [ "${CL_MALFORMED:-0}" = 1 ]; then return 0; fi
-  [ "$CL_PURPOSE" = build ] || return 1
-  case "$CL_STATE" in mine|live|other-host) return 0 ;; esac
-  return 1
-}
-
+# (te_build_held, which says whether a claim counts as a held build, is in test-env-lib.sh.)
 # Who holds a build claim naming run key $1: sets TE_KH to mine (this session holds one), other
 # (only other sessions do; TE_KH_WHO says who) or none. A claim names the key its record holds
 # (CL_KEY, written by write since 1.15.0). A 1.14 record has no key: it names <ID>, the plan's
@@ -204,38 +196,7 @@ te_key_holder() {
   claim_each te_kh_one plans    # refuses (2) a symlinked plans
 }
 
-# The ports recorded in every other build claim held in this checkout (this session's on another
-# plan, live, or on another host; dead claims do not count): TE_TAKEN, " <p> <p> ... "; the IDs
-# of those claims, whether or not they record a port: TE_OTHERS (for the warning); and the suffix
-# of each key they record: TE_SUFFIXES, " <suffix>:<ID> ...". The port and the key are the record's
-# port and key, which claim_state reads (CL_PORT, CL_KEY; empty when absent or malformed). A record
-# that does not parse is unknown: it counts as held (te_build_held), but it has no port or key to
-# read, so it blocks none.
-te_ports_one() {
-  [ "$1" != "$TE_OWN" ] || return 0
-  te_build_held || return 0
-  TE_OTHERS="$TE_OTHERS $1"
-  [ -z "$CL_PORT" ] || TE_TAKEN="$TE_TAKEN$CL_PORT "
-  [ -z "$CL_KEY" ] || TE_SUFFIXES="$TE_SUFFIXES$(te_suffix_of "$CL_KEY"):$1 "
-  return 0
-}
-te_collect_claim_ports() {  # <own plan ID>
-  TE_OWN="$1"; TE_TAKEN=" "; TE_OTHERS=""; TE_SUFFIXES=" "
-  claim_each te_ports_one plans
-}
-
-# The database suffix of run key $1: _ then the key lowercased, every character outside [a-z0-9_]
-# made '_'. A key over 40 characters keeps its first 31, then '_' and the 8 hex digits of its cksum,
-# so two long keys that share a prefix still differ.
-te_suffix_of() {
-  local s h
-  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9_' '_')"
-  if [ "${#1}" -gt 40 ]; then
-    h="$(printf '%s' "$1" | cksum | awk '{print $1}')"
-    s="${s:0:31}_$(printf '%08x' "$h")"
-  fi
-  printf '_%s\n' "$s"
-}
+# te_build_held, te_collect_claim_ports and te_suffix_of moved to test-env-lib.sh in 1.31.0 (review-tests.sh uses them too).
 
 # --- the recorded tree (clear and show without --tree) --------------------------------------------
 # The run key of the file in tree $1, or nothing (no file, a symbolic link, no single key line).
@@ -278,36 +239,7 @@ te_recorded_tree() {
 }
 
 # --- the port -------------------------------------------------------------------------------------
-# The probe seam, looked at once, when write first picks a port (clear and show never print about it:
-# callers such as run-state.sh read their combined output).
-TE_PROBE=""; TE_PROBE_SET=0
-te_probe_init() {
-  [ "$TE_PROBE_SET" = 0 ] || return 0
-  TE_PROBE_SET=1
-  [ -n "${ASDLC_PORT_PROBE:-}" ] || return 0
-  if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ]; then
-    echo "warn: ASDLC_PORT_PROBE is a test seam, honoured only with ASDLC_TEST_FIXTURE_CHECK=1; using the built-in probe" >&2
-  elif [ -f "$ASDLC_PORT_PROBE" ] && [ -x "$ASDLC_PORT_PROBE" ]; then TE_PROBE="$ASDLC_PORT_PROBE"
-  else echo "warn: ASDLC_PORT_PROBE is not an executable file; using the built-in probe" >&2; fi
-}
-te_port_busy() {  # <port>: 0 when something listens on it
-  if [ -n "$TE_PROBE" ]; then "$TE_PROBE" "$1" >/dev/null 2>&1; return; fi
-  if command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; return; fi
-  ( exec 3<>"/dev/tcp/127.0.0.1/$1" ) 2>/dev/null
-}
-te_pick_port() {  # <id> -> TE_PORT, skipping the ports in TE_TAKEN (te_collect_claim_ports first)
-  local h start i p
-  te_probe_init
-  h="$(printf '%s' "$1" | cksum | awk '{print $1}')"
-  start=$((h % TE_PORT_N)); i=0
-  while [ "$i" -lt "$TE_PORT_N" ]; do
-    p=$((TE_PORT_LO + (start + i) % TE_PORT_N)); i=$((i + 1))
-    case "$TE_TAKEN" in *" $p "*) continue ;; esac
-    if te_port_busy "$p"; then continue; fi
-    TE_PORT="$p"; return 0
-  done
-  die 2 "refusing: no free port in $TE_PORT_LO-$((TE_PORT_LO + TE_PORT_N - 1)) after $TE_PORT_N tries (claimed by other builds or in use); nothing written"
-}
+# te_pick_port, te_port_busy and the probe seam moved to test-env-lib.sh in 1.31.0.
 
 # .asdlc/test.env and its temp files (.asdlc/.test.env.tmp.*, left only by a hard kill between
 # mktemp and mv) in <git-common-dir>/info/exclude, each line once and checked on its own, so a
@@ -445,7 +377,13 @@ case "$cmd" in
         te_with="${TE_SUFFIXES#* "$te_suffix":}"; te_with="${te_with%% *}"
         die 2 "refusing: the test database suffix $te_suffix of run $te_key is also the suffix of the build on plan $te_with; nothing written" ;;
     esac
-    te_pick_port "$te_key"
+    # ... and so would a run and a review's test trees (review-tests.sh, 1.31.0).
+    case "$TE_RSUFFIXES" in
+      *" $te_suffix:"*)
+        te_with="${TE_RSUFFIXES#* "$te_suffix":}"; te_with="${te_with%% *}"
+        die 2 "refusing: the test database suffix $te_suffix of run $te_key is also the suffix of the review trees of $te_with (review-tests.sh); nothing written" ;;
+    esac
+    te_pick_port "$te_key" || die 2 "$TE_PICK_ERR"
 
     te_exclude
     [ -d "$TE_DIR" ] || mkdir "$TE_DIR" || die 2 "could not create $TE_DIR"
@@ -459,7 +397,7 @@ case "$cmd" in
       case "$TE_TAKEN" in *" $TE_PORT "*) ;; *) break ;; esac
       te_round=$((te_round + 1))
       [ "$te_round" -lt 3 ] || die 2 "refusing: port $TE_PORT was recorded by another build at the same moment, three times running; test env file not written"
-      te_pick_port "$te_key"
+      te_pick_port "$te_key" || die 2 "$TE_PICK_ERR"
     done
     te_tmp="$(mktemp "$TE_DIR/.test.env.tmp.XXXXXX")"
     chmod 0644 "$te_tmp"   # mktemp makes it 0600; a test container running as another uid reads it

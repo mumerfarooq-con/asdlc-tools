@@ -398,4 +398,25 @@ run bash -c 'cd "$1"; . "$2"; asdlc_ledger__owned() { return 1; }; ASDLC_LEDGER=
 assert_eq "$CODE" "0" "off stays exit 0 even then"
 rm -rf "$LD"
 
+t "digest: review tests (1.31.0) print one line, only when there are some; the events are ordinary ids of the digest"
+mkdir -p "$LD"
+fixture > "$LD/ledger.jsonl"
+lg digest; assert_not_contains "$OUT" "review tests:" "no line without review_tests events"
+{ fixture
+  E $D1 14:00:00 review_tests ",\"id\":\"$K\",\"result\":\"ran\",\"passed\":50,\"failed\":2,\"skipped\":4,\"errored\":1,\"new_failures\":2,\"pre_existing\":1"
+  E $D1 14:10:00 review_tests ",\"id\":\"$K\",\"result\":\"ran\",\"passed\":52,\"failed\":0,\"skipped\":4,\"errored\":0,\"new_failures\":0,\"pre_existing\":0"
+  E $D2 09:00:00 review_tests ",\"id\":\"$PID\",\"result\":\"environment\",\"new_failures\":0,\"pre_existing\":0"
+  E $D2 09:10:00 review_tests ",\"id\":\"$PID\",\"result\":\"none\",\"new_failures\":0,\"pre_existing\":3"
+  E $D2 09:20:00 review_tests ",\"id\":\"$PID\",\"result\":\"not-run\",\"new_failures\":0,\"pre_existing\":0"; } > "$LD/ledger.jsonl"
+lg digest
+assert_eq "$CODE" "0" "exit"; assert_eq "$ERR" "" "no invalid line"
+assert_contains "$OUT" "review tests: 5 run(s): 2 ran, 1 environment, 2 none or not run; new failures 2, pre-existing 4" "the line"
+lg digest --since $D2
+assert_contains "$OUT" "review tests: 3 run(s): 0 ran, 1 environment, 2 none or not run; new failures 0, pre-existing 3" "--since filters them"
+lg digest --id "$K"
+assert_contains "$OUT" "review tests: 2 run(s): 2 ran, 0 environment, 0 none or not run; new failures 2, pre-existing 1" "--id filters them"
+printf '%s\n' "$(E $D1 14:00:00 review_tests ",\"id\":\"$K\",\"passed\":1")" >> "$LD/ledger.jsonl"
+lg digest; assert_contains "$OUT" "1 invalid" "a review_tests line without its required result is skipped and counted"
+rm -rf "$LD"
+
 finish

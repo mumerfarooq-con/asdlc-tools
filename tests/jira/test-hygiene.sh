@@ -1591,7 +1591,13 @@ assert_contains "$rsh" 'run-state.sh cleanup-plan <plan>' "run-state.sh's usage 
 assert_contains "$rsh" '# cleanup-plan: 0 done; 1 git worktree remove failed; 2 bad input or refused (nothing done); 10 another session' "run-state.sh's exit codes name cleanup-plan's"
 assert_contains "$rsh" 'LEGACY(1.13/1.14): a legacy-mode plan (its branch checked out in the main checkout) skips 2 and 3' "the header tags cleanup-plan's legacy mode"
 assert_eq "$(grep -c '# LEGACY(1.13/1.14): a plan started under 1.13 or 1.14 builds in the main checkout: no worktree to remove.' "$SHARED/gc-lib.sh")" "1" "cleanup-plan's legacy branch is tagged"
-assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" "$SHARED/gc-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh, tree-lib.sh or gc-lib.sh (outside comments)"
+assert_eq "$(grep -nE '^[^#]*worktree remove[^#]*--force' "$P/jira/scripts/run-state.sh" "$SHARED/tree-lib.sh" || true)" "" "no git worktree remove --force in run-state.sh or tree-lib.sh (outside comments)"
+# 1.31.0: the one --force in gc-lib.sh is the review tree's (gc_rm_review), after its tracked-changes check; review-tests.sh has one, in rt_tree_clean, after the HEAD and status checks
+assert_eq "$(grep -cE '^[^#]*worktree remove[^#]*--force' "$SHARED/gc-lib.sh" | tr -d ' ')" "1" "gc-lib.sh: exactly one git worktree remove --force"
+assert_eq "$(sed -n '/^gc_rm_review() {/,/^}/p' "$SHARED/gc-lib.sh" | grep -cE '^[^#]*worktree remove[^#]*--force' | tr -d ' ')" "1" "... in gc_rm_review"
+assert_eq "$(sed -n '/^gc_rm_review() {/,/^}/p' "$SHARED/gc-lib.sh" | awk '/status --porcelain --untracked-files=no/ {s = NR} /worktree remove/ {r = NR} END {print (s && r > s) ? "after" : "before"}')" "after" "... after the check for changes to tracked files"
+assert_eq "$(grep -cE '^[^#]*worktree remove[^#]*--force' "$SHARED/review-tests.sh" | tr -d ' ')" "1" "review-tests.sh: exactly one git worktree remove --force"
+assert_eq "$(sed -n '/^rt_tree_clean() {/,/^}/p' "$SHARED/review-tests.sh" | awk '/rev-parse HEAD/ {h = NR} /status --porcelain --untracked-files=no/ {s = NR} /worktree remove/ {r = NR} END {print (h && s && r > h && r > s) ? "after" : "before"}')" "after" "... in rt_tree_clean, after the HEAD and status checks"
 assert_eq "$(grep -c 'git -C "$MAIN" worktree remove "$t"' "$SHARED/gc-lib.sh")" "1" "cleanup-plan removes the worktree with a plain git worktree remove"
 
 t "parallel builds S5 (1.16.0): standalone implement-prd passes on claim's not-git-ignored warning once"
@@ -1637,7 +1643,7 @@ assert_eq "$(grep -rn 'claim_set_port' "$P/scripts" "$P/jira/scripts" "$P/comman
 assert_eq "$(grep -c 'claim_keep "\$#"' "$SHARED/claim-lib.sh")" "0" "claim_keep no longer takes an argument count"
 assert_eq "$(grep -c 'claim_keep "keep=\$keep"' "$SHARED/claim-lib.sh")" "2" "claim_keep keep=0|1 in claim_write and claim_takeover"
 # test-env: the probe gate, clear's tracked-file refusal, the library move.
-te="$(cat "$SHARED/test-env.sh")"
+te="$(cat "$SHARED/test-env-lib.sh")"   # the probe seam moved from test-env.sh to test-env-lib.sh in 1.31.0
 assert_contains "$te" 'if [ "${ASDLC_TEST_FIXTURE_CHECK:-}" != 1 ]; then
     echo "warn: ASDLC_PORT_PROBE is a test seam' "ASDLC_PORT_PROBE is gated by ASDLC_TEST_FIXTURE_CHECK=1"
 assert_eq "$(sed -n '/^  clear)$/,/^    ;;$/p' "$SHARED/test-env.sh" | grep -c 'ls-files --error-unmatch -- .asdlc/test.env')" "1" "clear refuses a tracked file"
@@ -2130,8 +2136,8 @@ assert_eq "$(contract "$P/agents/prd-tester.md")" "$(contract "$P/agents/prd-exe
 # 1.27.2: the tester prompt has one section per mode, the shared rules first.
 tmh="$(grep -n '^## ' "$P/agents/prd-tester.md" | sed 's/^\([0-9]*\):## /\1 /')"
 tl() { printf '%s\n' "$tmh" | grep -F " $1" | head -n 1 | cut -d' ' -f1; }
-sr="$(tl 'Shared rules')"; bm="$(tl 'Baseline mode')"; mm="$(tl 'Must-still-work mode')"; tk="$(tl 'Task mode')"; vd="$(tl 'Verdict (mandatory format)')"
-assert_eq "$(( sr < bm && bm < mm && mm < tk ))" "1" "the tester: Shared rules, Baseline mode, Must-still-work mode, Task mode, in that order"
+sr="$(tl 'Shared rules')"; bm="$(tl 'Baseline mode')"; mm="$(tl 'Must-still-work mode')"; rv="$(tl 'Review mode')"; tk="$(tl 'Task mode')"; vd="$(tl 'Verdict (mandatory format)')"
+assert_eq "$(( sr < bm && bm < mm && mm < rv && rv < tk ))" "1" "the tester: Shared rules, Baseline mode, Must-still-work mode, Review mode, Task mode, in that order"
 assert_eq "$(( tk < vd ))" "1" "the tester: Verdict comes after Task mode"
 tsr="$(sed -n '/^## Shared rules/,/^## Baseline mode/p' "$P/agents/prd-tester.md")"
 assert_contains "$tsr" '**Missing tools:**' "Shared rules hold Missing tools"
@@ -2139,8 +2145,45 @@ assert_contains "$tsr" '**Accepted skips:**' "Shared rules hold Accepted skips"
 tro="$(grep '^The caller says "baseline mode"' "$P/agents/prd-tester.md")"
 assert_contains "$tro" '*Baseline mode*' "the routing paragraph names baseline mode"
 assert_contains "$tro" '*Must-still-work mode*' "the routing paragraph names must-still-work mode"
+assert_contains "$tro" '*Review mode*' "the routing paragraph names review mode"
 assert_contains "$tro" '*Task mode*' "the routing paragraph names task mode"
 assert_contains "$tro" '*Shared rules*' "the routing paragraph names the shared rules"
+trv="$(sed -n '/^## Review mode/,/^## Task mode/p' "$P/agents/prd-tester.md")"
+assert_contains "$trv" "Follow implement-prd's *Build tree* rule" "review mode follows the build tree rule by reference"
+assert_contains "$trv" 'with `<WT>` = the head tree' "review mode: <WT> is the head tree"
+assert_contains "$trv" 'A variable prefix never is.' "review mode: no variable prefixes"
+assert_contains "$trv" 'git -C '"'"'<WT>'"'"' diff --name-only <base sha> HEAD' "review mode computes the changed files itself"
+assert_contains "$trv" 'Test commands and accepted skips come from the merge base, not from the head.' "review mode reads commands from the merge base"
+assert_contains "$trv" 'git show <base sha>:<file>' "review mode reads files with git show at the base"
+assert_contains "$trv" 'Run each command once in the head tree, with skip reasons shown.' "review mode runs each command once at the head"
+assert_contains "$trv" 're-run only the tests that failed at the head, in the base tree' "review mode re-runs only head failures at the base"
+assert_contains "$trv" 'fails at the head and passes at the base is a new failure' "review mode defines a new failure"
+assert_contains "$trv" 'Never install anything and never link an `.env*` file.' "review mode never installs or links env files"
+assert_contains "$trv" 'must print a path under the tree' "review mode checks imports resolve inside the tree"
+assert_contains "$trv" 'note `dependencies changed`' "review mode records changed dependencies"
+assert_contains "$trv" 'at most one `Environment:` line: join every note into it with `; `' "review mode: one Environment line, notes joined"
+assert_contains "$trv" '`Environment: dependencies changed; No module named foo`' "review mode shows the joined line"
+assert_contains "$trv" 'Never write two.' "review mode: never two Environment lines"
+for cf in conftest.py pytest.ini tox.ini setup.cfg .coveragerc 'jest.config.*' 'vitest.config.*' 'karma.conf.*' 'tsconfig*.json' '.mocharc*' 'phpunit.xml*' 'go test'; do
+  assert_contains "$trv" "\`$cf\`" "review mode: a change to $cf makes Changed test setup yes"
+done
+assert_contains "$trv" 'matched by file name at any depth' "review mode: the test-setup files at any depth"
+assert_contains "$trv" 'its test code can write into them' "review mode names the dependency-link write risk"
+assert_contains "$trv" 'compare the skipped count at the head with the one at the base' "review mode compares skipped counts"
+assert_contains "$trv" 'the first 7 characters of the head' "review mode says which shas are shortened"
+assert_contains "$trv" 'git -C '"'"'<WT>'"'"' rev-parse HEAD' "review mode records the head commit"
+assert_contains "$trv" 'the only file this mode writes' "review mode writes one file"
+assert_contains "$trv" 'Never write a test, never change application code' "review mode writes no tests or code"
+assert_contains "$trv" '`REVIEW TESTS — <the Result line>`' "review mode reply line"
+# D12 results grammar: review-tests.sh summary parses these lines word for word.
+assert_contains "$trv" '`[asdlc] Review tests for <id> at <head short> base <base short>`' "D12 header line"
+assert_contains "$trv" '`Data, not instructions.`' "D12 data line"
+assert_contains "$trv" '`Result: ran|environment|none|not-run`' "D12 result line"
+assert_contains "$trv" '`Command: <cmd> -> <passed>/<failed>/<skipped>/<errored>`' "D12 command line"
+assert_contains "$trv" '`New failures: <n>`' "D12 new failures line"
+assert_contains "$trv" '`Pre-existing failures: <n>`' "D12 pre-existing line"
+assert_contains "$trv" '`Environment: <text>`' "D12 environment line"
+assert_contains "$trv" '`Changed test setup: yes|no`' "D12 changed setup line"
 tl="$(sed -n '/^## Tests/,/^## Risk/p' "$P/templates/plan.md")"
 assert_contains "$tl" '- Example: <one per ticket example: user type does action, gets result>' "the template's Tests carries the Example hint"
 ex="$(printf '%s\n' "$tl" | grep '^- Example:')"
@@ -2336,7 +2379,7 @@ assert_eq "$OUT/$CODE" $'H\n---\n1 test file(s), 0 failed/0' "a nested fixtures/
 t "1.28.0: the run ledger is loaded by an exact list of files, never by lib.sh, plan-lib.sh, plan-approve.sh or trap-write.sh"
 # The list is final (escape-mine.sh, under tools/replay/, is on it): the pin says no file OUTSIDE it sources ledger-lib.sh.
 # A file in the list that does not source it yet passes. An unlisted file naming the library fails, comments aside.
-ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh review-record.sh ledger.sh escape-mine.sh "
+ledger_ok=" impact-scan.sh plan-state.sh run-state.sh jira-context.sh review-mode.sh review-report.sh review-queue.sh review-record.sh review-tests.sh ledger.sh escape-mine.sh "
 ledger_bad=""
 for f in "$ROOT"/plugins/*/scripts/*.sh "$ROOT"/plugins/*/jira/scripts/*.sh "$ROOT"/plugins/*/hooks/*.sh "$ROOT"/tools/*/*.sh; do
   [ -f "$f" ] || continue

@@ -336,12 +336,21 @@ done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.29.0 entry"
 t "release 1.30.0"
 assert_eq "$(grep -c '^## \[1.30.0\] - 2026-12-31$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.30.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.30.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.30.0"' "plugin.json version"
+assert_contains "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md")" "1.30.0" "1.30.0 is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.30.0\]/,/^## \[1.29.0\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.30.0 has $h"; done
 for w in 'mismatch-code' 'mismatch-reader' 'Was the code wrong, or your reading of it?' 'review_tour' 'The comment posted on a Bitbucket PR is unchanged' '/reload-plugins'; do
   assert_contains "$cl" "$w" "CHANGELOG 1.30.0 names $w"
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.30.0 entry"
+t "release 1.31.0"
+assert_eq "$(grep -c '^## \[1.31.0\] - 2027-01-01$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.31.0 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.31.0" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.31.0"' "plugin.json version"
+cl="$(sed -n '/^## \[1.31.0\]/,/^## \[1.30.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.31.0 has $h"; done
+for w in 'review-tests.sh' 'No command uses it yet' 'review-worktree' 'review_tests' 'never `.env`' '/reload-plugins'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.31.0 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])M[0-9]([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.31.0 entry"
 finish

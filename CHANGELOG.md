@@ -4,6 +4,24 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.31.0] - 2027-01-01
+
+Groundwork for running the project's tests during a review. No command uses it yet: `/asdlc:review-pr --tests` comes in 1.32.0, so nothing you run changes.
+
+### Added
+
+- **`scripts/review-tests.sh`** (`prepare`, `summary`, `cleanup`, `path`). It checks a PR's head and its merge base out into two detached trees inside the repository (`.worktrees/review-<id>` and `-base`), with the project's git hooks and fsmonitor switched off so no checkout hook from the PR runs. Each review gets its own test env file (key `review-<id>`, its own database suffix and port), dependency folders linked (`node_modules`, `.venv`), and never `.env` files. A state file records which session owns the trees, so two reviews of the same id never clean up each other's trees; a dead owner's trees are cleared. `cleanup` removes a tree only when it still holds the recorded commit and nothing tracked changed, and names the test databases to drop by hand. `summary` reads the results file and writes a `review_tests` event to the run ledger.
+- **The tester's review mode.** `prd-tester` can run a review's tests: commands and accepted skips come from the merge base (never from the PR), each command runs once in the head tree, and only the head's failing tests run again in the base tree, so a failure counts as new only when it fails at the head and passes at the base. It never installs anything or changes code, and notes when the PR changes dependencies or the test setup.
+
+### Changed
+
+- Builds' port and database-suffix checks and `run-state.sh gc` know review trees: a live review's port and suffix are never reused, its env file is not an orphan, and a leftover review tree is listed as `review-worktree` (removed only with `gc --remove review-worktree <path>`).
+- `ledger.sh digest` counts review test runs.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.30.0] - 2026-12-31
 
 `/asdlc:review-tour` now records how each answer compared with the code, so the run ledger can show the bugs a person caught that the AI review missed.

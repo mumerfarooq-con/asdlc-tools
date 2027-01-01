@@ -8,7 +8,8 @@
 # The sourcing script owns the shell options and has already sourced jira/scripts/lib.sh (the config:
 # TARGET_BRANCH, TEST_ENV, WORKTREE_LINKS; worktree-lib.sh's asdlc_worktree_list; test-env-lib.sh's
 # asdlc_test_env_check and asdlc_test_env_lines), plan-lib.sh (die, re_ok, has_eol), claim-lib.sh (the
-# claim records: claim_paths, claim_state, claim_each, claim_reap, claim_remove, claim_holder) and
+# claim records: claim_paths, claim_state, claim_each, claim_reap, claim_remove, claim_holder; test-env-lib.sh's
+# asdlc_rts_each, the review states) and
 # tree-lib.sh (wt_main, wt_paths, tree_of_plan), and set PS to plan-state.sh, PLANS to the plans
 # directory and RUNS to its run registrations. This file refuses to load without them. Written for
 # bash 3.2. The verbs also read the caller's HAVE_ME and ME_* (claim_me), ASDLC_CALLER_PWD and
@@ -19,8 +20,9 @@
 #   gc                      gc_line, gc_trees, gc_is_tree, gc_plans_abs, gc_wt_one, gc_plan_held,
 #                           gc_claim_one, gc_runs, gc_tmp, gc_key_named, gc_names_one, gc_run_of,
 #                           gc_env_orphan, gc_envs, gc_setup, gc_list
+#   gc: the review trees    gc_review_tree, gc_rts_match, gc_review_one, gc_rts_names (1.31.0)
 #   gc --remove             gc_rm_worktree, gc_wt_find, gc_rm_claim, gc_rm_run, gc_rm_tmp, gc_rm_env,
-#                           gc_remove
+#                           gc_rm_review, gc_remove
 #   cleanup-plan's links    tree_links_judge, tree_links_remove
 #   cleanup-plan            cp_suffix_of, cp_key_of_plan, cp_read_env, cp_claim, cp_db_names, cp_tree,
 #                           cp_worktree, cleanup_plan
@@ -29,14 +31,14 @@
 # Exit codes: a sourced library, so its codes are run-state.sh's, and run-state.sh's header is the
 # specification of what each means for gc, gc --remove and cleanup-plan. The literal codes here: 1 git
 # could not list the worktrees, or git worktree remove failed; 2 refused or bad input, nothing removed or
-# done, and loading this file without what it needs; 10 another session holds the plan's claim; 12
-# (gc --remove) the worktree has changes. cleanup_plan exits with CP_FINAL: 0 done, or 12 when something
+# done, and loading this file without what it needs; 10 another session holds the plan's claim (or owns the review state that records a review tree); 12
+# (gc --remove) the worktree has changes (a review tree: a tracked file has changes, or, with no state naming it, any untracked file). cleanup_plan exits with CP_FINAL: 0 done, or 12 when something
 # was kept (the worktree, or a test env file not cleared).
 if ! declare -F die >/dev/null 2>&1 || ! declare -F re_ok >/dev/null 2>&1 || ! declare -F has_eol >/dev/null 2>&1 \
    || ! declare -F claim_state >/dev/null 2>&1 || ! declare -F claim_each >/dev/null 2>&1 \
    || ! declare -F claim_reap >/dev/null 2>&1 || ! declare -F tree_of_plan >/dev/null 2>&1 \
    || ! declare -F wt_main >/dev/null 2>&1 || ! declare -F asdlc_worktree_list >/dev/null 2>&1 \
-   || ! declare -F asdlc_test_env_lines >/dev/null 2>&1 || [ -z "${PS:-}" ] || [ -z "${PLANS:-}" ] || [ -z "${RUNS:-}" ]; then
+   || ! declare -F asdlc_test_env_lines >/dev/null 2>&1 || ! declare -F asdlc_rts_each >/dev/null 2>&1 || [ -z "${PS:-}" ] || [ -z "${PLANS:-}" ] || [ -z "${RUNS:-}" ]; then
   echo "gc-lib.sh: source jira/scripts/lib.sh, plan-lib.sh, claim-lib.sh and tree-lib.sh first, and set PS, PLANS and RUNS" >&2
   return 2 2>/dev/null || exit 2
 fi
@@ -137,9 +139,35 @@ gc_plans_abs() {
   if [ -d "$PLANS" ]; then GC_PLANS="$(cd "$PLANS" && pwd -P)"; else GC_PLANS="$(pwd -P)/plans"; fi
 }
 
+# A review tree (scripts/review-tests.sh, 1.31.0): <MAIN>/.worktrees/review-<id> or review-<id>-base, detached
+# (a plan worktree is on its branch, so a plan whose report id starts review- is not mistaken for one).
+gc_review_tree() {  # <path> <ref>
+  [ "$2" = - ] || return 1
+  case "${1##*/}" in review-?*) return 0 ;; esac
+  return 1
+}
+# Whether a review state that records GC_RV_PATH (its head or base tree) has an owner that is not dead
+# (asdlc_rts_each: a state that does not parse records nothing here). Sets GC_RV_HELD=1.
+gc_rts_match() {
+  [ "$RTS_OK" = 1 ] || return 0
+  [ "$RTS_HEAD_PATH" = "$GC_RV_PATH" ] || [ "$RTS_BASE_PATH" = "$GC_RV_PATH" ] || return 0
+  asdlc_rts_owner
+  GC_RV_NAMED=1
+  [ "$RTS_OWNER" = dead ] || GC_RV_HELD=1
+  return 0
+}
+# A review tree: skipped when a live state records it, else review-worktree (its own kind: removed only by
+# gc --remove review-worktree, never pre-approved, and whatever it holds).
+gc_review_one() {  # <path>
+  GC_RV_PATH="$1"; GC_RV_HELD=0
+  asdlc_rts_each gc_rts_match "$PLANS"
+  [ "$GC_RV_HELD" = 1 ] || gc_line "review-worktree $1"
+  return 0
+}
 # A plan worktree (tree_wt_each): orphan-worktree when clean, dirty-worktree when it has changes and is
-# an orphan or no session may be building its plan (gc_plan_held).
+# an orphan or no session may be building its plan (gc_plan_held). A review tree is judged apart.
 gc_wt_one() {  # <path> <ref>
+  if gc_review_tree "$1" "$2"; then gc_review_one "$1"; return 0; fi
   tree_wt_judge "$1" "$2"
   if [ "$TJ_DIRTY" = 1 ]; then
     if [ "$TJ_ORPHAN" = 1 ] || ! gc_plan_held "$TJ_PLAN"; then gc_line "dirty-worktree $1"; fi
@@ -204,8 +232,10 @@ EOF
 gc_key_named() {  # <key>
   GC_KEY="$1"; GC_NAMED=0
   claim_each gc_names_one "$PLANS"
+  [ "$GC_NAMED" = 1 ] || asdlc_rts_each gc_rts_names "$PLANS"   # a review's key, while its state exists (1.31.0)
   [ "$GC_NAMED" = 1 ]
 }
+gc_rts_names() { if [ "$RTS_OK" = 1 ] && [ "$RTS_KEY" = "$GC_KEY" ]; then GC_NAMED=1; fi; return 0; }
 gc_names_one() {
   local t
   if [ -n "$CL_KEY" ]; then
@@ -231,7 +261,7 @@ gc_env_orphan() {  # <tree>
   local t="$1" f="$1/.asdlc/test.env" n
   GC_ENV_KEY=""
   [ ! -L "$t/.asdlc" ] && [ ! -L "$f" ] && [ -f "$f" ] || return 1
-  if git -C "$t" ls-files --error-unmatch -- .asdlc/test.env >/dev/null 2>&1; then return 1; fi
+  if git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$t" ls-files --error-unmatch -- .asdlc/test.env >/dev/null 2>&1; then return 1; fi
   n="$(grep -c '^ASDLC_RUN_KEY=' "$f" 2>/dev/null || true)"
   [ "$n" = 1 ] || return 1
   GC_ENV_KEY="$(sed -n 's/^ASDLC_RUN_KEY=//p' "$f")"
@@ -277,6 +307,7 @@ gc_rm_worktree() {  # <path>
   GC_WANT="$q"; GC_REF=""; GC_HIT=0
   tree_wt_each gc_wt_find || true      # gc_wt_find stops the walk (status 1) at the match
   [ "$GC_HIT" = 1 ] || die 2 "refusing: $q is not a plan worktree (a worktree of this repository at $MAIN/.worktrees/<id>); gc removes no other directory"
+  ! gc_review_tree "$q" "$GC_REF" || die 2 "refusing: $q is a review tree (review-tests.sh), not a plan worktree; remove it with gc --remove review-worktree $q"
   tree_wt_judge "$q" "$GC_REF"
   [ "$TJ_DIRTY" = 0 ] \
     || die 12 "refusing: $q has uncommitted or untracked changes (git -C $q status); commit, stash or delete them first. Nothing was removed: gc never removes a dirty worktree and never uses --force"
@@ -360,6 +391,34 @@ gc_rm_env() {  # <tree>
   rm -f "$q/.asdlc/test.env"
   echo "removed the test env file $q/.asdlc/test.env (run $GC_ENV_KEY, which no claim names)"
 }
+# A review tree gc lists as review-worktree (no live state records it): its links go first, then the tree, with
+# --force (untracked test artifacts are allowed) when a state names it, unless a tracked file has changes. Never the main checkout.
+gc_rm_review() {  # <path>
+  local q st
+  case "$1" in /*) ;; *) die 2 "refusing: give the absolute path gc printed, not $1" ;; esac
+  [ -d "$1" ] && [ ! -L "$1" ] || die 2 "refusing: $1 is not a directory; give the path gc printed"
+  q="$(cd "$1" && pwd -P)" || die 2 "refusing: cannot resolve $1"
+  case "${ASDLC_CALLER_PWD:-}/" in
+    "$q"/*) die 2 "refusing: called from inside $q, which this command removes; run it from the main checkout $MAIN — nothing was removed" ;;
+  esac
+  GC_WANT="$q"; GC_REF=""; GC_HIT=0
+  tree_wt_each gc_wt_find || true
+  [ "$GC_HIT" = 1 ] && gc_review_tree "$q" "$GC_REF" \
+    || die 2 "refusing: $q is not a review tree (a detached worktree of this repository at $MAIN/.worktrees/review-*); nothing was removed"
+  GC_RV_PATH="$q"; GC_RV_HELD=0; GC_RV_NAMED=0
+  asdlc_rts_each gc_rts_match "$PLANS"
+  [ "$GC_RV_HELD" = 0 ] || die 10 "refusing: a review state records $q and its owner is not dead; only that session cleans it up (review-tests.sh cleanup) — nothing was removed"
+  if ! st="$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-optional-locks -C "$q" status --porcelain --untracked-files=no 2>/dev/null)" || [ -n "$st" ]; then
+    die 12 "refusing: $q has changes to tracked files (git -C $q status); nothing was removed"
+  fi
+  tree_links_judge "$q"; tree_links_remove "$q"
+  if [ "$GC_RV_NAMED" = 1 ]; then   # a state names the tree (a dead owner's): its untracked test artifacts go with it
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$MAIN" worktree remove --force "$q" || die 1 "git worktree remove failed for $q (see above); nothing else was changed"
+  else   # no state names it: no --force, so untracked files keep it
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$MAIN" worktree remove "$q" || die 12 "refusing: no review state names $q, so it is removed only when it holds no untracked or changed file (see above); remove it by hand after looking; nothing was removed"
+  fi
+  echo "removed the review tree $q"
+}
 gc_remove() {  # <kind> <target>
   local kind="$1" target="$2"
   if has_eol "$target" || ! re_ok "$target" '^[^[:cntrl:]]+$'; then die 2 "refusing: the target holds a control character"; fi
@@ -371,7 +430,8 @@ gc_remove() {  # <kind> <target>
     stale-run) gc_rm_run "$target" ;;
     tmp-file) gc_rm_tmp "$target" ;;
     env-file-orphan) gc_rm_env "$target" ;;
-    *) die 2 "refusing: unknown kind '$(printf '%s' "$kind" | tr -cd '[:print:]')' (orphan-worktree, dirty-worktree, dead-claim, other-host-claim, stale-run, tmp-file, env-file-orphan)" ;;
+    review-worktree) gc_rm_review "$target" ;;
+    *) die 2 "refusing: unknown kind '$(printf '%s' "$kind" | tr -cd '[:print:]')' (orphan-worktree, dirty-worktree, dead-claim, other-host-claim, stale-run, tmp-file, env-file-orphan, review-worktree)" ;;
   esac
 }
 
@@ -407,7 +467,7 @@ tree_links_judge() {  # <wt>
     done
     [ "$bad" = 0 ] || continue
     [ -e "$wt/$rel" ] || [ -L "$wt/$rel" ] || continue
-    [ -z "$(git -C "$wt" ls-files -- ":(literal)$rel" 2>/dev/null)" ] || continue
+    [ -z "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$wt" ls-files -- ":(literal)$rel" 2>/dev/null)" ] || continue
     if [ -L "$wt/$rel" ]; then
       if [ "$(readlink "$wt/$rel")" = "$MAIN/$rel" ]; then TREE_LINKS="$TREE_LINKS$rel"$'\n'; fi
     else

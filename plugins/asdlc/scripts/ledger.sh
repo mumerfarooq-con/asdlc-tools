@@ -43,6 +43,8 @@
 # the hunk): each tour pairs with the latest `review_tier`
 # of the same base id at or before the tour's own time (taken over all events, before --since); an exit=3 tier, or no tier, shows as
 # "no report". Tours before 1.30.0 are not in the ledger.
+# Review tests (`review_tests`, written by review-tests.sh summary since 1.31.0): one line, only when there are any, with the runs by
+# result (ran, environment, none or not run) and the new and pre-existing failures summed.
 #
 # Exit codes:
 #   0  digest printed (also when there is no ledger yet), check ok or off (also with a skipped-file note), path printed
@@ -139,7 +141,7 @@ cmd_check() {
 # (asdlc_ledger__table in ledger-lib.sh), so the reader and the writer cannot drift apart.
 build_tables() {
   local ev spec k rule req tj="" rj="" rl
-  for ev in impact_scan plan_stamp plan_status approval_edit plan_log ticket_check review_mode review_tier review_queue review_tour; do
+  for ev in impact_scan plan_stamp plan_status approval_edit plan_log ticket_check review_mode review_tier review_queue review_tour review_tests; do
     asdlc_ledger__table "$ev" || { echo "ledger.sh: the event table has no $ev" >&2; exit 1; }
     rl=""
     for spec in $ASDLC_LEDGER__T; do
@@ -240,6 +242,10 @@ def counts($evs; $q; $all):
   (([$evs[] | select(.ev == "review_mode")] | group_by(.mode | safe) | map("    \(.[0].mode | safe): \(length)")) as $v
     | if ($v | length) == 0 then "    none" else $v[] end),
   (if $q then "  review queue: \([$evs[] | select(.ev == "review_queue")] | length) invocation(s), \([$evs[] | select(.ev == "review_queue" and .full == 1)] | length) full" else empty end),
+  (([$evs[] | select(.ev == "review_tests")]) as $rt
+    | if ($rt | length) == 0 then empty
+      else "  review tests: \($rt | length) run(s): \([$rt[] | select(.result == "ran")] | length) ran, \([$rt[] | select(.result == "environment")] | length) environment, \([$rt[] | select(.result != "ran" and .result != "environment")] | length) none or not run; new failures \([$rt[] | .new_failures // 0] | add), pre-existing \([$rt[] | .pre_existing // 0] | add)"
+      end),
   ("  ticket checks:"),
   (([$evs[] | select(.ev == "ticket_check")] | group_by(.result | safe) | map("    \(.[0].result | safe): \(length)")) as $v
     | if ($v | length) == 0 then "    none" else $v[] end),
