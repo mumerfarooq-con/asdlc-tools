@@ -13,7 +13,7 @@ Needs bash (3.2 or 5), git, jq 1.6 or newer, and POSIX tools (mawk-safe awk). No
 ```
 tools/replay/escape-mine.sh --repo <path> --base main [--since 2026-01-01] [--fix-grep <ERE>] [--fix-subject-only]
     [--fix-key-re <ERE>] [--pr-re <ERE>] [--key-re <ERE>] [--exclude <ERE>] [--max-pr-files 60] [--max-pr-lines 2500]
-    [--max-fix-lines 120] [--max-gap-days 60] [--no-text] [--out <file>]
+    [--max-fix-lines 120] [--max-gap-days 60] [--keep-comment-only] [--touch-window 3] [--no-text] [--out <file>]
 ```
 
 Every repository-specific value is an argument; the defaults are generic. The tool only reads the repository
@@ -23,7 +23,7 @@ user or system git config is read (git 2.32 or newer honours the switches), and 
 `${ASDLC_REPLAY_HOME:-$HOME/.asdlc/replay}/<slug>/candidates.jsonl`, where `<slug>` is the run ledger's slug of the **mined**
 repository (the same hash rule as `plugins/asdlc/scripts/ledger-lib.sh`, which this script sources), so the candidates sit
 beside that repository's ledger. The directories are 0700 (an existing wider one is closed to 0700) and the file 0600, written through a unique
-temporary file in the same directory; a symlink or a directory owned by someone else is refused. `--out` writes a file of your choice instead. It prints `candidates: <n>` and `path: <file>`. The line format
+temporary file in the same directory; a symlink or a directory owned by someone else is refused. `--out` writes a file of your choice instead. It prints `candidates: <n>`, `dropped comment-only: <n>` and `path: <file>`. The line format
 and the ranking score are in [schema.md](schema.md).
 
 How it works:
@@ -52,6 +52,36 @@ How it works:
   (`git diff -M` from the head to the fix's parent). No match gives `null`.
 - **Filters**: PR within `--max-pr-files` and `--max-pr-lines`, fix within `--max-fix-lines`, `0 <= gap <= --max-gap-days`,
   and a fix never counts against the PR that brought it. Dates are `%ct` epochs and integer arithmetic.
+- **Comment-only fixes** (slice 3). Every non-excluded hunk of the fix (pure insertions included) is classified. A hunk is
+  *comment-only* when each removed and added line, blank lines ignored, is a comment by the file's extension (matched case-insensitively):
+  `#` for py, sh, rb, yaml, yml, toml, conf; `//` and `/* ... */` for js, ts, jsx, tsx, java, kt, go, c, cpp, cs, swift, scss, css;
+  `--` for sql, lua; `<!-- ... -->` for html, xml, md. Comments are read from the file content (awk over `git show <fix>^:<path>` and
+  `<fix>:<path>`), not guessed from the diff line: `*` and `*/` count only inside a `/* */` block that is tracked from its opening line
+  (so `*p = x;` in C or Go and `* { margin: 0 }` in CSS are code, and a block-comment line without a leading `*` is a comment);
+  the same holds for `<!-- -->`. A block opener (`/*`, `<!--`) and a `//` line comment count only as the first non-blank text of a line, so a glob or route string such as `"src/*.js"` never opens a comment (an opener after code is ignored, and that line is code); a `#` line inside a Python triple-quoted string is not a comment. A Python **docstring** counts as a
+  comment only when the triple-quoted string opens as the first statement after a `def` or `class` line (a multi-line signature is
+  followed) or at the top of the module; any other triple-quoted string (SQL, a template) is code. An extension that is not listed (and a
+  file with none) is always code. A *trivial* hunk (every removed and added line is blank) counts with the comment-only ones. A whitespace-only change to a line that has text is code, because whitespace can be meaning (sh, JS, CSS, Python, YAML). A fix that changes a binary file is never comment-only.
+  When **every** non-excluded hunk is comment-only or trivial the pair gets `fix_kind: "comment-only"` and is dropped (counted in
+  `dropped comment-only: <n>`) unless `--keep-comment-only`. When only the hunks behind this pair's blames are, but the fix changes code
+  elsewhere, it is `"comment-blames"`, kept, score minus 15; else `"code"`. Limits: an edit to a trailing comment (`x = 1  # note`) is
+  code; heredocs, Ruby `=begin`, Lua `--[[ ]]` and a block comment opened after code on the same line are not understood (when unsure, a line is code). One case fails the other way: a
+  line inside a JS/TS template literal that starts with `/*` or `//` is read as a comment, so such a fix can be dropped as comment-only
+  (rare; check `dropped comment-only` when mining JS/TS). A file the fix adds or deletes is not a scan failure (the missing side is empty);
+  a deleted file counts as code. When a comment scan fails, the pairs of that fix get `fix_kind: "unknown"`, are kept with no score change, and one warning with the count goes to stderr.
+- **Changed after the PR** (slice 3). The blame at `<fix>^` is widened by `--touch-window` lines (default 3) either side of each
+  removed line (clamped to the file, ranges merged, one blame per file). `touched_after` counts the distinct merges that wrote a line in
+  that window after the PR's merge and before the fix's parent (by first-parent position; a commit in the fix's own merge is not later; the window blame is taken at `<fix>^`, so it sees only history reachable from the fix's parent: a merge that landed after the fix branch forked is missed by `touched_after`);
+  `later_in_file` counts the distinct merges that touched any blamed file between the PR's merge and the first parent of the merge that brought the fix (the fix itself when it is first-parent), so it does see merges that landed after the fix branch forked (one path-limited first-parent log per file);
+  `fix_siblings` counts other mined fixes in the fix's own merge that touch the same file, from the fixes already read, with no git
+  call. Each of the first two present takes 10 points off the score (not per count; the score never goes below 0). **Read them as hints,
+  not verdicts:** the class of escape that is "safe at the PR's head, broken by a later change" is mostly beyond what git can tell,
+  and a high `later_in_file` on a busy file is normal. A reformatting sweep shows up as a false positive in `touched_after` and as
+  `fix_siblings`. A **rename-only** follow-up fix (a fix that only renames something the PR introduced) is a known limit: it is mined as
+  a normal escape; `fix_siblings` is the only hint.
+- **Dropping pairs changes the escape set** a PR is scored against: a cases file that names a dropped pair stops at resolve
+  (`replay-run.sh`, an unknown fix), so re-mine and review the cases file after changing these rules; candidate lines from before
+  have no `fix_kind`.
 - **Redaction**: the blamed text is cut at 80 bytes and secret-looking values are replaced (see schema.md); `--no-text` leaves
   the text out.
 
@@ -66,7 +96,7 @@ Exit codes: 0 done (also with no candidate), 1 a git or jq step failed, 2 usage 
 Indicative only (one synthetic run on one machine, not a benchmark): measured on a synthetic repository of 551 commits (150 PRs, half merge and half squash, 100 fix commits, 100 candidates), one
 core, macOS: about 30 s with the `/usr/bin/git` shim on the PATH, about 16 s with a real git binary first. The cost is about
 0.15 to 0.3 s per fix commit plus 0.05 s per merge PR, nearly all of it process start-up, so it grows linearly: a repository
-with 1,000 fixes needs roughly 3 to 5 minutes. Restrict `--since` to bound it.
+with 1,000 fixes needs roughly 3 to 5 minutes. Slice 3 adds, per kept fix, about 4 process starts for the comment scan (two `git cat-file` and two awk per file) and per pair one path-limited `git log` per blamed file, plus one `git cat-file` per file for the blame window: budget roughly 0.1 to 0.2 s more per pair (on the synthetic suite the mining tests got about 10 to 15 percent slower). Restrict `--since` to bound it.
 
 ## replay-score.sh
 
@@ -77,17 +107,19 @@ tools/replay/replay-score.sh --candidate <file> --report <file> [--line <n>] [--
 Scores one saved review report against the candidates by **location**: for each escape, did the report cite a line the bug
 lived on, and how strongly? It reads the candidate file (schema.md), uses `head_file`/`head_line` (the lines the review saw;
 `file`/`line` only when `head_line` is `null`), and prints one JSON line per escape:
-`{"fix", "pr", "verdict", "best": {"file", "line", "severity", "source"} or null, "cited_files"}`. `--line n` scores only the
-n-th candidate; `--table` prints one summary line (`escapes 3: caught 1, weak 1, missed 1`) instead. Severity is reported, never
+`{"fix", "pr", "verdict", "best": {"file", "line", "severity", "source"} or null, "cited_files", "score_v": 2}`. `--line n` scores only the
+n-th candidate; `--table` prints one summary line (`escapes 4: caught 1, weak 1, file-only 1, missed 1`) instead. Severity is reported, never
 judged; mechanism and consequence stay with a human.
 
 **Verdicts.** A finding counts when its path matches (equal, or one a path suffix of the other, on a `/` boundary) and its line
 lies within `--window` lines (default 10) of the blamed line; a cited range counts from its nearer end.
 
 - `caught`: such a finding rated BLOCKER or MAJOR, carrying a `[T..]` tag, or an impact row "needs change".
-- `weak`: such a finding rated lower or not rated (MINOR, should-fix, nit, "unrated", impact "unsure"); or a finding that names
-  the file without a line (a bare file name, or a JSON finding without `line`); or only a "Human must read" row.
-- `missed`: nothing. A finding in the same file but outside the window is nothing.
+- `weak`: such a finding (a line within the window) rated lower or not rated (MINOR, should-fix, nit, "unrated", impact "unsure"), or only a "Human must read" row with a line in the window.
+- `file-only`: the file is cited but no line within the window: a bare file mention (or a JSON finding without `line`), or findings elsewhere in the file. It maps to a human judge's "no": the location did not match.
+- `missed`: the file is not cited.
+
+**Since slice 3 (`score_v: 2`)** a same-file finding outside the window is `file-only` (it was `missed`), and a file-only mention is `file-only` (it was `weak`); a `weak` now needs a line within the window. Every earlier `weak` that had such a line stays `weak`. Whether an in-window finding is about the bug at all is beyond a location scorer: `caught` and `weak` mean "cited there", never "understood". `best` for a `file-only` escape is the best such finding with its line (or `null` for a mention without one).
 
 Per escape the best verdict over its blamed lines counts. `cited_files` is how many distinct files the report cites at all.
 
@@ -107,7 +139,7 @@ Per escape the best verdict over its blamed lines counts. `cited_files` is how m
   from the first `[ {` to the last `]` that makes valid JSON. A `result` of `null` is refused (exit 2). Severity from a `severity` (also `sev`, `level`, `priority`) key: blocker,
   critical, major, high are strong; with no such key it is "unrated".
 - *Impact reports.* Table rows with a cell "needs change", "unsure" or "fine": the first two are findings (the other cells are
-  searched for the citation), "fine" rows and everything outside a table are ignored. A row with a path but no line is weak even
+  searched for the citation), "fine" rows and everything outside a table are ignored. A row with a path but no line is file-only even
   when it says "needs change".
 
 Limits: citations in **diff coordinates** (the line within a hunk, or the new-file line of a later state) are not recognised and
@@ -236,6 +268,8 @@ in `results.jsonl` for the same `plugin_ref`, fix and arm is refused (exit 2) un
 `<data>/<slug>/runs/`; the default follows `--candidates`, so another candidates file gets another out directory, results file and budget): 0700 directories and 0600 files, a symlink or a directory of someone else's refused, and an out directory
 inside a git work tree refused. Each run has its own `<pr>-<short fix>-<arm>-<UTC>` directory that is never reused. With no PR number the name starts with `nopr`. The out directory follows the candidates file: a different `--candidates` means a different `runs/` (and a different budget file) unless `--out` is given.
 
+Result lines carry the verdict words of the scorer (best of caught, weak, file-only, missed) and `score_v: 2` (see schema.md).
+
 Exit codes: 0 every case ran (a run with no report counts), 1 a git, jq or run step failed (including a failed blind-clone check, and a systematically failing run),
 2 usage error or a refusal, 3 the budget refused a run, 130 and 143 interrupted or terminated.
 
@@ -255,3 +289,4 @@ sends is `claude`'s business, so run it only on code you may send to the model.
   follows a file renamed after the PR; the default key skips `SHA-256`, `UTF-8` and the like; the scorer reads "Human-must-read"
   headings, stops a bullet's severity at a blank line, and reads a top-level `findings` object and a list followed by a later `]`.
 - Slice 2 (2026-12): `replay-run.sh`: blind-clone replays of owner-listed cases through one review arm, a cost cap per run and a total cap per `plugin_ref`, `results.jsonl`. No plugin release.
+- Slice 3 (2027-01): trustworthy numbers. `escape-mine.sh` drops fixes that only change comments and trivia (`fix_kind`, `--keep-comment-only`, `dropped comment-only`) and adds `touched_after`, `later_in_file`, `fix_siblings` (`--touch-window`) with score penalties clamped at 0; `replay-score.sh` gains the `file-only` verdict and `score_v: 2`, and `replay-run.sh` ranks caught, weak, file-only, missed. Candidates keep `v: 1`. No plugin release.

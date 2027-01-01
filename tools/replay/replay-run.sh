@@ -515,7 +515,8 @@ collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
   if [ "$tampered" = true ]; then verdict="tainted"
   elif [ -n "$report" ]; then
     if "$HERE/replay-score.sh" --candidate "${C_ESC[$i]}" --report "$report" > "$rundir/score.jsonl" 2> "$rundir/score.err"; then
-      sc="$(jq -s -c '(map(.verdict) | if index("caught") then "caught" elif index("weak") then "weak" else "missed" end) as $v
+      # the order caught, weak, file-only, missed repeats the verdict ranks in replay-score.sh (2000, 1000, 500, 0): change both together
+      sc="$(jq -s -c '(map(.verdict) | if index("caught") then "caught" elif index("weak") then "weak" elif index("file-only") then "file-only" else "missed" end) as $v
         | (map(select(.verdict == $v)) | .[0]) as $m | {verdict: $v, best: (if $m.best == null then null else $m.best + {fix: $m.fix} end)}' "$rundir/score.jsonl")" || sc='{"verdict":"score-error","best":null}'
       verdict="$(jq -r '.verdict' <<<"$sc")"; best="$(jq -c '.best' <<<"$sc")"
     else verdict="score-error"; fi
@@ -525,7 +526,7 @@ collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
     --argjson wall "$wall" --argjson rc "$rc" --argjson tmo "$tmo" --argjson dirty "$dirty" --argjson tampered "$tampered" --arg verdict "$verdict" --argjson best "$best" --arg run "$run" \
     '{v: 1, fix: $fix, pr_merge: $pm, pr: (if $pr == "" then null else ($pr | tonumber) end), arm: $arm, cases_sha256: $cs, plugin_ref: $pref, model: $model,
       models: $models, cost_usd: $cost, subtype: $subtype, is_error: $iserr, num_turns: $turns, wall_s: $wall, exit: $rc, timed_out: $tmo,
-      dirty: $dirty, tampered: $tampered, verdict: $verdict, best: $best, run: $run}')" || fail "cannot build the result line"
+      dirty: $dirty, tampered: $tampered, verdict: $verdict, best: $best, score_v: 2, run: $run}')" || fail "cannot build the result line"
   record_result "$run" "$pj"
   echo "case: $arm fix $short pr ${C_PR[$i]}: $verdict, cost $cost USD, exit $rc$([ "$tmo" = true ] && echo ', timed out'), dirty $dirty ($rundir)"
 }

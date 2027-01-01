@@ -209,7 +209,7 @@ run "$BASH" "$SC" --candidate "$TEST_TMP/hr.jsonl" --report "$TEST_TMP/hr.md"
 assert_eq "$CODE" "0" "round trip: exit"; assert_eq "$(jq -c '[.verdict, .best.file, .best.line]' <<<"$OUT")" '["caught","a.txt",4]' "a report of the PR's own coordinates catches it"
 printf -- '- MAJOR b.txt:7 off by one\n' > "$TEST_TMP/hr2.md"
 run "$BASH" "$SC" --candidate "$TEST_TMP/hr.jsonl" --report "$TEST_TMP/hr2.md" --table
-assert_eq "$OUT" "escapes 1: caught 0, weak 0, missed 1" "a citation of the later path is not what the review saw"
+assert_eq "$OUT" "escapes 1: caught 0, weak 0, file-only 0, missed 1" "a citation of the later path is not what the review saw"
 
 # ---- 5. the output location --------------------------------------------------------------------
 t "a pre-existing wider directory is closed to 0700; the output goes through a unique temp file that does not stay"

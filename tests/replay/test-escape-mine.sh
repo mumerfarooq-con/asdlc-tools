@@ -76,7 +76,9 @@ SNAP() { { git status --porcelain=v1; git for-each-ref; git rev-parse HEAD; (cd 
 SCHEMA_JQ='
 def isint: type == "number" and . == floor;
 def isstr: type == "string";
-(keys_unsorted == ["pr","pr_merge","pr_time","pr_files","pr_lines","key","fix","fix_time","fix_lines","gap_days","blames","score","v"])
+((keys_unsorted == ["pr","pr_merge","pr_time","pr_files","pr_lines","key","fix","fix_time","fix_lines","gap_days","blames","fix_kind","touched_after","later_in_file","fix_siblings","score","v"]
+     and (.fix_kind | . == "code" or . == "comment-only" or . == "comment-blames" or . == "unknown") and ([.touched_after, .later_in_file, .fix_siblings] | all(isint and . >= 0)))
+    or keys_unsorted == ["pr","pr_merge","pr_time","pr_files","pr_lines","key","fix","fix_time","fix_lines","gap_days","blames","score","v"])
 and (.pr | (. == null) or (isint and . >= 0))
 and (.pr_merge | isstr and test("^[0-9a-f]{40}$")) and (.fix | isstr and test("^[0-9a-f]{40}$"))
 and ([.pr_time, .pr_files, .pr_lines, .fix_time, .fix_lines, .gap_days, .score] | all(isint and . >= 0))
