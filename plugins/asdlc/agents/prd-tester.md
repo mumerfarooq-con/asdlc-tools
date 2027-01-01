@@ -55,6 +55,7 @@ Runs once per code review, on a pull request's head. It tells the reviewers whic
    - `Result: ran|environment|none|not-run` (write one word: `ran` when the suites ran, `environment` for an environment problem, `none` when the project has no test suite, `not-run` when you could not run them)
    - one `Command: <cmd> -> <passed>/<failed>/<skipped>/<errored>` line per command
    - `New failures: <n>` (fails at the head, passes at the base)
+   - `New failing: <test id>` (one line per new failure, in the order of the failing-tests list below; the id as the runner prints it, for example `tests/test_a.py::test_b`, and nothing else on the line: no message, no path with spaces. Write at most 50 of these lines: with more than 50 new failures write the first 50, and `New failures` keeps the full count. With no new failure write none)
    - `Pre-existing failures: <n>`
    - `Environment: <text>` (optional, at most once: all notes joined with `; `)
    - `Changed test setup: yes|no`

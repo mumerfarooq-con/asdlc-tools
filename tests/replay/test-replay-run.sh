@@ -350,7 +350,7 @@ t "allowed-tools: the real command files parse; a path with & and a backslash is
 settings_of() { printf '%s\n' "$OUT" | sed -n 's/^settings: //p' | sed -n 1p; }
 RA="$(cd "$ROOT/plugins/asdlc" && pwd -P)"; RO="$(cd "$ROOT/plugins/ovo" && pwd -P)"
 newout; cases "$F1 review-solo"; PLUG="$RA" rr --dry-run; assert_eq "$CODE" "0" "asdlc dry run ($ERR)"
-assert_eq "$(settings_of | jq -c '.permissions.allow[-6:]')" "$(jq -n -c --arg r "$RA" '["Bash(\($r)/jira/scripts/review-mode.sh:*)", "Bash(git worktree list --porcelain)", "Bash(\($r)/scripts/review-traps.sh:*)", "Bash(\($r)/scripts/review-brief.sh:*)", "Bash(\($r)/scripts/review-report.sh:*)", "Bash(\($r)/jira/scripts/jira-conf.sh:*)"]')" "review-pr.md: its six allowed-tools entries (a front-matter change fails here: update this list on purpose)"
+assert_eq "$(settings_of | jq -c '.permissions.allow[-7:]')" "$(jq -n -c --arg r "$RA" '["Bash(\($r)/jira/scripts/review-mode.sh:*)", "Bash(git worktree list --porcelain)", "Bash(\($r)/scripts/review-traps.sh:*)", "Bash(\($r)/scripts/review-brief.sh:*)", "Bash(\($r)/scripts/review-report.sh:*)", "Bash(\($r)/jira/scripts/jira-conf.sh:*)", "Bash(\($r)/scripts/review-tests.sh:*)"]')" "review-pr.md: its seven allowed-tools entries (a front-matter change fails here: update this list on purpose)"
 cases "$F1 impact"; PLUG="$RO" rr --dry-run; assert_eq "$CODE" "0" "ovo dry run ($ERR)"
 assert_eq "$(settings_of | jq -c '.permissions.allow[-3:]')" "$(jq -n -c --arg r "$RO" '["Bash(\($r)/scripts/ovo-dir.sh:*)", "Bash(\($r)/scripts/base.sh:*)", "Bash(\($r)/scripts/impact.sh:*)"]')" "impact.md: its three Bash entries"
 assert_eq "$(settings_of | jq -c '.permissions.allow | index("Read")')" "null" "impact.md's bare Read is not passed on"
