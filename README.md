@@ -66,7 +66,7 @@ The rest of this page is about ASDLC.
 | `/asdlc:jira-run` | **Jira leg.** Runs every plan you have approved (implement, open a Bitbucket PR, review, fix), then plans your new tickets and stops for approval. Flags: `--key` (since 1.13.0 it limits both phases to that ticket), `--sprint`, `--status`, `--plan-only`, `--execute-only`, `--reset-executing`. |
 | `/asdlc:jira-setup` | One-time setup for `/asdlc:jira-run` in a repo: writes the project config, checks your tokens with test calls, and adds the docs templates. |
 | `/asdlc:jira-trap <BUG> [--cause <KEY>] [--fix <commit>]` | **Known traps.** After an escaped bug, drafts a known-traps entry (what looked safe, how to spot it, the rule, the test) and a guard test from the bug's context, the causing ticket's plan and the fix diff. Shows both, and writes the entry into your known-traps file only after you say yes; the guard test stays in the draft. Only you can run it. |
-| `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. `--brief` adds a reviewer brief after an approval. `--tests` runs the PR's tests in a separate tree and gives the reviewers the results (it asks you first). Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
+| `/asdlc:review-pr <pr>` | **PR Review.** Picks the depth from the diff: a single reviewer, or the security depth (a security lens, then the reviewer) when the PR adds security-relevant code. `--solo`, `--security` or `--council` (three panelists plus a chair) chooses. `--brief` adds a reviewer brief after an approval. `--tests` runs the PR's tests in a separate tree and gives the reviewers the results (it asks you first; a headless run, such as the replay harness, can pass `--tests-consent <head sha>` instead, and a wrong sha means code only). Works with GitHub PRs, Bitbucket PRs (through a Bitbucket MCP server with pull-request tools), or a local branch. |
 | `/asdlc:review-tour <PR id \| PR URL \| KEY>` | **Human review.** Walks you through the riskiest hunks of a PR, one behaviour question each, and records the hunks you answered, with an outcome per hunk. Never approves or merges. |
 | `/asdlc:ship [pr]` | **Ship.** Branches, commits and pushes the session's work, and opens the PR with `pr`. Only you can run it. |
 | `/asdlc:merged [PR]` | **After the merge.** Confirms the PR merged, moves its ticket to Testing, and removes the branch's worktree, local branch and test databases. Lists open PRs the merge put in conflict. |
@@ -198,6 +198,7 @@ Update every session to the same asdlc version (1.15.0 or later) before building
 /asdlc:review-pr feature/x main --contract docs/spec.md   # also check it against your spec
 /asdlc:review-pr 128 --brief          # after an APPROVE, a reviewer brief for the person who reads the PR
 /asdlc:review-pr 128 --tests          # asks first, then runs the PR's tests in a separate tree; new failures are findings
+# headless only: --tests --tests-consent <40-hex head sha> stands in for the answer; the replay harness is the one scripted caller
 ```
 
 | Depth | Flag | What runs | Cost | Verdict |

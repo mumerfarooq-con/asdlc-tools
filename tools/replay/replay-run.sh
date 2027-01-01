@@ -22,7 +22,20 @@
 #   --dry-run             resolve every case, print what would run (command line, settings, budget); spend and create nothing
 #   --rerun               run a case again that results.jsonl already holds for this plugin version (refused without it)
 #   --keep-clone          keep the blind clone (its path is printed) instead of removing it
-# Arms: review-solo, review-council, review-auto (asdlc /asdlc:review-pr), impact (ovo /ovo:impact).
+#   Only for the +tests arms (README, "Tests arms"; the cases file is the owner's confirmation that the tests may run):
+#   --test-env <file>     the owner's test settings: one line of NAME=template pairs (the plugin's TEST_ENV grammar; {suffix} recommended),
+#                         outside any git work tree. Required for a +tests case. Its values are never printed.
+#   --tests-env-unread-ok run a +tests case although no settings file of the PR reads the test env file (the tests would fall back
+#                         to the project's own defaults, possibly a real database)
+#   --dep <name>=<dir>    (repeatable) a dependency directory (node_modules, venv, .venv, ...) copied into the clone before the run:
+#                         <dir> is absolute, exists, is outside every git work tree and outside the source, out and data directories;
+#                         the copy is refused when it links or points back to the source (build it fresh from the lockfile)
+#   --path <dir>          (repeatable) a clone-relative directory under a --dep name (for example .venv/bin) put first on the run's PATH
+#   --allow <rule>        (repeatable) one more allow rule for the run, for example "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)";
+#                         <clone> and <id> are filled in. It must start Bash(cd '<clone>/.worktrees/review-<id>' && ; no shell or bare
+#                         interpreter, no "*"-only rule, no path this tool denies (README, "Tests arms")
+# Arms: review-solo, review-council, review-auto (asdlc /asdlc:review-pr), impact (ovo /ovo:impact). review-solo+tests,
+# review-council+tests and review-auto+tests add "--tests --tests-consent <the case's head sha>" to the command.
 # Prints one line per case; results.jsonl in the out dir has the record (schema.md). --max-budget-usd can overshoot a little: the
 # recorded cost is claude's total_cost_usd, or the cap when claude reports none.
 #
@@ -39,6 +52,7 @@ num() { case "$2" in ''|*[!0-9]*) die "$1 takes a whole number, not '$2'" ;; esa
 usd() { [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ "$(jq -n --argjson v "$2" '$v > 0')" = true ] || die "$1 takes a positive amount in USD, not '$2'"; }
 
 REPO=""; CANDS=""; CASES=""; PLUGDIR=""; MODEL=""; BASENAME=main; CAP=5; TOTAL=50; TIMEOUT=900; ALSO=""; OUTARG=""; DRY=0; KEEP=0; RERUN=0
+DEPS=(); PATHS=(); ALLOWS=(); TESTENV_FILE=""; UNREAD_OK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -56,6 +70,11 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --keep-clone) KEEP=1; shift ;;
     --rerun) RERUN=1; shift ;;
+    --dep) need "$1" $#; DEPS+=("$2"); shift 2 ;;
+    --path) need "$1" $#; PATHS+=("$2"); shift 2 ;;
+    --allow) need "$1" $#; ALLOWS+=("$2"); shift 2 ;;
+    --test-env) need "$1" $#; TESTENV_FILE="$2"; shift 2 ;;
+    --tests-env-unread-ok) UNREAD_OK=1; shift ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
 done
@@ -92,6 +111,9 @@ fi
 # shellcheck source=git-harden.sh
 . "$HERE/git-harden.sh"
 g() { gh_git "$@"; }  # g <dir> <git args>
+# The +tests arms' own functions (options, --allow rules, dependency copy and scans, clone preparation, names, record): tests-arm.sh.
+# shellcheck source=tests-arm.sh
+. "$HERE/tests-arm.sh"
 g "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git work tree: $REPO"
 
 sha256f() {  # <file>
@@ -128,7 +150,14 @@ case "$PLUGDIR/" in "$REPO"/*|"$OUT"/*) die "--plugin-dir must not be inside the
 PREF="$(jq -r '.version // empty' "$PLUGDIR/.claude-plugin/plugin.json" 2>/dev/null)" || PREF=""
 [ -n "$PREF" ] || PREF="unknown"
 
-arm_ok() { case "$1" in review-solo|review-council|review-auto) [ "$PLUGNAME" = asdlc ] ;; impact) [ "$PLUGNAME" = ovo ] ;; *) return 1 ;; esac; }
+is_tests() { case "$1" in *+tests) return 0 ;; esac; return 1; }   # <arm>: a +tests arm
+arm_ok() {  # <arm>: a known arm that matches the plugin; only a review arm may carry +tests
+  case "${1%+tests}" in
+    review-solo|review-council|review-auto) [ "$PLUGNAME" = asdlc ] ;;
+    impact) [ "$PLUGNAME" = ovo ] && ! is_tests "$1" ;;
+    *) return 1 ;;
+  esac
+}
 arm_cmd() { case "$1" in impact) echo "$PLUGDIR/commands/impact.md" ;; *) echo "$PLUGDIR/commands/review-pr.md" ;; esac; }
 
 # ---- cases: every line resolved before anything is spent ---------------------------------------
@@ -221,6 +250,11 @@ if [ "$DRY" = 0 ]; then
   fi
 fi
 
+# ---- the tests arms: options checked now, before anything is spent ---------------------------------
+# A +tests case runs the review's own tests (review-tests.sh) in trees inside the clone (tests-arm.sh). The plugin's own functions are
+# sourced from --plugin-dir in a subshell, never copied. Only the owner's cases file says which cases get `--tests --tests-consent`.
+tests_check_options
+
 # ---- isolation: the settings file, the environment, the command line --------------------------
 # --setting-sources takes a comma-separated list of user, project and local; the empty value names none of them, so no
 # user, project or local settings file is read and only --settings (below) applies.
@@ -250,8 +284,8 @@ parse_allow() {  # <arm>: the arm command's allowed-tools entries, one per line;
     /^allowed-tools:/ { sub(/^allowed-tools: */, ""); n = split($0, a, /, */); for (i = 1; i <= n; i++) print a[i] }' "$cmdf")
   [ "$n" -gt 0 ] || { echo "replay-run: $cmdf: no allowed-tools entry could be read from its front matter; the run would have no tools" >&2; return 1; }
 }
-build_settings() {  # <clone path> <arm>: the settings JSON on stdout
-  local clone="$1" arm="$2" allow also=""
+build_settings() {  # <clone path> <arm> <fix>: the settings JSON on stdout
+  local clone="$1" arm="$2" fix="$3" allow also="" tests=false gitc='[]' more='[]' tid="" trd r sub t
   [ "$arm" != impact ] || also="$ALSO"
   allow="$(parse_allow "$arm")" || exit 2
   allow="$(printf '%s\n' "$allow" | jq -R 'select(length > 0)' | jq -s -c .)"
@@ -259,18 +293,29 @@ build_settings() {  # <clone path> <arm>: the settings JSON on stdout
   [ -z "$CASES" ] || denyp+=("$CASES")
   [ -z "${ASDLC_REPLAY_HOME-}" ] || denyp+=("$ASDLC_REPLAY_HOME")
   [ -z "${HOME-}" ] || denyp+=("${HOME%/}/.asdlc" "${HOME%/}/.claude")
-  printf '%s\n' "${denyp[@]}" | jq -R . | jq -s -c --arg clone "$clone" --arg plug "$PLUGDIR" --arg also "$also" --argjson cmd "$allow" '
+  if is_tests "$arm"; then
+    # a +tests run reads the two review trees with git -C: exactly those two paths, diff and rev-parse only (the denies stay for every other -C)
+    tests=true; tid="$(case_id "$fix")"; trd="$clone/.worktrees/review-$tid"
+    gitc="$(for t in "$trd" "$trd-base"; do for sub in diff rev-parse; do printf "Bash(git -C '%s' %s:*)\n" "$t" "$sub"; done; done | jq -R . | jq -s -c .)"
+    more="$(for r in ${ALLOWS[@]+"${ALLOWS[@]}"}; do r="${r//<clone>/$clone}"; printf '%s\n' "${r//<id>/$tid}"; done | jq -R 'select(length > 0)' | jq -s -c .)"
+    [ -z "$TESTENV_FILE" ] || denyp+=("$TESTENV_FILE")
+  fi
+  printf '%s\n' "${denyp[@]}" | jq -R . | jq -s -c --arg clone "$clone" --arg plug "$PLUGDIR" --arg also "$also" --arg tid "$tid" --argjson cmd "$allow" --argjson tests "$tests" --argjson gitc "$gitc" --argjson more "$more" '
     . as $deny
     | ["diff", "log", "show", "rev-parse", "merge-base", "ls-files", "blame", "status"] as $gitsub
     | { permissions: {
           allow: (["Read(/\($clone)/**)", "Read(/\($plug)/**)"] + (if $also == "" then [] else ["Read(/\($also)/**)"] end)
-                  + ["Edit(/\($clone)/**)", "Write(/\($clone)/**)"] + [$gitsub[] | "Bash(git \(.):*)"] + $cmd),
-          deny: (["Bash(git fetch:*)", "Bash(git remote:*)", "Bash(git clone:*)", "Bash(git push:*)", "Bash(git pull:*)", "Bash(git config:*)", "Bash(gh:*)",
+                  + (if $tests then ["Edit(/\($clone)/plans/**)", "Write(/\($clone)/plans/**)"] else ["Edit(/\($clone)/**)", "Write(/\($clone)/**)"] end) + [$gitsub[] | "Bash(git \(.):*)"] + $cmd + $gitc + $more),
+          deny: ((["Bash(git fetch:*)", "Bash(git remote:*)", "Bash(git clone:*)", "Bash(git push:*)", "Bash(git pull:*)", "Bash(git config:*)", "Bash(gh:*)",
                   "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
                   "Edit(/\($clone)/.git)", "Edit(/\($clone)/.git/**)", "Write(/\($clone)/.git)", "Write(/\($clone)/.git/**)",
                   "Bash(git -C:*)", "Bash(git -c:*)", "Bash(git --git-dir*)", "Bash(git --work-tree*)", "Bash(git --exec-path*)", "Bash(git --no-index*)"]
+                  | if $tests then map(select(. != "Bash(git -C:*)")) else . end)
                  + [$gitsub[] as $s | ("--no-index", "--output", "--ext-diff", "--contents", "--git-dir", "--work-tree", "--exec-path", "--ignore-revs-file", "-O", "--orderfile") as $fl | "Bash(git \($s) *\($fl)*)"]
-                 + [$deny[] | ("Read(/\(.))", "Read(/\(.)/**)", "Edit(/\(.))", "Edit(/\(.)/**)", "Write(/\(.)/**)", "Bash(*\(.)*)")]) } }'
+                 + [$deny[] | ("Read(/\(.))", "Read(/\(.)/**)", "Edit(/\(.))", "Edit(/\(.)/**)", "Write(/\(.)/**)", "Bash(*\(.)*)")]
+                 + (if $tests then [("diff", "rev-parse") as $s | ("--no-index", "--output", "--ext-diff", "--contents", "--git-dir", "--work-tree", "--exec-path", "--ignore-revs-file", "-O", "--orderfile") as $fl | "Bash(git -C *\($s) *\($fl)*)"]
+                     + ["AskUserQuestion", "Read(/\($clone)/.asdlc/test.env)", "Read(/\($clone)/.worktrees/*/.asdlc/test.env)", "Read(/\($clone)/.worktrees/*/.asdlc/.test.env.tmp.*)",
+                        "Read(/\($clone)/.worktrees/review-\($tid)/.asdlc/test.env)", "Read(/\($clone)/.worktrees/review-\($tid)-base/.asdlc/test.env)"] else [] end)) } }'
 }
 # Nothing is inherited: claude runs in a clean environment of exactly these variables (env -i), so GIT_DIR, GIT_OBJECT_DIRECTORY, cloud
 # keys and tokens never reach it. Authentication therefore has to come from the CLI's own login (the files under HOME); an API key
@@ -278,17 +323,26 @@ build_settings() {  # <clone path> <arm>: the settings JSON on stdout
 CHILD_ENV_NAMES="PATH HOME USER LOGNAME TMPDIR LANG TERM SHELL"
 # env -i drops PATH before it looks the program up (BSD env), so the program is named by its full path.
 CLAUDE_BIN="$(command -v claude 2>/dev/null || true)"; [ -n "$CLAUDE_BIN" ] || CLAUDE_BIN=claude
-build_argv() {  # <arm> <fix> <settings file>: ARGV is the whole command
-  local arm="$1" fix="$2" sf="$3" prompt v ev=()
+build_argv() {  # <arm> <fix> <settings file> <case index>: ARGV is the whole command
+  local arm="$1" fix="$2" sf="$3" ci="$4" prompt v ev=() val pp="" d conf="" confv=() base="${1%+tests}"
   local id; id="$(case_id "$fix")"
-  case "$arm" in
+  case "$base" in
     review-solo) prompt="/asdlc:review-pr pr origin/$BASENAME --solo --id $id" ;;
     review-council) prompt="/asdlc:review-pr pr origin/$BASENAME --council --id $id" ;;
     review-auto) prompt="/asdlc:review-pr pr origin/$BASENAME --id $id" ;;
     impact) prompt="/ovo:impact --base origin/$BASENAME"; [ -z "$ALSO" ] || prompt="$prompt --also $ALSO" ;;
   esac
-  for v in $CHILD_ENV_NAMES; do [ -z "${!v+x}" ] || ev+=("$v=${!v}"); done
-  ARGV=(env -i "${ev[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false ASDLC_LEDGER=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+  if is_tests "$arm"; then
+    # the consent is the case's own head sha (the owner's cases file is the confirmation); the config lives outside the clone
+    prompt="$prompt --tests --tests-consent ${C_HEAD[$ci]}"
+    conf="$(tests_conf_path "$ci")"
+    confv=("ASDLC_JIRA_CONF=$conf")
+    for d in ${PATHS[@]+"${PATHS[@]}"}; do pp="$pp${pp:+:}${CLONE:-<clone>}/$d"; done
+  fi
+  for v in $CHILD_ENV_NAMES; do
+    [ -z "${!v+x}" ] || { val="${!v}"; if [ "$v" = PATH ] && [ -n "$pp" ]; then val="$pp:$val"; fi; ev+=("$v=$val"); }
+  done
+  ARGV=(env -i "${ev[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false ASDLC_LEDGER=0 ${confv[@]+"${confv[@]}"} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
     "$CLAUDE_BIN" -p "$prompt" --plugin-dir "$PLUGDIR" --setting-sources "" --settings "$sf" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
     --model "${MODEL:-<model>}" --output-format json --max-budget-usd "$CAP" --no-session-persistence)
 }
@@ -333,9 +387,17 @@ if [ "$DRY" = 1 ]; then
   while [ "$i" -lt "$N" ]; do
     echo "case: fix ${C_FIX[$i]} pr_merge ${C_PM[$i]} pr ${C_PR[$i]:--} arm ${C_ARM[$i]:--} head ${C_HEAD[$i]} base ${C_BASE[$i]} parents ${C_NPAR[$i]} escapes $(wc -l < "${C_ESC[$i]}" | tr -d ' ')"
     if [ -n "${C_ARM[$i]}" ]; then
-      build_argv "${C_ARM[$i]}" "${C_FIX[$i]}" "<run dir>/settings.json"
+      build_argv "${C_ARM[$i]}" "${C_FIX[$i]}" "<run dir>/settings.json" "$i"
       printf 'command: (cd <clone> &&'; printf ' %q' "${ARGV[@]}"; printf ' < /dev/null)\n'
-      echo "settings: $(build_settings "<clone>" "${C_ARM[$i]}")"
+      echo "settings: $(build_settings "<clone>" "${C_ARM[$i]}" "${C_FIX[$i]}")"
+      if is_tests "${C_ARM[$i]}"; then
+        echo "tests: consent for the head ${C_HEAD[$i]} (the cases file is the owner's confirmation)"
+        echo "tests: test env $TESTENV_FILE: names ${TEST_NAMES:-none} (values are not shown)"
+        echo "tests: dependencies copied into the clone: ${DEP_NAME[*]-none}; PATH first: ${PATHS[*]-none}"
+        echo "tests: config <work>/jira-$i.conf outside the clone (the head's .asdlc/jira.conf if it tracks one, then TEST_ENV and WORKTREE_LINKS)"
+        echo "tests: the check that a settings file of the PR reads the test env runs in the real run$([ "$UNREAD_OK" = 0 ] || echo ' (--tests-env-unread-ok: a refusal is overridden)')"
+        tests_print "$(case_id "${C_FIX[$i]}")"
+      fi
     fi
     i=$((i + 1))
   done
@@ -424,6 +486,7 @@ run_case() {  # <index>
   local i="$1" arm="${C_ARM[$1]}" fix="${C_FIX[$1]}" short pr utc run rundir cnt=0 sp pe sf start rc=0 tmo wall tampered GIT_STATE_BEFORE
   short="${fix:0:10}"; pr="${C_PR[$i]}"
   make_clone "$i"
+  if is_tests "$arm"; then tests_prepare "$i"; fi
   # the budget: check, then record a pending line costed at the cap
   utc="$(date -u +%Y%m%dT%H%M%SZ)"; run="${pr:-nopr}-$short-$arm-$utc"
   while ! mkdir "$OUT/$run" 2>/dev/null; do cnt=$((cnt + 1)); run="${pr:-nopr}-$short-$arm-$utc-$cnt"; [ "$cnt" -lt 100 ] || fail "cannot make a run directory under $OUT"; done
@@ -440,8 +503,8 @@ run_case() {  # <index>
   unlock
   # run
   sf="$rundir/settings.json"
-  build_settings "$CLONE" "$arm" > "$sf"
-  build_argv "$arm" "$fix" "$sf"
+  build_settings "$CLONE" "$arm" "$fix" > "$sf"
+  build_argv "$arm" "$fix" "$sf" "$i"
   GIT_STATE_BEFORE="$(git_state)"
   start=$SECONDS
   # job control for this one launch: claude leads its own process group, so the timeout and the cleanup can stop everything it started
@@ -475,7 +538,7 @@ run_case() {  # <index>
 
 collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
   local i="$1" run="$2" rundir="$3" rc="$4" tmo="$5" wall="$6" short="$7" tampered="$8" arm="${C_ARM[$1]}" id report="" dirty=false jstat
-  local cost subtype iserr turns models sc verdict best
+  local cost subtype iserr turns models sc verdict best tj=null n
   id="$(case_id "${C_FIX[$i]}")"
   mkdir "$rundir/report"
   if [ "$arm" = impact ]; then
@@ -494,11 +557,14 @@ collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
     fi
   fi
   # dirty: anything the run left that the arm does not write by design
-  g "$CLONE" status --porcelain -uall --ignored 2>/dev/null | awk -v id="$id" '
+  local skip=()
+  if is_tests "$arm"; then skip=(-- . ':(exclude,literal).worktrees'); for n in ${DEP_NAME[@]+"${DEP_NAME[@]}"}; do skip+=(":(exclude,literal)$n"); done; fi
+  g "$CLONE" status --porcelain -uall --ignored ${skip[@]+"${skip[@]}"} 2>/dev/null | awk -v id="$id" -v tests="$(is_tests "$arm" && echo 1 || echo 0)" '
     { p = substr($0, 4); n = split(p, parts, " -> "); p = parts[n]; gsub(/^"|"$/, "", p) }
     p ~ ("^plans/pr-review-" id "[^/]*\\.md$") { next }
     index(p, "plans/" id "/") == 1 { next }
     index(p, ".ovo/") == 1 { next }
+    tests == 1 && index(p, ".worktrees/") == 1 { next }   # the review trees (real git worktrees show up whatever the pathspec says)
     { print }' > "$rundir/dirty.txt" || true
   [ ! -s "$rundir/dirty.txt" ] || dirty=true
   # the claude JSON
@@ -521,14 +587,22 @@ collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
       verdict="$(jq -r '.verdict' <<<"$sc")"; best="$(jq -c '.best' <<<"$sc")"
     else verdict="score-error"; fi
   fi
+  if is_tests "$arm"; then tj="$(tests_record "$rundir/report/plans/$id/review-tests.facts.md" "$report")" || fail "cannot build the tests record"; fi
   local pj; pj="$(jq -c -n --arg fix "${C_FIX[$i]}" --arg pm "${C_PM[$i]}" --arg pr "${C_PR[$i]}" --arg arm "$arm" --arg cs "$CASES_SHA" --arg pref "$PREF" \
     --arg model "$MODEL" --argjson models "$models" --argjson cost "$cost" --argjson subtype "$subtype" --argjson iserr "$iserr" --argjson turns "$turns" \
-    --argjson wall "$wall" --argjson rc "$rc" --argjson tmo "$tmo" --argjson dirty "$dirty" --argjson tampered "$tampered" --arg verdict "$verdict" --argjson best "$best" --arg run "$run" \
+    --argjson wall "$wall" --argjson rc "$rc" --argjson tmo "$tmo" --argjson dirty "$dirty" --argjson tampered "$tampered" --arg verdict "$verdict" --argjson best "$best" --arg run "$run" --argjson tests "$tj" \
     '{v: 1, fix: $fix, pr_merge: $pm, pr: (if $pr == "" then null else ($pr | tonumber) end), arm: $arm, cases_sha256: $cs, plugin_ref: $pref, model: $model,
       models: $models, cost_usd: $cost, subtype: $subtype, is_error: $iserr, num_turns: $turns, wall_s: $wall, exit: $rc, timed_out: $tmo,
-      dirty: $dirty, tampered: $tampered, verdict: $verdict, best: $best, score_v: 2, run: $run}')" || fail "cannot build the result line"
+      dirty: $dirty, tampered: $tampered, verdict: $verdict, best: $best, score_v: 2}
+      + (if $tests == null then {} else {tests: $tests} end) + {run: $run}')" || fail "cannot build the result line"
   record_result "$run" "$pj"
   echo "case: $arm fix $short pr ${C_PR[$i]}: $verdict, cost $cost USD, exit $rc$([ "$tmo" = true ] && echo ', timed out'), dirty $dirty ($rundir)"
+  if is_tests "$arm"; then
+    echo "tests: $(jq -r '"facts \(.facts), result \(.result // "-"), passed \(.passed // "-"), failed \(.failed // "-"), new failures \(.new_failures // "-"), finding \(.finding)"' <<<"$tj")"
+    tests_print "$id"
+    n="$(sed -n 's/^port: \([0-9]\{1,5\}\)$/\1/p' "$CLONE/plans/$id/review-tests.state" 2>/dev/null | sed -n 1p || true)"
+    if [ -n "$n" ]; then echo "tests: the run's recorded test port is $n$([ "$tmo" = true ] && echo ' (the run timed out: a test server or database may still be using it)')"; fi
+  fi
 }
 copy_tree() {  # <clone> <relative dir> <dest>: regular, non-link files only
   local f
@@ -539,6 +613,7 @@ copy_glob() {  # <clone> <relative dir> <name glob> <dest>: files directly in th
   while IFS= read -r f; do mkdir -p "$4/$2"; cp "$1/$2/$f" "$4/$2/$f"; done < <(cd "$1/$2" && find . -maxdepth 1 -type f -name "$3" 2>/dev/null | sed 's|^\./||')
 }
 
+tests_prepass   # every +tests case is made and checked before the first case spends
 i=0
 while [ "$i" -lt "$N" ]; do
   run_case "$i"

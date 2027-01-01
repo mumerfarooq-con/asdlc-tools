@@ -254,7 +254,7 @@ To implement a plan that this session has claimed and that is RUNNABLE, VALID an
    ` --council` when it is `council` or anything else. Never run review-pr without a depth flag: its automatic
    depth would run `review-mode.sh` again without the ticket's type and labels. (`--id` names the report `plans/pr-review-<ID>.md`.
    `--no-hints` keeps review-pr from printing the tier-high lines and the `--brief` hint: step 6 prints this run's own line, and
-   the brief comes from *After APPROVE*. Review-pr still runs its known-traps step and relays the tier. Never pass `--tests`: the build already runs the suite.)
+   the brief comes from *After APPROVE*. Review-pr still runs its known-traps step and relays the tier. Never pass `--tests` or `--tests-consent`: the build already runs the suite.)
    - Unless `LEGACY`, after every `review-pr` run returns (its reviewers and chair), run its *Drift check*: run
      `${CLAUDE_PLUGIN_ROOT}/jira/scripts/run-state.sh main-status` and compare its output with `<MAIN_STATUS>`.
    - REQUEST_CHANGES → executor fixes on the SAME plan (max 2 cycles), commit, push, re-run the review with the same depth flag.
