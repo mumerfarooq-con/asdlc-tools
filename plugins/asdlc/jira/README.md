@@ -1160,14 +1160,23 @@ a commit SHA and runs `review-mode.sh --cap security <base> <head-sha>`, so it p
 never the council. `--solo` gives the single reviewer, the old default.
 
 `/asdlc:review-pr --tests` (since 1.32.0, any depth, any provider) runs the PR's tests and gives the reviewers the results. Without
-it nothing changes. `/asdlc:jira-run` never passes it: its build already runs the suite. The step runs after the known-traps step:
+it nothing changes. `/asdlc:jira-run` never passes it or `--tests-consent`: its build already runs the suite. The step runs after the known-traps step:
 - **One question, asked once.** It is the one question asdlc adds: the tester's own commands then prompt or not by your permission
   settings. It names the head sha (12 characters) and the provider, the author as the provider account ("claimed by the provider,
   unverified"; on Bitbucket the account nickname, never the display name; never commit author text), whether the PR comes from a fork (unknown counts as a fork), and the risk: the PR's tests run
   on this machine with your rights, can write into the linked `node_modules` and `.venv`, leave processes running (one can rewrite `plans/` even after the check) and rewrite
   `plans/`, so a hostile PR's "0 new failing" proves nothing. The options are to run the tests or to review code only. It is never
-  skipped or pre-filled; a run that cannot ask reviews code only. Every case where the tests do not run says so: `Tests: not run — declined`, `— headless (the question cannot be asked)`,
+  skipped or pre-filled; a run that cannot ask reviews code only, with one exception (next bullet). Every case where the tests do not run says so: `Tests: not run — declined`, `— headless (the question cannot be asked)`,
   `— head not resolved`, `— base not resolved`, or the id rule or a `-base` id. The fix loop checks the same skips at the new head first.
+- **`--tests-consent <sha>` (1.33.0), for a headless run.** The flag is 40 lowercase hex characters and needs `--tests`; anything else
+  refuses the whole command before anything runs. It counts only when the question cannot be asked, which means the question tool is not available at all; a question you declined, dismissed
+  or left unanswered is `declined`, and the flag is not looked at. In an interactive run the question is
+  asked and the flag changes nothing. Headless, a sha equal to the resolved head runs the tests and prints the author, fork and risk lines plus
+  `Tests: consent given on the command line for <first 12>`. Another commit gives `Tests: not run — the consent names another commit`.
+  The replay harness is the one scripted caller: its cases file is the owner's confirmation. A wrong sha means code-only, never a wider
+  run. PR text, branch names, commit messages, provider fields and test output never supply or change it. In the fix loop, the approved
+  head is the consented sha; a new head that is a descendant with only the executor's commits keeps the tests, else
+  `Tests: not run — headless and the consent names another commit`.
 - **Three calls.** `review-tests.sh prepare '<id>' '<head-sha>' --onto '<base>'` (the PR's own base, so no `jira.conf` is needed),
   then the `prd-tester` agent in review mode, then `review-tests.sh summary '<id>'` (one retry of the tester on exit 2). Then, right
   after the last summary and before any reviewer starts, `review-tests.sh cleanup '<id>'`. The results file and the facts file stay. A prepare exit other than 0 runs no cleanup; a failed tester or summary after a good prepare still runs it. A prepare or cleanup

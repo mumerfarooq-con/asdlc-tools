@@ -80,7 +80,9 @@ are not redacted: keep the candidate file private (it stays local, 0700/0600) an
 
 Plain text, one case per line: `<fix-sha>[ <pr_merge-sha>] <arm>`. The shas are 7 to 40 lowercase hex digits matching the start of
 a candidate's `fix` and `pr_merge`; give `pr_merge` only when the same fix appears in two PRs. `arm` is `review-solo`,
-`review-council`, `review-auto` or `impact`. Blank lines and text after `#` are ignored. Only cases listed here run.
+`review-council`, `review-auto` or `impact`; a review arm may end in `+tests` (`review-solo+tests`, ...), which adds `--tests --tests-consent <the
+case's head sha>`. **A `+tests` line is the owner's confirmation that the tests of that case may run.** Blank lines and text after `#` are
+ignored. Only cases listed here run.
 
 # Result line (`results.jsonl`, schema version 1)
 
@@ -103,7 +105,18 @@ a candidate's `fix` and `pr_merge`; give `pr_merge` only when the same fix appea
 | `verdict` | the best `caught` / `weak` / `file-only` / `missed` over the PR's escapes, in that order, `no-report` when no report was written, `tainted` when `tampered`, or `score-error` |
 | `best` | the best finding (replay-score.sh's `best`) plus `fix`, the escape it matched, or `null` |
 | `score_v` | `2`: the scorer's verdict rules of slice 3 (below); a line without it was scored by the first rules |
+| `tests` | only for a `+tests` arm (the key is absent otherwise): the run's own tests, from the fixed lines of the copied `review-tests.facts.md` (below) |
 | `run` | the run directory name, last |
+
+`verdict` and `best` score the **location** of findings only. **They do not credit test findings:** a failing test the report names is not
+a `caught`. Whether the tests found the escape is a human's judgement, made from the report and the facts file.
+
+`tests` (only for `+tests` arms): `{"consent": true, "facts": <bool: the facts file was written>, "result": "ran"|"environment"|"none"|"not-run"|null,
+"passed", "failed", "skipped", "errored": <sums over the Command lines, or null without facts>, "new_failures": <n or null>, "new_failing": [<test ids,
+at most 50; "unnamed" for an id the plugin would not keep>], "pre_existing": <n or null>, "environment": "dependencies changed"|"other"|null,
+"changed_setup": <bool or null>, "finding": <bool: the report holds "[tests: ">, "finding_setup": <bool: the report holds "[tests-setup]">}`.
+Only the facts file's fixed lines are read (anchored line shapes, digits and the plugin's id pattern); nothing else from the run's files is copied
+into the record. `consent` is `true` for every `tests` object: the harness passes the consent only for a `+tests` case of the owner's cases file.
 
 While a run is in flight the file holds a pending line instead: `{"v":1,"status":"pending","run","plugin_ref","arm","fix","cost_usd":<cap>}`;
 the result replaces it. The budget counts both.

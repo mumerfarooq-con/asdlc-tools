@@ -4,6 +4,22 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.33.0] - 2027-01-01
+
+`--tests` can now run in a headless review, with consent given for one exact commit.
+
+### Added
+
+- **`--tests-consent <sha>` on `/asdlc:review-pr`** (with `--tests`). It counts only when the run cannot ask you (a headless or scripted run): the tests then run only if the sha is exactly the PR's head commit, and the run prints the author, fork and risk lines it would have asked about. Another sha means the review reads code only. In an interactive session the flag changes nothing: you are still asked. "Cannot ask" means the question tool is not available at all: a question you decline, dismiss or leave unanswered counts as "declined", and the flag is not looked at. `/asdlc:jira-run` never passes it. The one scripted caller is the maintainers' replay harness, whose cases file is the owner's confirmation.
+
+### Changed
+
+- The replay harness (a maintainer tool, not part of the plugin) gains `+tests` review arms, with dependency folders copied into the blind clone, the test settings kept outside it, and a record of what the tests found.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.32.0] - 2027-01-01
 
 `/asdlc:review-pr --tests` runs the project's tests on the PR as part of the review. It is opt-in: without the flag a review reads code only, as before.

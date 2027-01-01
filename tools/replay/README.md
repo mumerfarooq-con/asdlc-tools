@@ -151,6 +151,7 @@ the report cites nothing), 1 a jq or awk step failed, 2 usage error or an unread
 ```
 tools/replay/replay-run.sh --repo <path> --candidates <file> --cases <file> --plugin-dir <dir> --model <m>
     [--base-name main] [--cap 5] [--total-cap 50] [--timeout 900] [--also <dir>] [--out <dir>] [--rerun] [--dry-run] [--keep-clone]
+    [--test-env <file> [--tests-env-unread-ok] [--dep <name>=<dir>]... [--path <dir>]... [--allow <rule>]...]   # the +tests arms only
 ```
 
 Produces the review reports that `replay-score.sh` scores. For each case the **owner** listed in `--cases` it builds a blind clone
@@ -161,7 +162,8 @@ and records that file's sha256 in each result. Nothing paid runs until the owner
 **Cases file** (owner-written): one case per line, `<fix-sha>[ <pr_merge-sha>] <arm>`; 7 to 40 lowercase hex digits; blank lines and
 `#` comments are ignored. The `pr_merge` is needed only when the fix is in two PRs. Arms: `review-solo`, `review-council`,
 `review-auto` (the asdlc plugin's `/asdlc:review-pr`, with `--solo`, `--council` or no flag) and `impact` (the ovo plugin's
-`/ovo:impact`). `--plugin-dir` is the one plugin under test; its `.claude-plugin/plugin.json` name must be `asdlc` for the review
+`/ovo:impact`); each review arm also exists as `review-solo+tests`, `review-council+tests` and `review-auto+tests` (see "Tests arms" below).
+`--plugin-dir` is the one plugin under test; its `.claude-plugin/plugin.json` name must be `asdlc` for the review
 arms and `ovo` for `impact`, else the whole file is refused before anything is built. Every line is resolved against the candidate
 file first (an unknown fix, an ambiguous one or a bad arm stops everything with nothing spent).
 
@@ -217,7 +219,7 @@ Prompts: `/asdlc:review-pr pr origin/<base-name> --solo|--council|(none) --id rr
   `--no-index`, `--output`, `--ext-diff`, `--contents`, `--git-dir`, `--work-tree`, `--exec-path`, `--ignore-revs-file`, `-O` and `--orderfile` anywhere after an allowed
   subcommand; and `Read`, `Edit`, `Write` and any `Bash` mentioning the source repository, the out directory, the candidates and
   cases files, `$ASDLC_REPLAY_HOME`, `~/.asdlc` and `~/.claude`. Not expressible: `-C` after a subcommand is a legitimate copy-detection flag
-  (`git blame -C`), so it is not denied; the `git -C <dir>` form is both denied and not allowed. The command's `allowed-tools` line
+  (`git blame -C`), so it is not denied; the `git -C <dir>` form is both denied and not allowed (a `+tests` run allows four exact `git -C` forms; see "Tests arms"). The command's `allowed-tools` line
   must parse (at least one entry, balanced parentheses, no comma inside a rule) or the run is refused before any spend; a test
   parses the real `review-pr.md` and `impact.md`. The `Bash(*<path>*)` denies match literal text only, so the clone, not the rules,
   is what keeps the source out.
@@ -233,6 +235,87 @@ Prompts: `/asdlc:review-pr pr origin/<base-name> --solo|--council|(none) --id rr
   ignores it); TERM works.
 - **Not an access control.** The cases file and the caps are conventions: anything that can run the script can write its own cases
   file and pass a higher cap, and `results.jsonl` is a plain file. They keep the owner honest, not an agent out.
+
+**Tests arms (`+tests`).** (The code for these arms is in `tests-arm.sh`, sourced by `replay-run.sh`, next to `git-harden.sh`.) `review-solo+tests`, `review-council+tests` and `review-auto+tests` run the same review with
+`--tests --tests-consent <the case's head sha, 40 hex>` added, so a headless `/asdlc:review-pr` runs the PR's own tests
+(`review-tests.sh`, asdlc 1.33.0 and later) in two review trees inside the clone. **The cases file is the owner's confirmation:**
+a `+tests` line is the owner saying that this case's tests may run on this machine, with the dependencies and the test env given on
+the command line; the harness passes the consent for no other case, and nothing in a PR's text, branch names, commit messages or test
+output can add it. A plain arm is unchanged in every way (settings, environment, record). The owner's pieces live outside this
+repository and are passed as options:
+
+- `--test-env <file>`: required for a `+tests` case. One line of space-separated `NAME=template` pairs in the plugin's `TEST_ENV`
+  grammar (`#` comments and blank lines are ignored), for example `DATABASE_URL=postgres:///demo_{suffix} CACHE_DIR=/var/tmp/c_{key}`;
+  `{suffix}`, `{key}` and `{port}` are filled in by the plugin. The file must be outside every git work tree. It is checked with the
+  plugin's own `asdlc_test_env_check` (sourced from `--plugin-dir`, also in `--dry-run`), its path is denied to the run, and its values
+  are never printed. The harness writes the run's config in its own temporary directory, outside the clone, and passes it as
+  `ASDLC_JIRA_CONF` on the `env -i` line (the one addition to the environment allowlist): the PR head's `.asdlc/jira.conf` if it
+  tracks one, then `TEST_ENV=<the line>` and `WORKTREE_LINKS=<the --dep names>`, so reviewers cannot read or change it.
+  **Without `{suffix}` in a template the tests of different runs share one name**; put `{suffix}` in every database name.
+- **The test env must be read by the project.** Before any spend the harness runs the plugin's `asdlc_test_env_refs` on the clone at
+  the PR head; when no settings file of the PR reads `.asdlc/test.env` (or `ASDLC_TEST_DB_SUFFIX`, `ASDLC_TEST_PORT`) the case is
+  refused (exit 2), because the tests would fall back to the project's own defaults, possibly a real database. `--tests-env-unread-ok`
+  runs the case anyway; use it only when you know the defaults are safe.
+- `--dep <name>=<absolute dir>` (repeatable): `<name>` is a dependency directory `review-tests.sh` links (`node_modules`, `venv`,
+  `virtualenv`, `.virtualenv`, `.venv`, `.venv-*`). The source must exist, be absolute, sit outside every git work tree and not be, or
+  contain, the source repository, the out directory, `$ASDLC_REPLAY_HOME`, `~/.claude` or `~/.asdlc`. The harness **copies** it into
+  the clone as a real directory (`cp -cR`, a copy-on-write clone on APFS, else `cp -R`) before the run starts, and lists the name in
+  `WORKTREE_LINKS`, so the review trees link the clone's copy, inside the repository; the plugin's `asdlc_worktree_links_check` must
+  accept it. **Build a fresh dependency directory from the case's own lockfile (its head or its base), outside the repository** (for
+  example a new virtualenv or a new `node_modules` made for this case), and **never copy the repository's own**: a copy that holds the
+  project's own code, an editable install or a path back to the repository would show the run the fix (blindness). The harness
+  refuses, before any spend, a copy that holds a symbolic link resolving outside the copy (except `bin/python*` interpreter links that
+  resolve outside every git work tree and outside the source repository), any file that holds the source repository's path as bytes
+  (up to five names are printed), a `*.egg-link`, an `__editable__*` file, or a `direct_url.json` with `"editable": true`. A copied
+  virtualenv's scripts name the source's interpreter path in their shebang lines; run `python -m pytest` rather than
+  `.venv/bin/pytest`. A `--dep` source that is itself a link is copied as its target. `--path <clone-relative dir>` (repeatable; its
+  first segment must be a `--dep` name, for example `.venv/bin`) is put first on the run's `PATH`.
+- `--allow <rule>` (repeatable): one more allow rule for `+tests` runs only, normally the owner's test command, for example
+  `Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)`. `<clone>` and `<id>` are filled in (`<id>` is `rr-<first 10 hex of
+  the fix>`). A rule must start `Bash(cd '<clone>/.worktrees/review-<id>' && ` (or the `-base` tree), or be one of the four `git -C`
+  forms that are already allowed. Refused: a bare tool name, parentheses that do not balance or close early (`Bash(x)(y)`), a rule
+  that allows everything (`*`, `**`, `*:*`, `:*` alone, a command word followed by `:*` alone), a shell or launcher after the `cd`
+  (`bash`, `sh`, `zsh`, `env`, `xargs`, ...), a bare interpreter without the `cd` prefix (`python`, `node`, `npx`, `uv`, `pip`, `ruby`,
+  `perl`, `make`, ...), a `$` or backtick, a `..` segment, and any rule with a path that, after normalisation (symbolic links of the
+  existing part resolved), is, holds or sits under a path this tool denies (the source repository, the out directory, the candidates,
+  cases and test env files, the data directory, `~/.asdlc`, `~/.claude`). `--dry-run` shows the merged settings.
+- **Permissions in a `+tests` run.** `Bash(git -C:*)` leaves the deny list and exactly four rules are allowed:
+  `Bash(git -C '<clone>/.worktrees/review-<id>' diff:*)` and `rev-parse:*`, and the same two for `review-<id>-base`; every other `git -C`
+  stays refused, and the flag denies (`--output`, `--ext-diff`, ...) also cover the `git -C <tree> diff|rev-parse` forms. The flag
+  denies are literal: git also accepts unambiguous abbreviations of a flag (for example `--ext-d`), which the text rules do not
+  match (see Limits). For a `+tests` arm, Write and Edit are allowed only under `<clone>/plans/**` (not in the review trees or
+  anywhere else in the clone), `AskUserQuestion` is denied (so a headless run certainly cannot ask, and the consent flag is what
+  counts), and Read of the test env file in the clone and in the review trees (`.worktrees/*/.asdlc/test.env`, its temporary
+  files) is denied, so the model cannot quote a database user or password into a report.
+- **Git state.** `review-tests.sh` appends to the clone's `.git/info/exclude`; the harness writes exactly those lines
+  (`/.worktrees/`, `.asdlc/test.env`, `.asdlc/.test.env.tmp.*`, `/<dep>` for each dependency) before it records the state it compares
+  afterwards, so a normal tests run is not tainted (a test takes the list from `review-tests.sh`'s source). `dirty` ignores
+  `.worktrees/` and the `--dep` paths for these arms.
+- **Database names and the port.** The harness computes the run's suffix the way the plugin does (`te_suffix_of review-<id>`) and, for
+  every template that uses `{suffix}`, prints the database name after **every** `+tests` run (timed out and tainted ones included) and
+  in `--dry-run`: only the last path segment of a URL or path, and only when it holds no `@`, `:` or `=`; a value with no path after
+  the host, or a segment that looks like it carries a user, password or host, prints `(name hidden: see your test env file)` and the
+  suffix instead, so a password is never shown. **Nothing is dropped.** A run that
+  timed out or crashed can leave its databases and a test server behind: drop the printed names by hand, and the recorded test port
+  (read from the review state in the clone) is printed too. Use a **larger `--timeout`** for `+tests` (installing, migrating and
+  running a suite is slow; for example 2400) and a cap that covers the tester's extra turns.
+- **Refusals come before any spend.** Every refusal that needs a clone (the test env read by no settings file, a PR path with a
+  `--dep` name, `WORKTREE_LINKS`, the dependency scans) happens in one pass over all `+tests` cases before the first case runs, so
+  "nothing spent" holds for a cases file that lists a plain case first and a refused `+tests` case later.
+- **The record.** The result line gains `tests` (schema.md), built from the facts file's fixed lines (`plans/rr-<short>/` is copied
+  with the report, and `review-tests.facts.md` is in it; the reader is pinned by a test that feeds it the plugin's own
+  `review-tests.sh summary` output). **`verdict` only scores the location of findings; it does not credit test
+  findings.** A `[tests: ...]` line in the report is recorded (`tests.finding`) but whether the tests found the escape is a judgement
+  for a human, made from the report and the facts file.
+- **A second fix cycle.** In a headless run the approved head stays the consented sha. The first fix cycle's new head is a descendant
+  with only executor commits, so the tests run again; in a second cycle the range from the consented sha holds the first cycle's
+  commits too, the rule is not met, and the tests stop (`Tests: not run — headless and the consent names another commit`).
+- **Limits.** The PR's test code, and any test command you allow with `--allow`, runs with your rights and can read anything you can
+  read: the source repository, the out directory, the cases file, the test env file, `~/.asdlc`, `~/.claude`. The `Read(...)` and
+  `Bash(*path*)` denies are rules on the model's tools, not a boundary around a process: the blindness of a `+tests` run holds against
+  the model's own tools, **not against the code under test**. Replay only history you trust (your own repositories and authors). The
+  git flag denies match literal flags only (abbreviations such as `--ext-d` are not matched), and the `--allow` checks are text
+  checks.
 
 **After the run.** The report is read exactly: `plans/pr-review-rr-<short>.md` (the lens files `plans/pr-review-rr-<short>*.md` and
 `plans/rr-<short>/` are copied too), or the single `.ovo/impact/*/impact.md` (none or several: `no-report`). `dirty` is true when
@@ -250,6 +333,10 @@ Prompts: `/asdlc:review-pr pr origin/<base-name> --solo|--council|(none) --id rr
   anything there is marked `tainted`, so this shows whether the deny rules hold).
 - The council's subagents (`--council` runs three panelists and a chair) run under the same allow list: look for a denial or a
   permission prompt in their part of the transcript, and for a report that lacks a lens because a tool was missing.
+- For a `+tests` arm, one more `--cap 1` run on a **tiny case** (the smallest PR with a test suite that runs in seconds): `review-tests.sh
+  prepare` exits 0 (it needs a Claude Code session: the claude process is its parent), the tester's commands are allowed (no denial in
+  the transcript for the `--allow` rule or a `git -C` form), the facts file `plans/rr-<short>/review-tests.facts.md` is written, and the
+  run is **not tainted** (`tampered: false`). Look at the printed database names and drop them when you are done.
 - The report lands at `plans/pr-review-rr-<short>.md` (the contract is `plugins/asdlc/commands/review-pr.md`: its `--id` names the
   report `plans/pr-review-<id>.md`; the harness passes `--id rr-<first 10 hex of the fix>` and reads that file). If `review-pr.md`
   changes that naming, `case_id` and the collector in `replay-run.sh` change with it.
@@ -290,3 +377,4 @@ sends is `claude`'s business, so run it only on code you may send to the model.
   headings, stops a bullet's severity at a blank line, and reads a top-level `findings` object and a list followed by a later `]`.
 - Slice 2 (2026-12): `replay-run.sh`: blind-clone replays of owner-listed cases through one review arm, a cost cap per run and a total cap per `plugin_ref`, `results.jsonl`. No plugin release.
 - Slice 3 (2027-01): trustworthy numbers. `escape-mine.sh` drops fixes that only change comments and trivia (`fix_kind`, `--keep-comment-only`, `dropped comment-only`) and adds `touched_after`, `later_in_file`, `fix_siblings` (`--touch-window`) with score penalties clamped at 0; `replay-score.sh` gains the `file-only` verdict and `score_v: 2`, and `replay-run.sh` ranks caught, weak, file-only, missed. Candidates keep `v: 1`. No plugin release.
+- 1.33.0 (2027-01): the `+tests` arms (`--test-env`, `--tests-env-unread-ok`, `--dep`, `--path`, `--allow`): the tests of the PR run through `--tests --tests-consent <head sha>`, the result line gains `tests`. The cases file is the owner's confirmation. Plain arms are unchanged.

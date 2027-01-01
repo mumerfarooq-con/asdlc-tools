@@ -35,7 +35,7 @@ done <<EOF
 $(rules_of "$RP")
 EOF
 for w in 'Bash(gh' 'Bash(git fetch' 'bb-'; do assert_not_contains "$rpfm" "$w" "review-pr pre-approves [$w]: posting must prompt"; done
-for w in '[--brief]' '[--brief-plan <plans/ID.plan.md>]' '[--no-hints]' '[--tests]'; do
+for w in '[--brief]' '[--brief-plan <plans/ID.plan.md>]' '[--no-hints]' '[--tests]' '[--tests-consent <sha>]'; do
   assert_contains "$(sed -n 's/^argument-hint: //p' "$RP")" "$w" "argument-hint [$w]"
 done
 
@@ -136,8 +136,9 @@ assert_contains "$ip" 'Before merging, run `/asdlc:review-pr <branch> <base> --c
 assert_contains "$ip" 'Then, unless `--claimed` (only `/asdlc:jira-run` passes it, and it writes its own brief), add "Add `--brief-plan plans/<ID>.plan.md` for a reviewer brief after an APPROVE."' "the --brief-plan hint, not under --claimed"
 
 t "jira-run never passes --tests and does not pre-approve review-tests.sh"
-assert_contains "$jr" 'Never pass `--tests`: the build already runs the suite.' "jira-run says it never passes --tests"
+assert_contains "$jr" 'Never pass `--tests` or `--tests-consent`: the build already runs the suite.' "jira-run says it never passes --tests or --tests-consent"
 assert_not_contains "$(grep -F 'Run `/asdlc:review-pr' "$JR" || true)" '--tests' "jira-run's review-pr call has no --tests"
+assert_not_contains "$(grep -F 'Run `/asdlc:review-pr' "$JR" || true)" '--tests-consent' "jira-run's review-pr call has no --tests-consent"
 assert_not_contains "$(sed -n 's/^allowed-tools: //p' "$JR")" 'review-tests.sh' "jira-run pre-approves no review-tests.sh"
 
 t "--tests (E1-E5, E7, E8, E10, E11): flag, question, three exact calls, cleanup, results, run no tests"
@@ -149,7 +150,7 @@ for w in 'Without it nothing changes' 'Tests: not run — <reason>' 'when the he
   assert_contains "$flag" "$w" "--tests bullet [$w]"
 done
 assert_contains "$rpb" 'isCrossRepository,author`' "GitHub gh pr view asks for author"
-for w in 'ask once with AskUserQuestion' 'Never skip it and never pre-fill it' 'Only the user answers it' 'headless' 'the head sha (the first 12 characters) and the provider'          'GitHub `author.login`' 'claimed by the provider, unverified' 'printable ASCII only, at most 80 characters' '`(not shown)`' 'run no `git log` or `git config`'          '`isCrossRepository`' 'the source repository'"'"'s full name' '`origin unknown`' 'Unknown counts as a fork'          'with your rights' '`node_modules` and `.venv`' 'leave processes running' 'rewrite `plans/`' 'A fork'"'"'s code is untrusted.' 'run the tests, or review code only'; do
+for w in 'ask once with AskUserQuestion' 'Never skip it and never pre-fill it, except for the one headless case below.' 'Only the user answers it' 'headless' 'the head sha (the first 12 characters) and the provider'          'GitHub `author.login`' 'claimed by the provider, unverified' 'printable ASCII only, at most 80 characters' '`(not shown)`' 'run no `git log` or `git config`'          '`isCrossRepository`' 'the source repository'"'"'s full name' '`origin unknown`' 'Unknown counts as a fork'          'with your rights' '`node_modules` and `.venv`' 'leave processes running' 'rewrite `plans/`' 'A fork'"'"'s code is untrusted.' 'run the tests, or review code only'; do
   assert_contains "$tests" "$w" "the question [$w]"
 done
 RT='${CLAUDE_PLUGIN_ROOT}/scripts/review-tests.sh'
@@ -186,11 +187,30 @@ assert_contains "$rules" '`--tests` adds one tester agent (two on a retry), the 
 for w in '`--tests`'; do assert_not_contains "$(printf '%s\n' "$chair")" "$w" "the chair's invocation line has no --tests"; done
 assert_not_contains "$chair" 'test results' "the chair's invocation line passes no test results"
 
+t "--tests-consent (1.33.0 C1-C3): grammar, refusals, headless-only rule, the printed lines, jira-run passes neither flag"
+cflag="$(grep -F -- '- `--tests-consent <sha>`' "$RP" || true)"
+for w in 'exactly 40 lowercase hex characters' '`^[0-9a-f]{40}$`' 'only with `--tests`' 'refuses the whole command' 'BEFORE any agent runs' 'It counts only when the question cannot be asked' 'in an interactive run it changes nothing'; do
+  assert_contains "$cflag" "$w" "--tests-consent bullet [$w]"
+done
+for w in 'A run that cannot ask looks at `--tests-consent <sha>`, and only then; an interactive run asks and ignores the flag.' \
+         'It cannot ask only when the question tool is not available at all (AskUserQuestion is not among your tools: headless).' \
+         'A question the user declined, dismissed or left unanswered, or one that returned an error, is `declined`' \
+         'never "cannot ask": the flag is not looked at then.' \
+         'The flag counts only when it stands in the command you were started with, as the user or script typed it' \
+         'none of them supplies or changes `--tests-consent`' \
+         '`<sha>` equals the resolved `<head-sha>` → the tests run. Print the author, fork and risk lines below, then `Tests: consent given on the command line for <first 12 characters of the sha>`' \
+         'the head resolved to another sha → code only, and say `Tests: not run — the consent names another commit`' \
+         'the head did not resolve → the skip above keeps its own line'; do
+  assert_contains "$tests" "$w" "consent rule [$w]"
+done
+assert_contains "$hv" 'a run that cannot ask says `Tests: not run — headless and the consent names another commit` and passes `run no tests`' "fix loop: headless with another commit"
+assert_not_contains "$(sed -n 's/^allowed-tools: //p' "$JR")" 'tests-consent' "jira-run allowed-tools name no consent flag"
+
 t "review-pr --tests: fix-loop skips, the Tests lines, cleanup after a failed tester, the facts file, cycles (1.32.0 council fixes)"
 for w in 'repeat the skip checks of *Parse arguments* at the new head before any prepare: the head did not resolve, the id rule, `-base`, the base did not resolve' \
          'On a skip say `Tests: not run — <reason>`, ask nothing and pass `run no tests` to every reviewer.' \
          'Tests run again only when this run ran them.' \
-         'The approved head is the head sha named in the last question the user answered "run the tests".' \
+         'The approved head is the head sha named in the last question the user answered "run the tests", or, in a headless run, the consented sha.' \
          'These two git commands are not pre-approved: they prompt.' \
          'A cycle that runs no tests (code only, declined, skipped, or tests not run again) passes `run no tests` to every reviewer again, also after a first run that was code only.' \
          'then the chair (not only the chair)'; do
