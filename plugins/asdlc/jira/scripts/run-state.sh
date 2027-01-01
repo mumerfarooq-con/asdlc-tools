@@ -177,7 +177,11 @@
 #   env-file-orphan <tree>             <tree>/.asdlc/test.env written by test-env.sh (one ASDLC_RUN_KEY line,
 #                                      untracked) whose run no plan claim names, in any state: a record's key,
 #                                      or for a record without one the claim's <ID> or its plan's ticket, alone
-#                                      or followed by -s<k>
+#                                      or followed by -s<k>; also not while a review state (plans/<id>/review-tests.state,
+#                                      scripts/review-tests.sh) records its run key (1.31.0)
+#   review-worktree <path>             a detached <MAIN>/.worktrees/review-* tree (scripts/review-tests.sh, 1.31.0)
+#                                      that no review state with a live owner records: its review was cleaned up
+#                                      badly, or its owner died. Its own kind: a plan worktree is never listed as one.
 # A summary goes to stderr ("gc: <n> finding(s); ..."). An unreadable claim or registration is no finding
 # (status reports it; a human runs force-release or removes it). Exit 0 (with or without findings); 1 git
 # could not list the worktrees; 2 usage, a symlinked plans or plans/.runs, or a linked worktree that is
@@ -197,6 +201,9 @@
 #   stale-run <session>                a dead run registration, through claim_reap
 #   tmp-file <path>                    one temp file of the two forms above, older than 10 minutes
 #   env-file-orphan <tree>             that tree's test env file, still named by no claim
+#   review-worktree <path>             that review tree: its links first, then git worktree remove --force
+#                                      (untracked test artifacts are allowed); 12 when a tracked file has changes;
+#                                      10 when a review state with a live owner records it; not a review tree: 2
 # Exit 0 removed; 1 git worktree remove failed; 2 usage, an unknown kind, a bad target, the target is not
 # (or no longer) that finding, or the worktree holds the caller's directory; 10 another session holds the
 # worktree's plan; 12 the worktree has changes.
