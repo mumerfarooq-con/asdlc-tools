@@ -1159,6 +1159,29 @@ Run by hand with no depth flag, `/asdlc:review-pr` picks the depth itself: it re
 a commit SHA and runs `review-mode.sh --cap security <base> <head-sha>`, so it picks solo or security,
 never the council. `--solo` gives the single reviewer, the old default.
 
+`/asdlc:review-pr --tests` (since 1.32.0, any depth, any provider) runs the PR's tests and gives the reviewers the results. Without
+it nothing changes. `/asdlc:jira-run` never passes it: its build already runs the suite. The step runs after the known-traps step:
+- **One question, asked once.** It is the one question asdlc adds: the tester's own commands then prompt or not by your permission
+  settings. It names the head sha (12 characters) and the provider, the author as the provider account ("claimed by the provider,
+  unverified"; on Bitbucket the account nickname, never the display name; never commit author text), whether the PR comes from a fork (unknown counts as a fork), and the risk: the PR's tests run
+  on this machine with your rights, can write into the linked `node_modules` and `.venv`, leave processes running (one can rewrite `plans/` even after the check) and rewrite
+  `plans/`, so a hostile PR's "0 new failing" proves nothing. The options are to run the tests or to review code only. It is never
+  skipped or pre-filled; a run that cannot ask reviews code only. Every case where the tests do not run says so: `Tests: not run — declined`, `— headless (the question cannot be asked)`,
+  `— head not resolved`, `— base not resolved`, or the id rule or a `-base` id. The fix loop checks the same skips at the new head first.
+- **Three calls.** `review-tests.sh prepare '<id>' '<head-sha>' --onto '<base>'` (the PR's own base, so no `jira.conf` is needed),
+  then the `prd-tester` agent in review mode, then `review-tests.sh summary '<id>'` (one retry of the tester on exit 2). Then, right
+  after the last summary and before any reviewer starts, `review-tests.sh cleanup '<id>'`. The results file and the facts file stay. A prepare exit other than 0 runs no cleanup; a failed tester or summary after a good prepare still runs it. A prepare or cleanup
+  failure is relayed word for word; a kept tree (exit 12) is never removed for you.
+- **Interrupted?** Run `review-tests.sh cleanup <id>` in the same session. After the session ends, the next prepare takes the trees
+  over, and `run-state.sh gc` lists them.
+- **Reviewers.** Each reviewer (and the brief) gets `test results <facts path>`, the path the TESTS line ends with, when this cycle's summary exited 0, else `run no tests` (so it runs no suite of its
+  own). The chair gets neither. A new failure is a `[tests: <test id>]` finding, MAJOR, and it is floored like the other tagged
+  findings: a confirmed one means `REQUEST_CHANGES`. `--brief` also passes the results path to the brief writer.
+- **After a fix.** The tests run again, without a new question, only when the new head descends from the approved head and the only
+  new commits are those `prd-executor` reported; otherwise you are asked again. The council re-runs the correctness panelist, then the
+  chair, when a `[tests: …]` finding stood or the Tests line changed.
+- **Cost.** One more tester agent (two on a retry), the suite's time, and the base re-run of failing tests.
+
 What the reviewers check: the generic threat checklist (`docs/threat-checklist.md` in the plugin, T1–T9;
 a confirmed T1, T3, T4 or T8 hit is at least MAJOR), your project's own items in
 `docs/review-checklist.md` at your repo root if it exists, and your written contract. jira-run passes
@@ -1236,7 +1259,7 @@ prompt or output: you see it only when you run `scripts/ledger.sh`.
   critic rows by severity, slices), `plan_status` (id, from, to, hash prefix), `approval_edit` (id, hash prefixes, and counts only: changed sections and lines between the stamped plan and the approved one when the build starts, lines per section kind, questions answered, critic rows you accepted), `plan_log` (id, task,
   role, verdict), `ticket_check` (id, fresh/stale/unchecked, rest/mcp), `review_mode` (mode, capped,
   files, lines; id with `--plan`), `review_tier` (id, tier, reasons, rows, skim, warnings, exit code),
-  `review_queue` (waiting, building, max, full), `review_tour` (id, hunks answered, counts per outcome, and `has_outcomes` (0/1); written by each `review-record.sh add`, so a second tour of the same PR counts again; tours before 1.30.0 are not in the ledger), `review_tests` (id, result `ran`/`environment`/`none`/`not-run`, and counts: passed, failed, skipped, errored, new failures, pre-existing failures; written by `review-tests.sh summary` since 1.31.0, which no command calls yet).
+  `review_queue` (waiting, building, max, full), `review_tour` (id, hunks answered, counts per outcome, and `has_outcomes` (0/1); written by each `review-record.sh add`, so a second tour of the same PR counts again; tours before 1.30.0 are not in the ledger), `review_tests` (id, result `ran`/`environment`/`none`/`not-run`, and counts: passed, failed, skipped, errored, new failures, pre-existing failures; written by `review-tests.sh summary` since 1.31.0, which `/asdlc:review-pr --tests` calls since 1.32.0).
 - **Local only.** Nothing is sent anywhere, and nothing is written in the repository. The approval step
   (`plan-approve.sh`) and `trap-write.sh` never write to it.
 - **Off:** set `ASDLC_LEDGER=0` (any value other than empty or `1` turns it off) in the shell that starts
@@ -1310,10 +1333,10 @@ confirm a merge or empty the review queue.
   tree that is gone is not an error. `clear` leaves a file another live build owns (exit 10), and with
   `<plan>` a file of another plan's run. `--tree` must be a work tree of this repository. In the plugin's shared `scripts/`.
   Since 1.31.0 `write` also skips the port of a review's trees (below) and refuses a suffix one records.
-- `review-tests.sh` (1.31.0; shared `scripts/`; no command calls it yet, `/asdlc:review-pr --tests` will in 1.32.0) — `prepare <id> <head-sha40> [--base <sha40>] | summary <id> [--no-ledger] | cleanup <id> | path <id>`:
+- `review-tests.sh` (1.31.0; shared `scripts/`; `/asdlc:review-pr --tests` calls it since 1.32.0) — `prepare <id> <head-sha40> [--base <sha40> | --onto <ref>] | summary <id> [--no-ledger] | cleanup <id> | path <id>`:
   the trees a reviewer runs a pull request's tests in, without touching the main checkout. `prepare` makes
   `<main>/.worktrees/review-<id>` (detached at the head) and `review-<id>-base` (at the merge base with the target
-  branch, or `--base`), both with `git -c core.hooksPath=/dev/null -c core.fsmonitor=false worktree add`, so no
+  branch, with `--base`, or with `--onto <ref>`, the PR's own base, which needs no `jira.conf`), both with `git -c core.hooksPath=/dev/null -c core.fsmonitor=false worktree add`, so no
   hook of the repository runs. Each gets a `.asdlc/test.env` of its own (key `review-<id>`, a suffix, a port, and the
   main checkout's `TEST_ENV`) and links only the `node_modules` and virtualenv directories of `WORKTREE_LINKS`, never
   `.env*`. The links are absolute symlinks to the main checkout's real directories, so a pull request's test code can
@@ -1322,7 +1345,7 @@ confirm a merge or empty the review queue.
   paths, the suffix and the port: a live other owner is refused (exit 10), a dead owner's state is cleared, this
   session's own state at a new head is cleaned up first (the old results file is removed), and a per-id lock keeps two
   prepares apart. `summary` parses `plans/<id>/review-tests.md`, which the tester writes (the grammar is in the script's
-  header), prints `TESTS <result> <p>/<f>/<s>/<e>; <n> new failing -> plans/<id>/review-tests.md`, and writes the
+  header, with one `New failing: <test id>` line per new failure), writes `plans/<id>/review-tests.facts.md` (mode 0444: only fixed lines the script built, each test id checked, no free text; the command text and environment note are reduced), prints `TESTS <result> <p>/<f>/<s>/<e>; <n> new failing -> <absolute facts path>`, and writes the
   `review_tests` ledger event (exit 2 on a missing or malformed file). `cleanup` removes the env files and links, then a
   tree whose HEAD is still the recorded sha and whose tracked files are unchanged (untracked test artifacts are
   allowed); any other tree is kept (exit 12). `path` prints both tree paths. `run-state.sh gc --remove review-worktree`
@@ -1474,8 +1497,8 @@ What each script's exit code means (1.20.1). Common to nearly every script and n
 | `review-brief.sh check <KEY> \| --id <ID> [--rereview]` | `0` `BRIEF ok …`; `2` `BRIEF invalid: …` (including a secret-like string), usage, a bad key or review id, or a symbolic link in `plans/<KEY>` or `plans/<ID>` |
 | `review-report.sh must-read <report> [--diff <base> <head>]` | `0` prints the JSON (with `--diff`, a skim claim the diff contradicts is `normal`, and a docs-only diff is `skim`, each with a warning); `3` fails closed, prints tier `high`: report or section missing, more than 5 rows, unknown reason, bad hunk, a tier the rows contradict; `2` usage, a ref starting with `-`, or jq missing |
 | `review-traps.sh <id> <base> <head-sha>` | `0` a `TRAPS` line was printed (matches, `0 matched` or `none: …`); `1` the match could not run (`learn_match` failed, a git read, git diff or a write failed); `2` refused: usage, an option, a bad review id, a ref that does not resolve or starts with `-`, no merge base, a symlinked `plans/` or `plans/<id>`, a `review-traps.md` that is a symlink or not a regular file |
-| `review-tests.sh prepare <id> <head-sha40> [--base <sha40>]` | `0` trees made (or this session's own reused), prints `head:`, `base:`, `head_sha:`, `base_sha:`, `key:`, `suffix:`, `port:`; `1` a git step failed (what was made is cleaned up); `2` refused: usage, a bad id or sha, a commit the repository lacks, no `TARGET_BRANCH` and no `--base`, a bad `TEST_ENV` or `WORKTREE_LINKS`, no session, a suffix another run uses, no free port, a damaged state, a tracked `.asdlc/test.env` in the pull request; `10` another live session (or machine) owns the id's state, or another prepare of it runs; `20` a directory is in the way, or trees an earlier review left were kept |
-| `review-tests.sh summary <id> [--no-ledger]` | `0` the `TESTS` line printed (and the ledger event written, unless `--no-ledger`, for a retry); `2` no state, or a missing, symbolic-link, oversized or malformed results file (nothing written) |
+| `review-tests.sh prepare <id> <head-sha40> [--base <sha40> \| --onto <ref>]` | `0` trees made (or this session's own reused), prints `head:`, `base:`, `head_sha:`, `base_sha:`, `results:` (the absolute path of the results file), `key:`, `suffix:`, `port:`; `1` a git step failed (what was made is cleaned up); `2` refused: usage, a bad id or sha, a commit the repository lacks, no `TARGET_BRANCH` and neither `--base` nor `--onto`, both together, an `--onto` ref that fails its text check (`^[A-Za-z0-9._/-]+$`, no leading `-`) or does not resolve, a bad `TEST_ENV` or `WORKTREE_LINKS`, no session, a suffix another run uses, no free port, a damaged state, a tracked `.asdlc/test.env` in the pull request; `10` another live session (or machine) owns the id's state, or another prepare of it runs; `20` a directory is in the way, or trees an earlier review left were kept |
+| `review-tests.sh summary <id> [--no-ledger]` | `0` the `TESTS` line printed (and the ledger event written, unless `--no-ledger`, for a retry); `2` no state, or a missing, symbolic-link, oversized or malformed results file, or a count of `New failing:` lines that is not the new-failure count (50 at most), nothing written; `1` the facts file could not be written |
 | `review-tests.sh cleanup <id>` | `0` cleaned up, or nothing to clean up; `2` refused: usage, a damaged state; `10` another live session (or machine) owns the state, or another prepare or cleanup of the id runs; `12` a tree was kept (changed HEAD, tracked changes, not a worktree of this repository); the state stays |
 | `review-tests.sh path <id>` | `0` printed; `1` no state; `2` usage or a damaged state |
 | `test-env.sh write <plan> [--tree <dir>]` | `0` written, prints `path:`, `key:`, `port:`; `2` refused, file not written: usage, bad plan or tree, bad `TEST_ENV`, symlink, tracked file, a file test-env.sh did not write, a suffix another build or a review's trees use, no free port, port race lost three times, plan-state.sh failed; `10` this session does not hold the plan's build claim, or the file belongs to another session's live build |

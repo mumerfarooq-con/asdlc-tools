@@ -593,6 +593,8 @@ for sk in $jr_skills; do
   if [ -f "$P/commands/$sk.md" ]; then ok; else nok "jira-run runs Skill(asdlc:$sk) but commands/$sk.md is missing"; continue; fi
   while IFS= read -r rule; do
     [ -n "$rule" ] || continue
+    # 1.32.0 (E9): jira-run never passes --tests, so it deliberately lacks review-pr's review-tests.sh rule.
+    case "$sk:$rule" in review-pr:*scripts/review-tests.sh:*) continue ;; esac
     if printf '%s\n' "$jr_tools" | grep -xF -- "$rule" >/dev/null; then ok; else nok "jira-run lacks $sk's pre-approval: $rule"; fi
   done <<EOF
 $(sed -n 's/^allowed-tools: //p' "$P/commands/$sk.md" | tr ',' '\n' | sed 's/^ *//')
@@ -909,7 +911,7 @@ assert_contains "$rp" 'No depth flag → **Automatic depth**' "no flag means the
 # allowed-tools: exactly review-mode.sh, the read-only --tree membership check (1.15.0, F6), the known-traps, brief and
 # tier scripts and the read-only config reader (1.27.0), nothing else (no gh, no git fetch, no bb-*).
 assert_eq "$(printf '%s\n' "$rpfm" | grep -c '^allowed-tools:' || true)" "1" "review-pr has one allowed-tools line"
-assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-traps.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "review-pr pre-approves review-mode.sh, git worktree list --porcelain, review-traps.sh, review-brief.sh, review-report.sh and jira-conf.sh only"
+assert_eq "$(printf '%s\n' "$rpfm" | grep '^allowed-tools:')" 'allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*), Bash(git worktree list --porcelain), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-traps.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-tests.sh:*)' "review-pr pre-approves review-mode.sh, git worktree list --porcelain, review-traps.sh, review-brief.sh, review-report.sh, jira-conf.sh and review-tests.sh only"
 for f in "$P"/commands/*.md; do
   at="$(sed -n '/^---$/,/^---$/p' "$f" | grep '^allowed-tools:' || true)"
   for w in 'Bash(gh' 'Bash(git fetch' 'bb-'; do
@@ -918,7 +920,7 @@ for f in "$P"/commands/*.md; do
 done
 # Head and base: a SHA in every depth, per provider; review-mode.sh only ever gets the SHA.
 for w in "git rev-parse --verify --end-of-options '<ref>^{commit}'" \
-         'gh pr view <n> --json baseRefName,headRefOid,isCrossRepository' \
+         'gh pr view <n> --json baseRefName,headRefOid,isCrossRepository,author' \
          'git fetch origin pull/<n>/head' "git fetch origin '<baseRefName>'" \
          'Head = `headRefOid` once' 'base = `origin/<baseRefName>`' 'Fork PRs (`isCrossRepository` true)' \
          'source commit hash and its destination branch' 'base = `origin/<destination>`' \
@@ -1179,6 +1181,9 @@ for a in pr-reviewer pr-reviewer-security pr-reviewer-architecture; do
 done
 assert_contains "$(sed -n '/^## Output/,$p' "$P/agents/pr-reviewer-correctness.md")" '`Tests run: <command> → <passed>/<failed>/<skipped> passed/failed/skipped`' "the correctness lens lists what it ran"
 assert_contains "$(sed -n '/^## Output/,$p' "$P/agents/pr-review-chair.md")" 'the `Tests run:` lines copied from the correctness report' "the chair carries the correctness line"
+for a in pr-reviewer pr-reviewer-correctness; do
+  assert_contains "$(sed -n '/^## Output/,$p' "$P/agents/$a.md")" '`Tests run: by the review tester — <Result>, <p>/<f>/<s>/<e>, <n> new failing (<path>)`' "$a reports the review tester's Tests run line"
+done
 assert_contains "$(cat "$P/agents/prd-planner.md")" '12. A UI task (it changes pages, templates or styles) states its layout' "the planner writes screenshot-checkable layout criteria"
 assert_eq "$(grep -rnE 'TEST (ENVIRONMENT|BLOCKED|SKIP)' "$P" || true)" "" "no new verdict word: the six-verdict set is unchanged"
 assert_contains "$(cat "$ROOT/README.md")" '- Expected skip: needs postgres' "the README shows an accepted skip"
@@ -2010,7 +2015,7 @@ po="$(cat "$P/docs/plan-only-flow.md")"
 assert_eq "$(printf '%s\n' "$po" | grep -cE '^[0-9]+\. Invoke `(prd-planner|plan-critic)` \(`run_in_background: false`\)')" "4" "plan-only-flow: the terms, plan, critic and revise steps each say it"
 rp="$(cat "$P/commands/review-pr.md")"
 assert_contains "$rp" 'start all three in ONE message, each with `run_in_background: false`, and wait for all three in that same turn' "review-pr: the council panelists run in parallel and are awaited in the same turn"
-assert_eq "$(printf '%s\n' "$rp" | grep -c '`run_in_background: false`')" "7" "review-pr: the rule, the council line, and solo, security (both), the chair and the brief writer each say it"
+assert_eq "$(printf '%s\n' "$rp" | grep -c '`run_in_background: false`')" "8" "review-pr: the rule, the council line, and solo, security (both), the chair, the brief writer and the review tester each say it"
 jr="$(cat "$P/commands/jira-run.md")"
 assert_contains "$jr" 'Run the `review-brief` agent (`run_in_background: false`)' "jira-run: the brief agent"
 assert_contains "$jr" 'its agents run with `run_in_background: false`' "jira-run: the plan-only flow step repeats it"

@@ -4,6 +4,28 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.32.0] - 2027-01-01
+
+`/asdlc:review-pr --tests` runs the project's tests on the PR as part of the review. It is opt-in: without the flag a review reads code only, as before.
+
+### Added
+
+- **`--tests` on `/asdlc:review-pr`** (any depth, GitHub, Bitbucket or a local branch). Before any of the PR's code runs, asdlc asks you once. The question names the commit, the provider account that opened the PR (unverified) and whether it comes from a fork (unknown counts as a fork), and says what the PR's tests could do on your machine. Answer "review code only" and no test runs at all. Then the tester runs the project's test commands, taken from the merge base, in a throwaway copy of the PR, and runs any failing test again at the merge base. A test that fails at the PR and passes at the base is a new failure. The copies are removed before any reviewer starts.
+- **Reviewers read the results.** Each new failure is a `[tests: <test>]` finding; tests that already failed, or an environment that could not run them, are reported but never block. A change to the test setup (runner configs, skips) is judged as a `[tests-setup]` finding. Reviewers never see the tester's free text: `review-tests.sh summary` writes a small facts file (fixed lines only, with each failing test's name checked) and reviewers read that, never the tester's own file. The report's `Tests run:` line says what the tester ran.
+- **`review-tests.sh prepare --onto <ref>`**: the merge base is taken from the PR's own base branch, so `--tests` needs no `.asdlc/jira.conf`. `prepare` also prints the results file's absolute path, and `summary` writes `plans/<id>/review-tests.facts.md` and ends its line with that path.
+
+### Changed
+
+- The council chair treats a confirmed `[tests: …]` finding as blocking, like the other floored findings.
+- The fix loop repeats the checks that can skip the tests at the new commit, and prints why tests did not run (declined, cannot ask, base not resolved). The Bitbucket author shown in the question is the account nickname.
+- After fixes, the tests run again at the new commit; you are asked again unless the new commits are only the fixer's own. In a council review the correctness reviewer reads the new results before the chair.
+- With `--tests`, the correctness reviewer runs no suite of its own; when you answer "review code only", no reviewer runs any test.
+- `/asdlc:jira-run` does not pass `--tests`: its build already runs the suite.
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.31.0] - 2027-01-01
 
 Groundwork for running the project's tests during a review. No command uses it yet: `/asdlc:review-pr --tests` comes in 1.32.0, so nothing you run changes.

@@ -18,21 +18,24 @@ APPROVE_HIGH="APPROVE with tier high: no blocking defects found; a person must s
 ID_RE="$(. "$P/scripts/key-lib.sh" && printf '^%s$' "$ASDLC_REVIEW_ID_RE")"
 count() { grep -oF -- "$2" "$1" | wc -l | tr -d ' '; }  # <file> <fixed string> -> occurrences
 
-t "review-pr pre-approves exactly its six rules; jira-run has them all"
+t "review-pr pre-approves exactly its seven rules; jira-run has all but review-tests.sh (deliberate)"
 rules_of() { sed -n 's/^allowed-tools: //p' "$1" | tr ',' '\n' | sed 's/^ *//'; }
 assert_eq "$(rules_of "$RP")" 'Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/review-mode.sh:*)
 Bash(git worktree list --porcelain)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-traps.sh:*)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-brief.sh:*)
 Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-report.sh:*)
-Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)' "review-pr's rules"
+Bash(${CLAUDE_PLUGIN_ROOT}/jira/scripts/jira-conf.sh:*)
+Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-tests.sh:*)' "review-pr's rules"
 while IFS= read -r r; do
+  # jira-run never passes --tests (E9), so it deliberately lacks the review-tests.sh rule.
+  case "$r" in *review-tests.sh*) continue ;; esac
   rules_of "$JR" | grep -xF -- "$r" >/dev/null && ok || nok "jira-run lacks review-pr's rule $r"
 done <<EOF
 $(rules_of "$RP")
 EOF
 for w in 'Bash(gh' 'Bash(git fetch' 'bb-'; do assert_not_contains "$rpfm" "$w" "review-pr pre-approves [$w]: posting must prompt"; done
-for w in '[--brief]' '[--brief-plan <plans/ID.plan.md>]' '[--no-hints]'; do
+for w in '[--brief]' '[--brief-plan <plans/ID.plan.md>]' '[--no-hints]' '[--tests]'; do
   assert_contains "$(sed -n 's/^argument-hint: //p' "$RP")" "$w" "argument-hint [$w]"
 done
 
@@ -131,5 +134,91 @@ done
 t "implement-prd suggests --brief-plan, never under --claimed"
 assert_contains "$ip" 'Before merging, run `/asdlc:review-pr <branch> <base> --contract <PRD path>`' "the review-pr sentence stays"
 assert_contains "$ip" 'Then, unless `--claimed` (only `/asdlc:jira-run` passes it, and it writes its own brief), add "Add `--brief-plan plans/<ID>.plan.md` for a reviewer brief after an APPROVE."' "the --brief-plan hint, not under --claimed"
+
+t "jira-run never passes --tests and does not pre-approve review-tests.sh"
+assert_contains "$jr" 'Never pass `--tests`: the build already runs the suite.' "jira-run says it never passes --tests"
+assert_not_contains "$(grep -F 'Run `/asdlc:review-pr' "$JR" || true)" '--tests' "jira-run's review-pr call has no --tests"
+assert_not_contains "$(sed -n 's/^allowed-tools: //p' "$JR")" 'review-tests.sh' "jira-run pre-approves no review-tests.sh"
+
+t "--tests (E1-E5, E7, E8, E10, E11): flag, question, three exact calls, cleanup, results, run no tests"
+tests="$(sed -n '/^## Tests (--tests, after Known traps)/,/^## Automatic depth/p' "$RP")"
+ltests="$(grep -n '^## Tests (--tests, after Known traps)' "$RP" | cut -d: -f1)"
+[ -n "$ltests" ] && [ "$ltr" -lt "$ltests" ] && [ "$ltests" -lt "$laut" ] && ok || nok "Tests ($ltests) sits after Known traps ($ltr) and before Automatic depth ($laut)"
+flag="$(grep -F -- '- `--tests`' "$RP" || true)"
+for w in 'Without it nothing changes' 'Tests: not run — <reason>' 'when the head did not resolve' 'fails the review id rule or ends in `-base`' 'BEFORE the question'; do
+  assert_contains "$flag" "$w" "--tests bullet [$w]"
+done
+assert_contains "$rpb" 'isCrossRepository,author`' "GitHub gh pr view asks for author"
+for w in 'ask once with AskUserQuestion' 'Never skip it and never pre-fill it' 'Only the user answers it' 'headless' 'the head sha (the first 12 characters) and the provider'          'GitHub `author.login`' 'claimed by the provider, unverified' 'printable ASCII only, at most 80 characters' '`(not shown)`' 'run no `git log` or `git config`'          '`isCrossRepository`' 'the source repository'"'"'s full name' '`origin unknown`' 'Unknown counts as a fork'          'with your rights' '`node_modules` and `.venv`' 'leave processes running' 'rewrite `plans/`' 'A fork'"'"'s code is untrusted.' 'run the tests, or review code only'; do
+  assert_contains "$tests" "$w" "the question [$w]"
+done
+RT='${CLAUDE_PLUGIN_ROOT}/scripts/review-tests.sh'
+rtcalls="$(printf '%s\n' "$rpb" | grep -oE '`[^`]*/scripts/review-tests\.sh[^`]*`' || true)"
+assert_eq "$rtcalls" "\`$RT prepare '<id>' '<head-sha>' --onto '<base>'\`
+\`$RT summary '<id>'\`
+\`$RT cleanup '<id>'\`" "the three exact review-tests.sh calls, word for word (plus one in the summary retry text)" || true
+assert_eq "$(printf '%s\n' "$rpb" | grep -oE 'review-tests\.sh (prepare|summary|cleanup|path|gc)' | sort | uniq -c | tr -s ' ' | tr '\n' ';')" " 2 review-tests.sh cleanup; 1 review-tests.sh prepare; 1 review-tests.sh summary;" "no other verb (no path, gc, --remove) is named with review-tests.sh"
+assert_not_contains "$rpb" '--no-ledger' "no --no-ledger in this release"
+assert_not_contains "$rpb" 'gc --remove' "never gc --remove"
+assert_contains "$tests" 'Check that `head_sha:` equals `<head-sha>`' "the head_sha check"
+assert_contains "$tests" '`Tests: not run — prepare made another head`' "another head: not run"
+assert_contains "$tests" 'On any exit other than 0 (10, 20, 2, 1 or another), relay the stderr line word for word (the script'"'"'s own recovery text included)' "any prepare exit other than 0 is relayed"
+assert_contains "$tests" 'This run owns nothing then: run no cleanup.' "no cleanup after a failed prepare"
+assert_contains "$tests" 'Run it once prepare exited 0, whatever steps 2 and 3 did (a failed tester or summary included), and never when prepare exited anything else.' "cleanup after a prepare exit 0, whatever steps 2 and 3 did, never otherwise"
+assert_contains "$tests" 'Right after the last summary, and before any reviewer starts' "cleanup before any reviewer"
+assert_contains "$tests" 'The results file and the facts file stay.' "both files stay"
+assert_contains "$tests" 'relay the message word for word (with its "discard the change" text)' "cleanup exits are relayed"
+assert_contains "$tests" 'the next prepare takes the trees over, and `gc` lists them' "interrupt recovery"
+assert_contains "$tests" 'invoke the tester once more, then run `summary '"'"'<id>'"'"'` again' "summary retry"
+assert_contains "$tests" '`Tests: not run — the results file was not valid`' "a second bad summary: not run"
+assert_contains "$tests" 'Invoke `prd-tester` (`run_in_background: false`) with "review mode", the id, `<HEAD_TREE>`, `<BASE_TREE>` and `<BASE_SHA>`. Nothing else.' "the tester's inputs"
+assert_contains "$tests" 'Pass `test results <FACTS>` to every reviewer only when this cycle'"'"'s summary exited 0' "the facts path only after summary exit 0"
+assert_contains "$tests" 'pass `run no tests` to every reviewer' "otherwise run no tests"
+assert_contains "$tests" 'The chair gets neither.' "the chair gets neither"
+assert_contains "$tests" 'The tester'"'"'s own results file (`plans/<id>/review-tests.md`) is never passed to a reviewer or the brief, and never Read in this session' "the raw results file goes to no reviewer and no brief"
+assert_eq "$(count "$RP" 'or `run no tests`, as *Tests* step 5 says')" "3" "solo, security lens and council panelists each get the tests line (pr-reviewer in security: same inputs)"
+assert_contains "$hv" 'If the new head is a descendant of the approved head (`git merge-base --is-ancestor '"'"'<approved>'"'"' '"'"'<new-head>'"'"'`) and `git rev-list '"'"'<approved>..<new-head>'"'"'` lists only' "fix loop: the descendant condition, both git commands exact"
+assert_contains "$hv" 'lists only the commits `prd-executor` reported this cycle, do not ask again; otherwise ask the *Tests* question again' "fix loop: only the executor's commits, else ask again"
+assert_contains "$hv" 'a `[tests: …]` finding, or the new Tests line differs from the last, re-run `pr-reviewer-correctness` with the new results, then the chair' "council re-runs correctness then chair"
+assert_contains "$rpb" '`[contract-edit: …]`, `[tests: …]`, or a `[P…]`' "the council line names [tests: …]"
+assert_contains "$brief" 'With `--tests`, when this cycle'"'"'s summary exited 0, also pass `test results <FACTS>`, the same form the reviewers get' "the brief gets test results <FACTS> when this cycle's summary exited 0"
+assert_contains "$rules" '`--tests` adds one tester agent (two on a retry), the suite'"'"'s time, and the base re-run of failing tests.' "the cost line"
+for w in '`--tests`'; do assert_not_contains "$(printf '%s\n' "$chair")" "$w" "the chair's invocation line has no --tests"; done
+assert_not_contains "$chair" 'test results' "the chair's invocation line passes no test results"
+
+t "review-pr --tests: fix-loop skips, the Tests lines, cleanup after a failed tester, the facts file, cycles (1.32.0 council fixes)"
+for w in 'repeat the skip checks of *Parse arguments* at the new head before any prepare: the head did not resolve, the id rule, `-base`, the base did not resolve' \
+         'On a skip say `Tests: not run — <reason>`, ask nothing and pass `run no tests` to every reviewer.' \
+         'Tests run again only when this run ran them.' \
+         'The approved head is the head sha named in the last question the user answered "run the tests".' \
+         'These two git commands are not pre-approved: they prompt.' \
+         'A cycle that runs no tests (code only, declined, skipped, or tests not run again) passes `run no tests` to every reviewer again, also after a first run that was code only.' \
+         'then the chair (not only the chair)'; do
+  assert_contains "$hv" "$w" "fix loop [$w]"
+done
+for w in '`Tests: not run — headless (the question cannot be asked)`' '`Tests: not run — declined`'; do assert_contains "$tests" "$w" "the Tests line [$w]"; done
+assert_contains "$flag" 'or when the base did not resolve' "--tests skips when the base did not resolve"
+assert_contains "$tests" 'any exit other than 0, and a tester call that failed, mean `Tests: not run' "after the retry: any non-zero summary or a failed tester is not run"
+assert_contains "$tests" 'step 4 still runs' "and cleanup still runs"
+assert_contains "$tests" '`<FACTS>` is the last word of that line, the absolute path after `-> `' "FACTS is the path after -> in summary's line"
+assert_not_contains "$rpb" '<RESULTS>' "no <RESULTS> anywhere: the reviewers and the brief get <FACTS>"
+assert_contains "$tests" 'never the display name when a nickname exists' "Bitbucket: the nickname, not the display name"
+assert_contains "$tests" 'a process left running can do so even after the check' "the risk text: a leftover process rewrites plans/"
+
+t "review-pr names only what the script and the tester provide (the keys, the TESTS line, the tester's inputs)"
+RTS="$P/scripts/review-tests.sh"
+prep_out="$(sed -n '/^rt_print()/,/^}/p' "$RTS")"
+step1="$(printf '%s\n' "$tests" | grep '^1\. Run exactly')"
+for k in head base base_sha head_sha; do
+  assert_contains "$step1" "\`$k:\`" "review-pr reads the key $k:"
+  assert_contains "$prep_out" "$k: " "review-tests.sh prepare prints $k:"
+done
+assert_contains "$prep_out" 'results: ' "prepare still prints results: (the tester's file; review-pr does not read it)"
+assert_contains "$(grep -F "printf 'TESTS " "$RTS")" "printf 'TESTS %s" "summary's line starts with TESTS "
+assert_contains "$(grep -F "printf 'TESTS " "$RTS")" ' -> %s\n' "summary's line ends with -> <path>"
+assert_contains "$tests" 'relay `Tests: <the line without TESTS>`' "review-pr strips the TESTS prefix"
+tstr="$(grep -F 'The caller gives four inputs' "$P/agents/prd-tester.md")"
+assert_contains "$tstr" 'the review id `<id>`, the head tree path `<WT>`, the base tree path and the base sha' "prd-tester's review-mode inputs"
+assert_contains "$tests" 'with "review mode", the id, `<HEAD_TREE>`, `<BASE_TREE>` and `<BASE_SHA>`' "review-pr passes the same four, in the same order"
 
 finish
