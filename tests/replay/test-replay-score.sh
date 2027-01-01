@@ -54,22 +54,22 @@ for form in 'src/calc/total.txt:4' '`src/calc/total.txt:4`' './src/calc/total.tx
 done
 score "$(rep form.md '- MAJOR: `src/with space/note.txt:2` is wrong')" 2; assert_eq "$V" "caught" "a backticked path with spaces"
 score "$(rep form.md '- MAJOR: `src/with space/note.txt` (~line 2) is wrong')" 2; assert_eq "$V" "caught" "a backticked path with spaces and (~line N)"
-score "$(rep form.md '- MAJOR: src/calc/total.txt:60-70 is wrong')" 1; assert_eq "$V" "missed" "a far range"
+score "$(rep form.md '- MAJOR: src/calc/total.txt:60-70 is wrong')" 1; assert_eq "$V" "file-only" "a far range"
 score "$(rep form.md '- MAJOR: src/calc/total.txt:60,5')" 1; assert_eq "$V" "caught" "N,M where only M is near"
 
 t "the window edges (blamed head lines 4 and 5)"
 score "$(rep w.md '- MAJOR: src/calc/total.txt:15')" 1; assert_eq "$V" "caught" "15 is 10 from 5: inside the default window"
-score "$(rep w.md '- MAJOR: src/calc/total.txt:16')" 1; assert_eq "$V" "missed" "16 is 11 from 5: outside"
+score "$(rep w.md '- MAJOR: src/calc/total.txt:16')" 1; assert_eq "$V" "file-only" "16 is 11 from 5: outside"
 score "$(rep w.md '- MAJOR: src/calc/total.txt:16')" 1 --window 11; assert_eq "$V" "caught" "--window 11 takes 16"
 score "$(rep w.md '- MAJOR: src/calc/total.txt:8')" 1 --window 3; assert_eq "$V" "caught" "8 is 3 from 5"
-score "$(rep w.md '- MAJOR: src/calc/total.txt:9')" 1 --window 3; assert_eq "$V" "missed" "9 is 4 from 5"
-score "$(rep w.md '- MAJOR: src/calc/total.txt:9')" 1 --window 0; assert_eq "$V" "missed" "window 0, off by 4"
+score "$(rep w.md '- MAJOR: src/calc/total.txt:9')" 1 --window 3; assert_eq "$V" "file-only" "9 is 4 from 5"
+score "$(rep w.md '- MAJOR: src/calc/total.txt:9')" 1 --window 0; assert_eq "$V" "file-only" "window 0, off by 4"
 score "$(rep w.md '- MAJOR: src/calc/total.txt:5')" 1 --window 0; assert_eq "$V" "caught" "window 0, exact"
 score "$(rep w.md '- MAJOR: src/calc/total.txt:10-12')" 1 --window 5; assert_eq "$V" "caught" "a range counts from its nearer end"
-score "$(rep w.md '- MAJOR: src/calc/total.txt:34')" 1; assert_eq "$V" "missed" "the file line (34) is not the head line"
+score "$(rep w.md '- MAJOR: src/calc/total.txt:34')" 1; assert_eq "$V" "file-only" "the file line (34) is not the head line"
 score "$(rep w.md '- MAJOR: src/naïve/parse.txt:12')" 3; assert_eq "$V" "caught" "head_line null: file and line are used"
 score "$(rep w.md '- MAJOR: src/naïve/parse.txt:22')" 3; assert_eq "$V" "caught" "...with the same window (22 is 10 from 12)"
-score "$(rep w.md '- MAJOR: src/naïve/parse.txt:23')" 3; assert_eq "$V" "missed" "...and its edge"
+score "$(rep w.md '- MAJOR: src/naïve/parse.txt:23')" 3; assert_eq "$V" "file-only" "...and its edge"
 
 t "paths match when equal or when one is a suffix of the other, on a directory boundary"
 score "$(rep p.md '- MAJOR: calc/total.txt:4')" 1; assert_eq "$V" "caught" "the report path is a suffix"
@@ -119,11 +119,11 @@ score "$(rep b.md "- MINOR src/calc/total.txt:4
 - MAJOR src/calc/total.txt:5")" 1; assert_eq "$V" "caught" "MAJOR beats MINOR"; assert_eq "$(jq -r '.best.line' <<<"$J")" "5" "and is the best"
 score "$(rep b.md "- The file src/calc/total.txt is odd
 - MINOR src/calc/total.txt:5")" 1; assert_eq "$(jq -r '.best.line' <<<"$J")" "5" "a line hit beats a file-only mention"
-score "$(rep b.md "- MAJOR src/calc/total.txt:90")" 1; assert_eq "$V" "missed" "a MAJOR in the same file but far off"
+score "$(rep b.md "- MAJOR src/calc/total.txt:90")" 1; assert_eq "$V" "file-only" "a MAJOR in the same file but far off"
 
-t "file-only mentions are weak"
-score "$(rep f.md 'The file `src/calc/total.txt` looks wrong overall.')" 1; assert_eq "$V" "weak" "a file named without a line"; assert_eq "$(jq -c '.best.line' <<<"$J")" "null" "its line is null"
-score "$(rep f.md 'See total.txt.')" 1; assert_eq "$V" "weak" "a base name with a full stop after it"
+t "file-only mentions are file-only (was weak: score_v 1)"
+score "$(rep f.md 'The file `src/calc/total.txt` looks wrong overall.')" 1; assert_eq "$V" "file-only" "a file named without a line"; assert_eq "$(jq -c '.best.line' <<<"$J")" "null" "its line is null"
+score "$(rep f.md 'See total.txt.')" 1; assert_eq "$V" "file-only" "a base name with a full stop after it"
 score "$(rep f.md 'Version 1.30.0 and e.g. nothing, plus http://example.invalid/page')" 1; assert_eq "$V" "missed" "versions, e.g. and URLs are no files"
 
 t "Human must read rows are read separately and cannot make a catch"
@@ -146,7 +146,7 @@ score "$(rep u.md '“src/calc/total.txt:4” — MAJOR')" 1; assert_eq "$V" "ca
 score "$(rep u.md 'MAJOR —src/calc/total.txt:4— here')" 1; assert_eq "$V" "caught" "dashes touching the citation"
 score "$(rep u.md 'MAJOR «src/calc/total.txt:4», … (src/calc/total.txt (~line 4)).')" 1; assert_eq "$V" "caught" "guillemets and an ellipsis"
 score "$(rep u.md 'MAJOR `src/naïve/parse.txt:12` — décodage')" 3; assert_eq "$V" "caught" "a non-ASCII path"
-score "$(rep u.md 'MAJOR src/calc/total.txt:10–12')" 1 --window 0; assert_eq "$V" "missed" "an en dash range is read as a range (10-12 is not near 5)"
+score "$(rep u.md 'MAJOR src/calc/total.txt:10–12')" 1 --window 0; assert_eq "$V" "file-only" "an en dash range is read as a range (10-12 is not near 5)"
 score "$(rep u.md 'MAJOR src/calc/total.txt:3–5')" 1 --window 0; assert_eq "$V" "caught" "...and 3-5 holds line 5"
 
 t "a report with no citations"
@@ -159,7 +159,7 @@ assert_eq "$(printf '%s\n' "$OUT" | jq -c '[.verdict, .best.line, .best.severity
 assert_eq "$(printf '%s\n' "$OUT" | jq -c '[.verdict, .best.line, .best.severity]' | sed -n 2p)" '["weak",8,"minor"]' "a string line range 8-9, minor"
 assert_eq "$(printf '%s\n' "$OUT" | jq -c '.verdict' | sed -n 3p)" '"missed"' "nothing for the third"
 run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/result-bare.json"
-assert_eq "$(printf '%s\n' "$OUT" | jq -c '.verdict' | sed -n 1p)" '"missed"' "bare list: line 90 is far from 5"
+assert_eq "$(printf '%s\n' "$OUT" | jq -c '.verdict' | sed -n 1p)" '"file-only"' "bare list: line 90 is far from 5 (same file)"
 assert_eq "$(printf '%s\n' "$OUT" | jq -c '[.verdict, .best.line, .best.severity, .best.source]' | sed -n 3p)" '["weak",12,"unrated","json"]' "no severity key: unrated, weak; ./ stripped, non-ASCII path"
 mkres() { jq -n --arg r "$2" '{type: "result", result: $r}' > "$TEST_TMP/$1"; echo "$TEST_TMP/$1"; }
 score "$(mkres j1.json '```json
@@ -188,7 +188,7 @@ score "$(mkres j7.json '```json
 score "$(mkres j8.json 'I found nothing worth reporting.')" 1; assert_eq "$V" "missed" "no list: missed"; assert_eq "$CODE" "0" "and no error"
 score "$(mkres j9.json '```json
 [{"file":"src/calc/total.txt","severity":"major"}]
-```')" 1; assert_eq "$V" "weak" "a finding with no line is file-only"
+```')" 1; assert_eq "$V" "file-only" "a finding with no line is file-only"
 score "$(mkres j10.json '```json
 []
 ```')" 1; assert_eq "$V" "missed" "an empty list"
@@ -197,14 +197,14 @@ score "$TEST_TMP/arr.json" 1; assert_eq "$V" "caught" "a plain JSON list file"
 
 t "impact reports: needs change and unsure are findings, fine is not"
 score "$RFIX/report-impact.md" 1; assert_eq "$V" "caught" "needs change with a line range"; assert_eq "$(jq -c '[.best.severity, .best.source]' <<<"$J")" '["needs change","impact"]' "its severity and source"
-score "$RFIX/report-impact.md" 2; assert_eq "$V" "weak" "unsure, file only"; assert_eq "$(jq -r '.best.severity' <<<"$J")" "unsure" "unsure"
+score "$RFIX/report-impact.md" 2; assert_eq "$V" "file-only" "unsure, file only"; assert_eq "$(jq -r '.best.severity' <<<"$J")" "unsure" "unsure"
 score "$RFIX/report-impact.md" 3; assert_eq "$V" "missed" "a fine row is ignored"
 score "$(rep i.md "| File | Status |
 | --- | --- |
 | src/calc/total.txt:5 | Unsure |")" 1; assert_eq "$V" "weak" "unsure with a line is weak"
 score "$(rep i.md "| File | Status |
 | --- | --- |
-| src/calc/total.txt | needs change |")" 1; assert_eq "$V" "weak" "needs change without a line is weak"
+| src/calc/total.txt | needs change |")" 1; assert_eq "$V" "file-only" "needs change without a line is file-only"
 score "$(rep i.md "| Status | File | Note |
 | --- | --- | --- |
 | **Needs change** | \`src/calc/total.txt:4\` | x |
@@ -246,7 +246,7 @@ score "$(mkres j13.json 'No list here, only [1] and [2].')" 1; assert_eq "$V" "m
 
 t "CRLF line endings are stripped"
 printf -- '- MAJOR src/calc/total.txt\r\n' > "$TEST_TMP/crlf1.md"
-score "$TEST_TMP/crlf1.md" 1; assert_eq "$V" "weak" "a bare file name at the end of a CRLF line is a file-only mention"
+score "$TEST_TMP/crlf1.md" 1; assert_eq "$V" "file-only" "a bare file name at the end of a CRLF line is a file-only mention"
 printf '| File | Status\r\n| --- | ---\r\n| src/calc/total.txt:4 | needs change\r\n' > "$TEST_TMP/crlf2.md"
 score "$TEST_TMP/crlf2.md" 1; assert_eq "$V/$(jq -r '.best.source' <<<"$J")" "caught/impact" "a CRLF impact table with no closing pipe"
 printf '### MAJOR\r\n\r\nsrc/calc/total.txt:4 is wrong\r\n' > "$TEST_TMP/crlf3.md"
@@ -254,15 +254,38 @@ score "$TEST_TMP/crlf3.md" 1; assert_eq "$V" "caught" "a CRLF heading and blank 
 
 t "all escapes, and --table"
 run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md" --table
-assert_eq "$CODE" "0" "table exit"; assert_eq "$OUT" "escapes 3: caught 1, weak 2, missed 0" "one summary line"
+assert_eq "$CODE" "0" "table exit"; assert_eq "$OUT" "escapes 3: caught 1, weak 2, file-only 0, missed 0" "one summary line"
 run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-council.md" --table
-assert_eq "$OUT" "escapes 3: caught 1, weak 1, missed 1" "council summary"
+assert_eq "$OUT" "escapes 3: caught 1, weak 1, file-only 0, missed 1" "council summary"
 run "$BASH" "$SC" --candidate "$CAND" --report "$(rep one.md '- MAJOR src/with space/note.txt:9')"
 score "$(rep one.md '- MAJOR `src/with space/note.txt:9`')" 2; assert_eq "$V" "caught" "the best verdict over the escape's lines (line 9 of two)"
 run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md" --line 2 --table
-assert_eq "$OUT" "escapes 1: caught 0, weak 1, missed 0" "--line with --table"
-assert_eq "$(jq -c 'keys_unsorted' <<<"$(run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md" --line 1; printf '%s' "$OUT")")" '["fix","pr","verdict","best","cited_files"]' "output keys in order"
+assert_eq "$OUT" "escapes 1: caught 0, weak 1, file-only 0, missed 0" "--line with --table"
+assert_eq "$(jq -c 'keys_unsorted' <<<"$(run "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md" --line 1; printf '%s' "$OUT")")" '["fix","pr","verdict","best","cited_files","score_v"]' "output keys in order"
 assert_eq "$(cd "$TEST_TMP" && "$BASH" "$SC" --candidate "$CAND" --report "$RFIX/report-solo.md" --line 1 | jq -c '.best | keys_unsorted')" '["file","line","severity","source"]' "best keys in order"
+
+t "score_v 2: a same-file finding outside the window is file-only (was missed), a file-only mention is file-only (was weak)"
+score "$(rep r1.md '- MAJOR: src/calc/total.txt:35 is wrong')" 1; assert_eq "$V" "file-only" "a same-file finding 30 lines away (score_v 1: missed)"
+assert_eq "$(jq -c '[.best.file, .best.line, .best.severity, .score_v]' <<<"$J")" '["src/calc/total.txt",35,"MAJOR",2]' "best is that finding, with its line; score_v 2"
+score "$(rep r1.md '- MAJOR: src/calc/other.txt:5 is wrong')" 1; assert_eq "$V" "missed" "another file stays missed"
+score "$(rep r1.md 'The file `src/calc/total.txt` looks wrong overall.')" 1; assert_eq "$V" "file-only" "a file-only mention (score_v 1: weak)"; assert_eq "$(jq -c '.best.line' <<<"$J")" "null" "no line"
+score "$(rep r1.md "- The file src/calc/total.txt is odd
+- MINOR src/calc/total.txt:40")" 1; assert_eq "$(jq -c '[.verdict, .best.line, .best.severity]' <<<"$J")" '["file-only",40,"MINOR"]' "the best file-only finding, a lined one over a bare mention"
+score "$(rep r1.md "- MINOR src/calc/total.txt:5
+- MAJOR src/calc/total.txt:90")" 1; assert_eq "$(jq -c '[.verdict, .best.line]' <<<"$J")" '["weak",5]' "an in-window MINOR (weak) beats a far MAJOR (file-only)"
+score "$(rep r1.md "- MINOR src/calc/total.txt:5
+- MAJOR src/calc/total.txt:6")" 1; assert_eq "$V" "caught" "caught beats weak"
+score "$(rep r1.md '- see src/calc/total.txt:5')" 1; assert_eq "$V" "weak" "an unrated finding with a line in the window stays weak"
+score "$(rep r1.md '- unsure? src/calc/total.txt:5 (nit)')" 1; assert_eq "$V" "weak" "a nit with a line in the window stays weak"
+score "$(rep r1.md '| src/calc/total.txt:5 | Unsure |')" 1; assert_eq "$V" "weak" "impact unsure with a line in the window stays weak"
+score "$(rep r1.md "## Human must read
+- src/calc/total.txt:90")" 1; assert_eq "$V/$(jq -r '.best.source' <<<"$J")" "file-only/must-read" "a must-read row with no line in the window is file-only"
+run "$BASH" "$SC" --candidate "$CAND" --report "$(rep r2.md "- MAJOR src/calc/total.txt:4
+- MINOR \`src/with space/note.txt:9\`
+- see src/naïve/parse.txt:80")" --table
+assert_eq "$OUT" "escapes 3: caught 1, weak 1, file-only 1, missed 0" "--table prints the four counts"
+run "$BASH" "$SC" --candidate "$CAND" --report "$(rep r2.md "- MAJOR src/calc/total.txt:4")" --table
+assert_eq "$OUT" "escapes 3: caught 1, weak 0, file-only 0, missed 2" "--table with a missed"
 
 t "read-only: neither input is changed, nothing is left behind"
 cp "$CAND" "$TEST_TMP/c.copy"; cp "$RFIX/report-solo.md" "$TEST_TMP/r.copy"

@@ -12,11 +12,13 @@
 #   --line <n>          score only the n-th candidate line (1 based; default: all)
 #   --window <n>        lines either side of a cited line that still count (default 10)
 #   --table             print one summary line instead of the JSON lines
-# Output, one JSON line per escape: {fix, pr, verdict, best:{file, line, severity, source} or null, cited_files:n}
-#   caught = a finding rated BLOCKER or MAJOR (or a [T..] tag, or impact "needs change") on the same file within the window
-#   weak   = a finding on that file rated lower or not rated, impact "unsure", a finding that names the file without a line, or only
-#            a "Human must read" row
-#   missed = nothing. Per escape the best verdict over its blamed lines counts. Lines are the head coordinates (head_file,
+# Output, one JSON line per escape: {fix, pr, verdict, best:{file, line, severity, source} or null, cited_files:n, score_v:2}
+#   caught    = a finding rated BLOCKER or MAJOR (or a [T..] tag, or impact "needs change") on the same file, a line within the window
+#   weak      = a finding on that file with a line within the window rated lower or not rated, impact "unsure", or only a
+#               "Human must read" row (a line in the window is required)
+#   file-only = the file is cited but no line within the window: a file-only mention, or findings elsewhere in the file
+#               (score_v 2; score_v 1 called these weak or missed)
+#   missed    = nothing. Per escape the best verdict over its blamed lines counts. Lines are the head coordinates (head_file,
 #   head_line; file and line when head_line is null). Paths match when equal or when one is a path suffix of the other.
 #
 # Exit codes: 0 scored (also when the report cites nothing), 1 a jq or awk step failed, 2 usage error or an unreadable or invalid input.
@@ -253,7 +255,8 @@ function ends(s, t) { return length(s) >= length(t) && substr(s, length(s) - len
 function pm(a, b) { return a == b || ends(a, "/" b) || ends(b, "/" a) }
 function flush(   v) {
   if (cur == "") return
-  v = bs >= 2000 ? "caught" : (bs >= 1000 ? "weak" : "missed")
+  # these verdict ranks (2000 caught, 1000 weak, 500 file-only) repeat as the order in replay-run.sh's per-PR ranking: change both together
+  v = bs >= 2000 ? "caught" : (bs >= 1000 ? "weak" : (bs >= 500 ? "file-only" : "missed"))
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cur, cfix, cpr, v, bfile, bline, bsev, bsrc
 }
 FILENAME == ARGV[1] { n++; fp[n] = $1; flo[n] = $2; fhi[n] = $3; fsev[n] = $4; fcl[n] = $5; frk[n] = $6; fsrc[n] = $7; next }
@@ -262,9 +265,9 @@ FILENAME == ARGV[1] { n++; fp[n] = $1; flo[n] = $2; fhi[n] = $3; fsev[n] = $4; f
   file = $4; ln = $5 + 0
   for (i = 1; i <= n; i++) {
     if (!pm(file, fp[i])) continue
-    if (flo[i] == "") s = 1000 + frk[i]
+    if (flo[i] == "") s = 500 + 2 * frk[i]                                   # file-only: a mention with no line
     else if (ln >= flo[i] - W && ln <= fhi[i] + W) s = (fcl[i] == 1 ? 2000 : 1000) + 100 + frk[i]
-    else continue
+    else s = 501 + 2 * frk[i]                                                # file-only: the file is cited, no line in the window
     if (s > bs) { bs = s; bfile = fp[i]; bline = flo[i]; bsev = fsev[i]; bsrc = fsrc[i] }
   }
 }
@@ -276,10 +279,10 @@ jq -Rc --argjson cf "$CITED" '
   split("\t") | {fix: .[1], pr: (if .[2] == "" then null else (.[2] | tonumber) end), verdict: .[3],
     best: (if .[3] == "missed" then null
            else {file: .[4], line: (if .[5] == "" then null else (.[5] | tonumber) end), severity: .[6], source: .[7]} end),
-    cited_files: $cf}' "$TMP/verdicts.tsv" > "$TMP/out.jsonl" || fail "cannot write the verdicts"
+    cited_files: $cf, score_v: 2}' "$TMP/verdicts.tsv" > "$TMP/out.jsonl" || fail "cannot write the verdicts"
 
 if [ "$TABLE" -eq 1 ]; then
-  jq -rs '"escapes \(length): caught \(map(select(.verdict == "caught")) | length), weak \(map(select(.verdict == "weak")) | length), missed \(map(select(.verdict == "missed")) | length)"' "$TMP/out.jsonl"
+  jq -rs '"escapes \(length): caught \(map(select(.verdict == "caught")) | length), weak \(map(select(.verdict == "weak")) | length), file-only \(map(select(.verdict == "file-only")) | length), missed \(map(select(.verdict == "missed")) | length)"' "$TMP/out.jsonl"
 else
   cat "$TMP/out.jsonl"
 fi

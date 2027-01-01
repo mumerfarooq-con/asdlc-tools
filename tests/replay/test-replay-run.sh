@@ -195,7 +195,8 @@ RUND="$(ls -d "$OUTD"/13-*-review-solo-* | head -n 1)"
 assert_eq "$(wc -l < "$RUND/score.jsonl" | tr -d ' ')" "2" "both escapes of the PR are scored"
 assert_eq "$(jq -s -c 'map(.fix) | sort' "$RUND/score.jsonl")" "$(jq -n -c --arg a "$F3A" --arg b "$F3B" '[$a, $b] | sort')" "the two fixes"
 assert_eq "$(res '[.fix, .verdict, .best.line]')" "$(jq -n -c --arg f "$F3A" '[$f, "caught", 8]')" "the best verdict over the escapes (line 8 is within 10 lines of both)"
-printf -- '- BLOCKER: src/z.txt:40 far\n' > "$TEST_TMP/rep-z2.md"; export STUB_REPORT="$TEST_TMP/rep-z2.md"; newout; rr; assert_eq "$(res '.verdict')" '"missed"' "a citation far from both"
+printf -- '- BLOCKER: src/z.txt:40 far\n' > "$TEST_TMP/rep-z2.md"; export STUB_REPORT="$TEST_TMP/rep-z2.md"; newout; rr; assert_eq "$(res '.verdict')" '"file-only"' "a citation far from both: same file, outside the window"
+assert_eq "$(res '[.verdict, .best.line, .best.fix == null, .score_v, (keys_unsorted | last)]')" '["file-only",40,false,2,"run"]' "file-only keeps best (with its line), score_v 2 before run"
 unset STUB_REPORT
 
 t "only the listed cases run; several cases; arms"
@@ -302,8 +303,14 @@ rm -rf "$(dirname "$CL")"
 t "a PR with two escapes, one caught and one missed: best names the fix it matched"
 CANDZ="$TEST_TMP/candz.jsonl"; { cand "$F3A" "$M3" 13 src/z.txt 2; cand "$F3B" "$M3" 13 src/z.txt 30; } > "$CANDZ"
 newout; cases "$F3A review-solo"; printf -- '- BLOCKER: src/z.txt:30 wrong\n' > "$TEST_TMP/rep-z3.md"; export STUB_REPORT="$TEST_TMP/rep-z3.md"; CANDF="$CANDZ" rr; assert_eq "$CODE" "0" "exit ($ERR)"
-RUND="$(ls -d "$OUTD"/13-* | head -n 1)"; assert_eq "$(jq -s -c 'map(.verdict) | sort' "$RUND/score.jsonl")" '["caught","missed"]' "one escape caught, one missed"
+RUND="$(ls -d "$OUTD"/13-* | head -n 1)"; assert_eq "$(jq -s -c 'map(.verdict) | sort' "$RUND/score.jsonl")" '["caught","file-only"]' "one escape caught, the other (same file, far) file-only"
 assert_eq "$(res '[.verdict, .best.fix, .best.line]')" "$(jq -n -c --arg f "$F3B" '["caught", $f, 30]')" "best.fix is the escape that was caught"
+unset STUB_REPORT
+
+t "a PR with two escapes, one weak and one file-only: the run verdict ranks weak over file-only"
+newout; cases "$F3A review-solo"; printf -- '- MINOR: src/z.txt:3 hmm\n' > "$TEST_TMP/rep-z4.md"; export STUB_REPORT="$TEST_TMP/rep-z4.md"; CANDF="$CANDZ" rr; assert_eq "$CODE" "0" "exit ($ERR)"
+RUND="$(ls -d "$OUTD"/13-* | head -n 1)"; assert_eq "$(jq -s -c 'map(.verdict) | sort' "$RUND/score.jsonl")" '["file-only","weak"]' "one escape weak, the other file-only"
+assert_eq "$(res '.verdict')" '"weak"' "weak outranks file-only (the ranks are in replay-score.sh)"
 unset STUB_REPORT
 
 t "a link at plans does not feed the scorer; a run that fails systematically stops the rest"
