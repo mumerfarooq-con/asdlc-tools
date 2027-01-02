@@ -4,6 +4,19 @@ All notable changes to the `asdlc` plugin are documented here. The format follow
 
 Every PR that changes plugin content (commands, agents, PDQC assets) must bump the version and add an entry here — `/plugin update` delivers changes reliably only when the version moves.
 
+## [1.33.1] - 2027-01-02
+
+The replay harness's test rules and the review tester's commands now take a shape that Claude Code's permission rules can match.
+
+### Fixed
+
+- **Test commands in a headless review.** Claude Code checks each part of a compound command on its own, so a rule such as `Bash(cd '<tree>' && pytest)` never matches, and a `cd` with `git` in one command is always denied when nothing can ask you. The review tester (`/asdlc:review-pr --tests`) now reads the merge base's files with plain `git show <sha>:<file>`, runs git in a tree only as `git -C '<tree>' diff` or `rev-parse`, and runs each test command as `cd '<tree>' && <the base's command>`, with nothing else in the same call. A `cd` inside your project needs no permission, so a rule for the test command alone (for example `Bash(npm test:*)` or `Bash(python -m pytest:*)`) covers it. A test command denied at the head is reported as an environment problem, a denied re-run at the base falls back to comparing the changed files, and neither is retried in another form; a denied import check alone is no longer an environment problem.
+- **The replay harness's `--allow` rules** (a maintainer tool, not part of the plugin) are now the test command alone, from a fixed list of test-runner shapes (`pytest`, `python -m pytest`, `.venv/bin/python -m pytest`, `npm test`, `go test`, `cargo test` and a few more). Shells, launchers, interpreter one-liners, variable prefixes, wildcards and compound commands are refused. Because a rule can now match anywhere in the clone, the clone's root also gets its own test env file with a throwaway database name (a `{port}` in a template is filled with `0` there).
+
+### Upgrading
+
+- Nothing to do. A session that is already open keeps the version it loaded: run `/reload-plugins` in it, or start a new session.
+
 ## [1.33.0] - 2027-01-01
 
 `--tests` can now run in a headless review, with consent given for one exact commit.

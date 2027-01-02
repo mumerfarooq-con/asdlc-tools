@@ -31,9 +31,11 @@
 #                         <dir> is absolute, exists, is outside every git work tree and outside the source, out and data directories;
 #                         the copy is refused when it links or points back to the source (build it fresh from the lockfile)
 #   --path <dir>          (repeatable) a clone-relative directory under a --dep name (for example .venv/bin) put first on the run's PATH
-#   --allow <rule>        (repeatable) one more allow rule for the run, for example "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)";
-#                         <clone> and <id> are filled in. It must start Bash(cd '<clone>/.worktrees/review-<id>' && ; no shell or bare
-#                         interpreter, no "*"-only rule, no path this tool denies (README, "Tests arms")
+#   --allow <rule>        (repeatable) one more allow rule for the run: the test command alone, Bash(<command>) or Bash(<command>:*), for
+#                         example "Bash(python -m pytest:*)" or "Bash(npm test:*)". The command starts with a test-runner shape (pytest,
+#                         python -m pytest, .venv/bin/python -m pytest, npm test, go test, make test, ...); plain words only, no cd, no &&
+#                         (Claude Code checks each part of a compound command on its own, and a cd into the clone needs no rule), no git,
+#                         no path this tool denies; <clone> and <id> are filled in (README, "Tests arms")
 # Arms: review-solo, review-council, review-auto (asdlc /asdlc:review-pr), impact (ovo /ovo:impact). review-solo+tests,
 # review-council+tests and review-auto+tests add "--tests --tests-consent <the case's head sha>" to the command.
 # Prints one line per case; results.jsonl in the out dir has the record (schema.md). --max-budget-usd can overshoot a little: the
@@ -565,6 +567,7 @@ collect() {  # <i> <run> <rundir> <exit> <timed_out> <wall> <short> <tampered>
     index(p, "plans/" id "/") == 1 { next }
     index(p, ".ovo/") == 1 { next }
     tests == 1 && index(p, ".worktrees/") == 1 { next }   # the review trees (real git worktrees show up whatever the pathspec says)
+    tests == 1 && p == ".asdlc/test.env" { next }          # the clone-root test env file the harness wrote (tests_root_env)
     { print }' > "$rundir/dirty.txt" || true
   [ ! -s "$rundir/dirty.txt" ] || dirty=true
   # the claude JSON

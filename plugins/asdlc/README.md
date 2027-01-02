@@ -19,6 +19,8 @@ Agentic SDLC workflows for Claude Code. ASDLC takes a spec or a Jira ticket, wri
 
 ASDLC is built for Claude Code: the terminal, an IDE, or the desktop app's Code tab. Its workflows run shell scripts and `git` in your repository. In regular chat, commands load only as skills, and the subagents are ignored.
 
+**Test commands and permissions.** In a worktree, the build's tester and `/asdlc:review-pr --tests` run each test command as `cd '<tree>' && <cmd>`. Claude Code checks each part of a compound command on its own, and a `cd` inside the project needs no permission, so a rule for the command alone covers it: for example `Bash(npm test:*)` or `Bash(python -m pytest:*)`. A rule that holds `&&` never matches.
+
 ## Data
 
 - Plans, reviews and reports are written to your repository (`plans/`, `prds/`), and so are test baselines and UI screenshots (`plans/<ID>/`).

@@ -384,6 +384,8 @@ mkdir -p "$STUB_DIR"
 n=$(($(find "$STUB_DIR" -name 'argv.*' 2>/dev/null | wc -l) + 1))
 cp .git/info/exclude "$STUB_DIR/exclude.$n" 2>/dev/null; ls -A > "$STUB_DIR/ls.$n"; ls .venv/bin > "$STUB_DIR/venvls.$n" 2>/dev/null
 [ ! -L .venv ] || echo link > "$STUB_DIR/venvlink.$n"
+if [ -f .asdlc/test.env ]; then cp .asdlc/test.env "$STUB_DIR/rootenv.$n"; fi
+if git check-ignore -q .asdlc/test.env 2>/dev/null; then echo ignored > "$STUB_DIR/rootign.$n"; fi
 [ -z "${ASDLC_JIRA_CONF-}" ] || cat "$ASDLC_JIRA_CONF" > "$STUB_DIR/conf.$n"
 id="$(printf '%s' "$2" | sed -n 's/.*--id \(rr-[0-9a-f]*\).*/\1/p')"
 if [ -n "${W_FACTS-}" ]; then mkdir -p "plans/$id"; cp "$W_FACTS" "plans/$id/review-tests.facts.md"; fi
@@ -410,7 +412,7 @@ assert_eq "$(stubn)" "0" "claude never ran"
 
 t "H1/H4/H6 dry run: the flags carry the case's head sha, env values are hidden, names and settings are shown"
 for arm in review-solo review-council review-auto; do
-  newout; cases "$F1 $arm+tests"; PLUG="$RA" rr --dry-run --test-env "$TENV" --dep ".venv=$DEPSRC" --path .venv/bin --allow "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)"; assert_eq "$CODE" "0" "$arm+tests dry run ($ERR)"
+  newout; cases "$F1 $arm+tests"; PLUG="$RA" rr --dry-run --test-env "$TENV" --dep ".venv=$DEPSRC" --path .venv/bin --allow "Bash(python -m pytest:*)" --allow "Bash(pytest <clone>/.worktrees/review-<id>/tests:*)"; assert_eq "$CODE" "0" "$arm+tests dry run ($ERR)"
   assert_contains "$OUT" "--tests\\ --tests-consent\\ $P1HEAD" "$arm: --tests --tests-consent <the case's head sha> (the dry run prints it shell-quoted)"
 done
 assert_contains "$OUT" 'ASDLC_JIRA_CONF=\<work\>/jira-0.conf' "the config path is on the env -i line"
@@ -426,13 +428,16 @@ for sub in diff rev-parse; do for tr in "review-$ID1" "review-$ID1-base"; do
 assert_eq "$(jq -r '.permissions.allow | map(select(startswith("Bash(git -C"))) | length' <<<"$S1")" "4" "exactly four git -C rules"
 assert_eq "$(jq -r '.permissions.deny | index("Bash(git -C:*)")' <<<"$S1")" "null" "the blanket git -C deny is gone for +tests"
 assert_eq "$(jq -r '.permissions.deny | index("Bash(git -c:*)") != null and index("Bash(git diff *--output*)") != null and index("Bash(git -C *diff *--output*)") != null' <<<"$S1")" "true" "the flag denies stay, and reach the -C forms"
-assert_eq "$(jq -r --arg p "Bash(cd '<clone>/.worktrees/review-$ID1' && python -m pytest:*)" '.permissions.allow | index($p) != null' <<<"$S1")" "true" "--allow is in the settings, placeholders filled"
+assert_eq "$(jq -r '.permissions.allow | index("Bash(python -m pytest:*)") != null' <<<"$S1")" "true" "--allow is in the settings as given"
+assert_eq "$(jq -r --arg p "Bash(pytest <clone>/.worktrees/review-$ID1/tests:*)" '.permissions.allow | index($p) != null' <<<"$S1")" "true" "an --allow rule with placeholders: <id> filled (the dry run keeps <clone>)"
+assert_contains "$OUT" "tests: clone-root key replay-root-$ID1, database suffix _replay_root_rr_$(short "$F1")" "the clone-root key and suffix are printed"
+assert_contains "$OUT" "DATABASE_URL = demo_replay_root_rr_$(short "$F1") (clone root)" "the clone root's database name is printed too"
 assert_eq "$(jq -r --arg p "Read(/$TENV)" '.permissions.deny | index($p) != null' <<<"$S1")" "true" "the test env file is denied to the run"
 assert_eq "$(jq -c '[.permissions.allow[] | select(startswith("Edit(") or startswith("Write("))]' <<<"$S1")" '["Edit(/<clone>/plans/**)","Write(/<clone>/plans/**)"]' "+tests: Write and Edit only under <clone>/plans/**"
 assert_eq "$(jq -r '.permissions.deny | (index("AskUserQuestion") != null) and (index("Read(/<clone>/.worktrees/*/.asdlc/test.env)") != null) and (index("Read(/<clone>/.asdlc/test.env)") != null) and (index("Read(/<clone>/.worktrees/review-'"$ID1"'-base/.asdlc/test.env)") != null)' <<<"$S1")" "true" "+tests: AskUserQuestion and the review trees' test.env are denied"
 
 t "plain arms keep their settings (no git -C, no allow, no config)"
-newout; cases "$F1 review-solo" "$F1 review-solo+tests"; PLUG="$RA" rr --dry-run --test-env "$TENV" --allow "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)"; assert_eq "$CODE" "0" "a mixed file dry run ($ERR)"
+newout; cases "$F1 review-solo" "$F1 review-solo+tests"; PLUG="$RA" rr --dry-run --test-env "$TENV" --allow "Bash(python -m pytest:*)" --allow "Bash(pytest <clone>/.worktrees/review-<id>/tests:*)"; assert_eq "$CODE" "0" "a mixed file dry run ($ERR)"
 P_S="$(tlines 1)"; T_S="$(tlines 2)"
 assert_eq "$(jq -r '.permissions.deny | index("Bash(git -C:*)") != null' <<<"$P_S")" "true" "plain: git -C still denied"
 assert_eq "$(jq -c '.permissions.allow | map(select(test("git -C|pytest")))' <<<"$P_S")" "[]" "plain: no git -C rule, no --allow rule"
@@ -466,6 +471,8 @@ printf 'A=1\nB=2\n' > "$TEST_TMP/bad.env"; PLUG="$RA" rr --dry-run --test-env "$
 : > "$TEST_TMP/bad.env"; PLUG="$RA" rr --dry-run --test-env "$TEST_TMP/bad.env"; assert_eq "$CODE" "2" "an empty file is refused"
 printf 'DB=x{suffix}\n' > "$R/te-in-tree.env"; PLUG="$RA" rr --dry-run --test-env "$R/te-in-tree.env"; assert_eq "$CODE" "2" "a file inside a work tree is refused"; rm -f "$R/te-in-tree.env"
 PLUG="$RA" rr --dry-run --test-env "$TEST_TMP/nope.env"; assert_eq "$CODE" "2" "a missing file is refused"
+printf 'DB=app{suffix} WEB_URL=http://u:pw5p@localhost:{port}/x\n' > "$TEST_TMP/port.env"; PLUG="$RA" rr --dry-run --test-env "$TEST_TMP/port.env"
+assert_eq "$CODE" "0" "a {port} template is accepted for a +tests case ($ERR)"; assert_not_contains "$OUT$ERR" "pw5p" "the value is not printed ({port})"
 assert_eq "$(stubn)" "0" "claude never ran"
 
 t "H2 --dep and --path checks"
@@ -493,24 +500,104 @@ dry --dep ".venv=$DEPSRC" --path ".venv/bin"; assert_eq "$CODE" "0" "a good pair
 grep -q 'case "${1##\*/}" in node_modules|venv|virtualenv|.virtualenv|.venv|.venv\[-_.\]\*)' "$RA/scripts/review-tests.sh" && ok || nok "review-tests.sh's rt_link_ok names changed: update dep_name_ok in replay-run.sh"
 for nm in node_modules venv virtualenv .virtualenv .venv .venv-3 .venv_x .venv.y; do dry --dep "$nm=$DEPSRC"; assert_eq "$CODE" "0" "the name $nm is linkable"; done
 
-t "H6 --allow rules: must start with the cd into a review tree; no shell or bare interpreter; a real paren parser; paths normalised"
+t "H6 --allow rules: an allow list of test-runner shapes, plain words, a real paren parser, paths normalised"
 OLDRR="$RRENV"; RRENV="HOME=$TEST_TMP/fakehome"
-ln -sfn "$R" "$TEST_TMP/rlink"; CDP="Bash(cd '<clone>/.worktrees/review-<id>' && "
-for bad in "Bash" "Read" "Bash(x" "Bash(x))" "Bash(*)" "Bash(:*)" "Bash( )" "Read(/x/**)" "Bash(x)(y)" "Bash(a:*) Bash(*)" "Bash(git -C:*)" "Bash(git -C '<clone>':*)" \
-           "Bash(bash:*)" "Bash(sh -c x:*)" "Bash(zsh:*)" "Bash(env:*)" "Bash(python:*)" "Bash(python3 -m pytest:*)" "Bash(node:*)" "Bash(npx:*)" "Bash(uv run pytest:*)" "Bash(pip install x:*)" "Bash(ruby x:*)" "Bash(perl x:*)" "Bash(make test:*)" \
-           "Bash(python -m pytest:*)" "Bash(cat $R/x:*)" "Bash(cat $TENV:*)" "Bash(ls $TEST_TMP/fakehome/.claude:*)" \
-           "${CDP}bash:*)" "${CDP}bash -c x:*)" "${CDP}env X=1 pytest:*)" "${CDP}xargs x:*)" "${CDP}python:*)" "${CDP}pytest:*)" "${CDP}**)" "${CDP}pytest *:*)" "${CDP}pytest **)" \
-           "${CDP}cat $R/x:*)" "${CDP}cat $TENV:*)" "${CDP}ls $TEST_TMP/fakehome/.claude:*)" "${CDP}cat ~/.claude/x:*)" "${CDP}cat $TEST_TMP/x/../rlink/src/x.txt:*)" "${CDP}cat $TEST_TMP/rlink/src/x.txt:*)" \
-           "${CDP}cat $TEST_TMP:*)" "${CDP}cat <clone>/../x:*)" "${CDP}cat \$HOME/x:*)" "${CDP}cat \`id\`:*)" "${CDP}cat --file=$R/x:*)"; do
+ln -sfn "$R" "$TEST_TMP/rlink"
+# through the tool: the parser, and that a refusal is exit 2 with the rule quoted
+for bad in "Bash" "Read" "Bash(x" "Bash(x))" "Bash(*)" "Bash(:*)" "Bash( )" "Read(/x/**)" "Bash(x)(y)" "Bash(a:*) Bash(*)" "Bash(bash:*)" "Bash(sh -c x:*)" \
+           "Bash(cat $R/x:*)" "Bash(pytest $R/x:*)" "Bash(pytest $TENV:*)" "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)"; do
   dry --allow "$bad"; assert_eq "$CODE" "2" "refused: $bad"
 done
 RRENV="$OLDRR"
 dry --allow "Bash(x)(y)"; assert_contains "$ERR" "not one Bash(...) rule" "the parser says so"
-dry --allow "Bash(git -C:*)"; assert_contains "$ERR" "must start" "a bare git -C rule is refused with the reason"
-for good in "${CDP}python -m pytest:*)" "${CDP}pytest -q tests:*)" "Bash(cd '<clone>/.worktrees/review-<id>-base' && npm test:*)" "${CDP}(cd x && ls):*)" \
-            "Bash(git -C '<clone>/.worktrees/review-<id>' diff:*)" "Bash(git -C '<clone>/.worktrees/review-<id>-base' rev-parse:*)"; do
-  dry --allow "$good"; assert_eq "$CODE" "0" "accepted: $good ($ERR)"
+dry --allow "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)"; assert_contains "$ERR" "--allow 'Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)': a rule never starts with cd" "the 1.33.0 cd-prefixed shape is refused, with the reason"
+dry --allow "Bash(python -m pytest:*)" --allow "Bash(make test:*)"; assert_eq "$CODE" "0" "accepted through the tool: python -m pytest:*, make test:* (refused in 1.33.0) ($ERR)"
+dry --allow "Bash(python -m pytest)"; assert_eq "$CODE" "0" "accepted through the tool: the exact Bash(python -m pytest) ($ERR)"
+dry --allow "Bash(pytest:*)"; assert_eq "$CODE" "0" "accepted through the tool: Bash(pytest:*), the shape alone with :* ($ERR)"
+dry --dep ".venv=$DEPSRC" --allow "Bash(.venv/bin/python -m pytest:*)"; assert_eq "$CODE" "0" "accepted through the tool: .venv/bin/python with --dep .venv ($ERR)"
+dry --allow "Bash(.venv/bin/python -m pytest:*)"; assert_eq "$CODE" "2" "refused through the tool: .venv/bin/python with no --dep"; assert_contains "$ERR" "a --dep name of this command line" "says what <dir> must be"
+# the check itself, with this file's paths denied (the same variables replay-run.sh sets)
+# DEP_NAME is what tests_check_options sets from --dep before it checks the rules: .venv here, none with AC_NODEP=1
+ac() { ( REPO="$R"; REPO_ARG="$R"; OUT="$OUTD"; CANDS="$CAND"; CASES="$CASES"; TESTENV_FILE="$TENV"; HOME="$TEST_TMP/fakehome"
+         if [ -n "${AC_NODEP-}" ]; then DEP_NAME=(); else DEP_NAME=(.venv); fi; . "$RT/tests-arm.sh"; tests_allow_check "$1" ); }
+refused() {  # <rule> <message part>
+  local why; why="$(ac "$1")" && nok "accepted: $1" || { ok; assert_contains "$why" "$2" "refused, with the reason: $1"; }
+}
+accepted() { local why; if why="$(ac "$1")"; then ok; else nok "refused: $1 ($why)"; fi; }
+SHAPEMSG="must start with a test runner"; PLAINMSG="is not plain text"; AFTERMSG="after the test runner is refused"
+# still refused from 1.33.0, each with its reason
+refused "Bash(uv run pytest:*)" "$SHAPEMSG"; refused "Bash(pip install x:*)" "$SHAPEMSG"; refused "Bash(ruby x:*)" "$SHAPEMSG"; refused "Bash(perl x:*)" "$SHAPEMSG"
+refused "Bash(python *)" "$PLAINMSG"; refused "Bash(bash*)" "$PLAINMSG"; refused "Bash(pytest *)" "$PLAINMSG"
+refused "Bash(node -e:*)" "$SHAPEMSG"; refused "Bash(python -c:*)" "$SHAPEMSG"; refused "Bash(npx node:*)" "$SHAPEMSG"
+refused "Bash(NODE_OPTIONS=x npm test:*)" "never starts with NAME=value"
+refused "Bash(cd '<clone>' && pytest)" "a cd into a review tree needs no rule"
+refused "Bash(cd '<clone>' && pytest)" "Claude Code checks each part of a compound command on its own"
+refused "Bash(git -C '<clone>':*)" "four git -C forms"; refused "Bash(git -C:*)" "four git -C forms"
+refused "Bash(git -C '<clone>/.worktrees/review-<id>' diff:*)" "four git -C forms"
+refused "Bash(gh pr view:*)" "network tools"; refused "Bash(curl x:*)" "network tools"; refused "Bash(wget x:*)" "network tools"
+refused "Bash(python:*)" "$SHAPEMSG"; refused "Bash(env:*)" "$SHAPEMSG"   # one word and :* passes only when the word is a shape
+refused "Bash(bash -c x)" "$SHAPEMSG"; refused "Bash(sh x.sh:*)" "$SHAPEMSG"; refused "Bash(xargs pytest:*)" "$SHAPEMSG"
+refused "Bash(PYTEST -q:*)" "$SHAPEMSG"; refused "Bash(Python -m pytest:*)" "$SHAPEMSG"   # the words are compared exactly
+refused "Bash(python -m pytestx:*)" "$SHAPEMSG"; refused "Bash(python3 -m unittest:*)" "$SHAPEMSG"
+refused "Bash(node --test:*)" "$SHAPEMSG"; refused "Bash(npm --prefix x test:*)" "$SHAPEMSG"; refused "Bash(make -k test:*)" "$SHAPEMSG"
+# <dir>/python: relative, a --dep name first, bin last
+refused "Bash(/usr/bin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(.venv/lib/python -m pytest:*)" "$SHAPEMSG"
+refused "Bash(../venv/bin/python -m pytest:*)" "a '..' segment"; refused "Bash(.venv/bin/python -c x:*)" "$SHAPEMSG"
+refused "Bash(robin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(.venv/robin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(.venv/sbin/python -m pytest:*)" "$SHAPEMSG"
+refused "Bash(tests/bin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(ci/bin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(bin/python -m pytest:*)" "$SHAPEMSG"
+refused "Bash(venv/bin/python -m pytest:*)" "$SHAPEMSG"   # venv is a linkable name, but not a --dep of this command line
+refused "Bash(.venv//bin/python -m pytest:*)" "$SHAPEMSG"; refused "Bash(.venv/./bin/python -m pytest:*)" "$SHAPEMSG"
+accepted "Bash(.venv/x/bin/python -m pytest:*)"; accepted "Bash(.venv/bin/python3 -m pytest:*)"
+AC_NODEP=1 refused "Bash(.venv/bin/python -m pytest:*)" "$SHAPEMSG"   # no --dep given: no <dir> passes
+AC_NODEP=1 refused "Bash(.venv/bin/python -m pytest:*)" "a --dep name of this command line"   # and the message says what <dir> must be
+# after the shape: these flags as the exact word or <flag>=..., never as a prefix; a launcher or installer word only right after it
+for f in -c -e --eval -p --import --require -r --loader -exec -toolexec; do
+  refused "Bash(npx jest $f:*)" "$AFTERMSG (in-process code or plugin loading)"; refused "Bash(npx jest $f=x:*)" "$AFTERMSG (in-process code or plugin loading)"
 done
+for f in --rootdir -C --prefix --manifest-path --config -o --basetemp --junitxml --confcutdir; do
+  refused "Bash(go test $f:*)" "$AFTERMSG (another directory, configuration or output path)"; refused "Bash(pytest -q $f=x:*)" "$AFTERMSG (another directory, configuration or output path)"
+done
+for w in run exec x dlx eval install add; do refused "Bash(npm test $w:*)" "the word '$w' right after the test runner is refused"; done
+accepted "Bash(go test -count=1:*)"; accepted "Bash(go test -cover:*)"; accepted "Bash(pytest -k run:*)"; accepted "Bash(python -m pytest -q:*)"
+accepted "Bash(pytest -k add:*)"; accepted "Bash(go test -coverprofile=cover.out:*)"; accepted "Bash(npm test -- --runInBand --ci:*)"
+# the words: plain text, single spaces
+refused "Bash(pytest 'tests':*)" "$PLAINMSG"; refused "Bash(pytest \"tests\":*)" "$PLAINMSG"; refused 'Bash(pytest te\sts:*)' "$PLAINMSG"
+refused "Bash(pytest tests;x:*)" "$PLAINMSG"; refused "Bash(pytest tests&:*)" "$PLAINMSG"; refused "Bash(pytest tests|x:*)" "$PLAINMSG"
+refused "Bash(pytest <tests:*)" "$PLAINMSG"; refused "Bash(pytest >out:*)" "$PLAINMSG"; refused "Bash(pytest (tests):*)" "$PLAINMSG"
+refused "$(printf 'Bash(pytest tests\nx:*)')" "$PLAINMSG"; refused "$(printf 'Bash(pytest\ttests:*)')" "$PLAINMSG"
+refused "Bash(pytest te*sts:*)" "$PLAINMSG"; refused "Bash(pytest  tests:*)" "single spaces"; refused "Bash(pytest tests :*)" "single spaces"
+refused "Bash(pytest \$HOME/x:*)" "shell expansion"; refused "Bash(pytest \`id\`:*)" "shell expansion"
+refused "Bash(pytest ~/.claude/x:*)" "$PLAINMSG"; refused "Bash(pytest tests/../x:*)" "a '..' segment"; refused "Bash(pytest --rootdir=../x:*)" "a '..' segment"
+# the placeholders: only <clone> and <id> exactly, filled in build_settings' order, so no < or > survives from text around one
+accepted "Bash(pytest <clone>/.worktrees/review-<id>/tests:*)"
+refused "Bash(pytest <i<clone>d>:*)" "$PLAINMSG"; refused "Bash(pytest <cl<id>one>:*)" "$PLAINMSG"; refused "Bash(pytest <<clone>>:*)" "$PLAINMSG"
+refused "Bash(pytest <clone >:*)" "$PLAINMSG"; refused "Bash(pytest <ID>:*)" "$PLAINMSG"; refused "Bash(pytest <clone>/../x:*)" "a '..' segment"
+refused "Bash(<clone>/.venv/bin/python -m pytest:*)" "$SHAPEMSG"   # filled, it is an absolute path
+# paths this tool denies, normalised (links resolved)
+refused "Bash(pytest $R/x:*)" "a path this tool denies"; refused "Bash(pytest $TENV:*)" "a path this tool denies"
+refused "Bash(pytest $TEST_TMP/fakehome/.claude:*)" "a path this tool denies"; refused "Bash(pytest $TEST_TMP/rlink/src/x.txt:*)" "a path this tool denies"
+refused "Bash(pytest $TEST_TMP:*)" "holds one this tool denies"; refused "Bash(pytest --file=$R/x:*)" "a path this tool denies"
+refused "Bash(pytest $TEST_TMP/x/../rlink/src/x.txt:*)" "a '..' segment"
+refused "Bash(pytest $TEST_TMP/rlink/<id>:*)" "a path this tool denies"; refused "Bash(pytest $TEST_TMP/rlink<clone>:*)" "a path this tool denies"   # a placeholder hides no path
+# every shape of tests_shapes passes (<dir> as .venv/bin), exact, alone with :* and as a prefix with more words; and the README's
+# --allow paragraph lists exactly the same shapes, in the same order
+SHAPES=""; rest="$( . "$RT/tests-arm.sh"; tests_shapes )"
+while [ -n "$rest" ]; do sh="${rest%%, *}"; if [ "$sh" = "$rest" ]; then rest=""; else rest="${rest#*, }"; fi; SHAPES="$SHAPES$sh"$'\n'; done
+assert_eq "$(printf '%s' "$SHAPES" | grep -c .)" "17" "tests_shapes lists 17 shapes"
+RDSHAPES="$(sed -n '/^- `--allow <rule>`/,/^- \*\*/p' "$RT/README.md" | tr '\n' ' ' | tr -s ' ' | sed 's/.*test-runner shapes, word for word: //; s/\. Anything else is refused.*//' | grep -o '`[^`]*`' | tr -d '`')"
+assert_eq "$RDSHAPES" "$(printf '%s' "$SHAPES" | sed '/^$/d')" "the README's --allow paragraph lists the shapes of tests_shapes, in order"
+while IFS= read -r sh; do
+  [ -n "$sh" ] || continue; sh="${sh//<dir>/.venv/bin}"
+  accepted "Bash($sh)"; accepted "Bash($sh:*)"; accepted "Bash($sh tests/a.py::test_x -q:*)"
+done < <(printf '%s' "$SHAPES")
+accepted "Bash(python -m pytest:*)"; accepted "Bash(make test:*)"; accepted "Bash(python3 -m pytest:*)"; accepted "Bash(npm test:*)"; accepted "Bash(pytest tests:*)"
+accepted "Bash(pytest:*)"; accepted "Bash(python -m pytest)"
+accepted "Bash(go test ./...:*)"; accepted "Bash(npm test -- --runInBand:*)"; accepted "Bash(pytest --cov=app -k x,y:*)"
+# the README's --allow paragraph says why a cd-prefixed rule never matched
+ALLOWPARA="$(sed -n '/^- `--allow <rule>`/,/^- \*\*/p' "$RT/README.md")"
+assert_contains "$ALLOWPARA" "Claude Code checks each part of a compound" "README: the --allow paragraph names per-subcommand checking"
+assert_contains "$ALLOWPARA" "needs no rule" "README: a cd into the clone needs no rule"
+assert_contains "$(sed -n '/^# Usage:/,/^# Exit codes:/p' "$RR")" "Claude Code checks each part of a compound command" "the usage says it too"
 
 t "H3/H4/H5/H7 a real +tests run: config outside the clone, exclude lines, dep copy, env allowlist, PATH, record, not tainted"
 newout; stub_reset; cases "$F1 review-solo+tests"
@@ -528,7 +615,7 @@ Environment: other
 Changed test setup: no
 FACTS
 printf -- '- MAJOR: src/x.txt:4 off by one\n- [tests: test_x fails on the head]\n' > "$TEST_TMP/report-tests.md"
-W_FACTS="$TEST_TMP/facts.md" W_PORT=8123 W_TREES=1 STUB_REPORT="$TEST_TMP/report-tests.md" wr --test-env "$TENV" --dep ".venv=$DEPSRC" --path .venv/bin --tests-env-unread-ok --allow "Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)"
+W_FACTS="$TEST_TMP/facts.md" W_PORT=8123 W_TREES=1 STUB_REPORT="$TEST_TMP/report-tests.md" wr --test-env "$TENV" --dep ".venv=$DEPSRC" --path .venv/bin --tests-env-unread-ok --allow "Bash(python -m pytest:*)" --allow "Bash(pytest <clone>/.worktrees/review-<id>/tests:*)"
 assert_eq "$CODE" "0" "exit ($ERR)"; assert_eq "$(stubn)" "1" "claude ran once"
 CWD="$(cat "$SD/cwd.1")"; A="$SD/argv.1"; E="$SD/env.1"
 assert_eq "$(sed -n 2p "$A")" "/asdlc:review-pr pr origin/main --solo --id $ID1 --tests --tests-consent $P1HEAD" "the prompt carries the case's head sha"
@@ -549,7 +636,13 @@ assert_eq "$(res '.tests')" '{"consent":true,"facts":true,"result":"ran","passed
 assert_eq "$(res 'keys_unsorted | last')" '"run"' "run is the last key"
 assert_eq "$(res '.arm')" '"review-solo+tests"' "the arm is recorded with its suffix"
 RUND="$(ls -d "$OUTD"/11-"$(short "$F1")"-review-solo+tests-* | head -n 1)"; assert_file "$RUND/report/plans/$ID1/review-tests.facts.md"
-assert_eq "$(jq -r --arg p "Bash(cd '$CWD/.worktrees/review-$ID1' && python -m pytest:*)" '.permissions.allow | index($p) != null' "$RUND/settings.json")" "true" "the --allow rule is in the run's settings, placeholders filled"
+assert_eq "$(jq -r '.permissions.allow | index("Bash(python -m pytest:*)") != null' "$RUND/settings.json")" "true" "the --allow rule is in the run's settings as given"
+assert_eq "$(jq -r --arg p "Bash(pytest $CWD/.worktrees/review-$ID1/tests:*)" '.permissions.allow | index($p) != null' "$RUND/settings.json")" "true" "the --allow rule with placeholders is in the run's settings, filled"
+assert_eq "$(cat "$SD/rootenv.1")" "$(printf 'ASDLC_RUN_KEY=replay-root-%s\nASDLC_TEST_DB_SUFFIX=_replay_root_rr_%s\nDATABASE_URL=postgres://demo:s3cret@localhost/demo_replay_root_rr_%s\nCACHE_DIR=/var/tmp/c_replay-root-%s\nPLAIN_TOKEN=hunter2' "$ID1" "$(short "$F1")" "$(short "$F1")" "$ID1")" "the clone-root test env was written before the run: its own key and suffix, the pairs filled, no port"
+assert_eq "$(cat "$SD/rootign.1" 2>/dev/null)" "ignored" "the clone-root test env is git-ignored by the exclude lines"
+assert_eq "$(jq -r --arg p "Read(/$CWD/.asdlc/test.env)" '.permissions.deny | index($p) != null' "$RUND/settings.json")" "true" "the clone-root test env is denied to Read"
+assert_not_contains "$(cat "$RUND/dirty.txt")" ".asdlc" "dirty.txt does not list the clone-root test env"
+assert_contains "$OUT" "DATABASE_URL = demo_replay_root_rr_$(short "$F1") (clone root)" "the clone root's database name is printed after the run"
 assert_eq "$(jq -r --arg p "Bash(git -C '$CWD/.worktrees/review-$ID1-base' rev-parse:*)" '.permissions.allow | index($p) != null' "$RUND/settings.json")" "true" "the real clone path is in the git -C rules"
 assert_contains "$OUT" "DATABASE_URL = demo_review_rr_$(short "$F1")" "the database name is printed after the run"
 assert_contains "$OUT" "recorded test port is 8123" "the recorded port is printed"
@@ -561,6 +654,12 @@ assert_eq "$(res '.tests')" '{"consent":true,"facts":false,"result":null,"passed
 assert_eq "$(res '.tampered')" "false" "an exclude-line-only run is not tainted (no dependency, nothing planted)"
 assert_eq "$(grep '^WORKTREE_LINKS=' "$SD/conf.1")" "WORKTREE_LINKS=" "no dependency: an empty WORKTREE_LINKS"
 newout; stub_reset; cases "$F1 review-solo"; rr; assert_eq "$(res 'has("tests")')" "false" "a plain arm has no tests key"; assert_eq "$(res 'keys_unsorted | last')" '"run"' "run is last for a plain arm too"
+
+t "H4 a {port} template: the clone-root test env file fills it with 0"
+PENV="$TEST_TMP/port-run.env"; printf 'DB_NAME=app{suffix} WEB_URL=http://localhost:{port}/x\n' > "$PENV"
+newout; stub_reset; cases "$F1 review-solo+tests"; wr --test-env "$PENV" --tests-env-unread-ok; assert_eq "$CODE" "0" "exit ($ERR)"
+assert_eq "$(grep '^WEB_URL=' "$SD/rootenv.1")" "WEB_URL=http://localhost:0/x" "{port} is filled with 0 in the clone-root test env file"
+assert_eq "$(grep -c 'port}' "$SD/rootenv.1")" "0" "no {port} is left in it"
 
 t "H4 the env-unread refusal and its override; H3 the head's own config is the start"
 newout; stub_reset; cases "$F1 review-solo+tests"; wr --test-env "$TENV" --dep ".venv=$DEPSRC"
@@ -636,6 +735,21 @@ git checkout -q main; days 1; merge_pr p6 "Merge pull request #16 from o/p6"; M6
 CAND6="$TEST_TMP/cand6.jsonl"; cand "$F6" "$M6" 16 src/q.txt 2 > "$CAND6"
 newout; stub_reset; cases "$F6 review-solo" "$F6 review-solo+tests"; CANDF="$CAND6" REPOD="$R3" wr --test-env "$TENV" --dep ".venv=$DEPSRC"
 assert_eq "$CODE" "2" "a PR head that already has a path named like the dependency"; assert_contains "$ERR" "already has a path named .venv" "says so"; assert_eq "$(stubn)" "0" "claude was never called"
+cd "$R3"; git checkout -q -b p7 main; nlines 10 r > src/r.txt; printf 'X=1\n' > .asdlc/test.env; ci "add r with a tracked test env"
+git checkout -q main; days 1; merge_pr p7 "Merge pull request #17 from o/p7"; M7="$(head_sha)"; days 1; edit src/r.txt 's/^r 2$/r 2 fixed/'; ci "fix: r"; F7="$(head_sha)"; cd "$R"
+CAND7="$TEST_TMP/cand7.jsonl"; cand "$F7" "$M7" 17 src/r.txt 2 > "$CAND7"
+newout; stub_reset; cases "$F7 review-solo" "$F7 review-solo+tests"; CANDF="$CAND7" REPOD="$R3" wr --test-env "$TENV"
+assert_eq "$CODE" "2" "a PR head that tracks .asdlc/test.env"; assert_contains "$ERR" "tracks .asdlc/test.env" "says so"; assert_eq "$(stubn)" "0" "claude was never called"
+[ ! -s "$OUTD/results.jsonl" ] && ok || nok "a result line exists"
+cd "$R3"; git checkout -q -b p8 main; git rm -q -r .asdlc; ln -s src .asdlc; nlines 10 s > src/s.txt; ci "add s with .asdlc as a link"
+git checkout -q main; days 1; merge_pr p8 "Merge pull request #18 from o/p8"; M8="$(head_sha)"; days 1; edit src/s.txt 's/^s 2$/s 2 fixed/'; ci "fix: s"; F8="$(head_sha)"
+git checkout -q -b p9 main; git rm -q .asdlc; printf 'x\n' > .asdlc; nlines 10 u > src/u.txt; ci "add u with .asdlc as a file"
+git checkout -q main; days 1; merge_pr p9 "Merge pull request #19 from o/p9"; M9="$(head_sha)"; days 1; edit src/u.txt 's/^u 2$/u 2 fixed/'; ci "fix: u"; F9="$(head_sha)"; cd "$R"
+CAND8="$TEST_TMP/cand8.jsonl"; cand "$F8" "$M8" 18 src/s.txt 2 > "$CAND8"; CAND9="$TEST_TMP/cand9.jsonl"; cand "$F9" "$M9" 19 src/u.txt 2 > "$CAND9"
+newout; stub_reset; cases "$F8 review-solo" "$F8 review-solo+tests"; CANDF="$CAND8" REPOD="$R3" wr --test-env "$TENV" --tests-env-unread-ok
+assert_eq "$CODE" "2" "a PR head with .asdlc as a symbolic link"; assert_contains "$ERR" "has .asdlc as a symbolic link" "says so"; assert_eq "$(stubn)" "0" "claude was never called"
+newout; stub_reset; cases "$F9 review-solo" "$F9 review-solo+tests"; CANDF="$CAND9" REPOD="$R3" wr --test-env "$TENV" --tests-env-unread-ok
+assert_eq "$CODE" "2" "a PR head with .asdlc as a file"; assert_contains "$ERR" "has .asdlc as a file, not a directory" "says so"; assert_eq "$(stubn)" "0" "claude was never called"
 
 t "item 2: the harness's facts reader against the plugin's own review-tests.sh summary output"
 RSTOOLS="$(cd "$(mktemp -d "$_PRIV/sb.XXXXXX")" && pwd -P)"; SANDBOXES+=("$RSTOOLS"); printf '#!/bin/sh\nexit 1\n' > "$RSTOOLS/probe"; chmod +x "$RSTOOLS/probe"

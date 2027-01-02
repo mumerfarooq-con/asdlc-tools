@@ -768,6 +768,13 @@ wildcard before the subcommand, which would also approve a git option such as `-
 check (`git -C <WT> status -sb`) prompts too, and a rule like `Bash(git push:*)` in your settings does
 not match `git -C <WT> push`. Staging goes through `run-state.sh stage`, which is pre-approved.
 
+**Test commands.** In a worktree, the build's tester and `/asdlc:review-pr --tests` run each test command as
+`cd '<tree>' && <cmd>`. Claude Code checks each part of a compound command on its own, and a `cd`
+inside the project needs no permission, so a rule for `<cmd>` alone covers it, for example
+`Bash(npm test:*)` or `Bash(python -m pytest:*)`. A rule that holds `&&` never matches. The review
+tester runs the merge base's command word for word and adds flags and test ids only after it, so a
+prefix rule for that command matches.
+
 **Unlock.** The run ends with `run-state.sh unlock`, which removes the session's registration and
 releases its claims, clearing a build's test env file first (in the tree the claim records). It keeps
 the claim on a plan still `executing`, prints "kept the claim on <ID>: still executing (finish or
@@ -1162,7 +1169,7 @@ never the council. `--solo` gives the single reviewer, the old default.
 `/asdlc:review-pr --tests` (since 1.32.0, any depth, any provider) runs the PR's tests and gives the reviewers the results. Without
 it nothing changes. `/asdlc:jira-run` never passes it or `--tests-consent`: its build already runs the suite. The step runs after the known-traps step:
 - **One question, asked once.** It is the one question asdlc adds: the tester's own commands then prompt or not by your permission
-  settings. It names the head sha (12 characters) and the provider, the author as the provider account ("claimed by the provider,
+  settings (a rule for the test command alone covers `cd '<tree>' && <cmd>`; see *Test commands* above). It names the head sha (12 characters) and the provider, the author as the provider account ("claimed by the provider,
   unverified"; on Bitbucket the account nickname, never the display name; never commit author text), whether the PR comes from a fork (unknown counts as a fork), and the risk: the PR's tests run
   on this machine with your rights, can write into the linked `node_modules` and `.venv`, leave processes running (one can rewrite `plans/` even after the check) and rewrite
   `plans/`, so a hostile PR's "0 new failing" proves nothing. The options are to run the tests or to review code only. It is never

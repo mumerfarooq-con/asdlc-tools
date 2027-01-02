@@ -362,13 +362,22 @@ for w in '--tests' 'asks you once' 'review code only' '[tests: <test>]' '[tests-
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])[DEM][0-9]+([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.32.0 entry"
 t "release 1.33.0"
-assert_eq "$(grep -c '^## \[1.33.0\] - 2027-01-01$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.33.0 entry"
-assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.33.0" "it is the top entry"
-assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.33.0"' "plugin.json version"
+assert_eq "$(grep -c '^## \[1.33.0\] - 2027-01-01$' "$ROOT/CHANGELOG.md")" "1" "the 1.33.0 entry is still in the CHANGELOG"
 cl="$(sed -n '/^## \[1.33.0\]/,/^## \[1.32.0\]/p' "$ROOT/CHANGELOG.md")"
 for h in "### Added" "### Changed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.33.0 has $h"; done
 for w in '--tests-consent' 'cannot ask you' 'exactly the PR' 'you are still asked' 'jira-run' '+tests' '/reload-plugins'; do
   assert_contains "$cl" "$w" "CHANGELOG 1.33.0 names $w"
 done
 assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|P-[0-9]|(^|[^A-Za-z0-9-])[CDEHM][0-9]+([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$))' || true)" "0" "no private ids in the 1.33.0 entry"
+
+t "release 1.33.1"
+assert_eq "$(grep -c '^## \[1.33.1\] - 2027-01-02$' "$ROOT/CHANGELOG.md")" "1" "CHANGELOG has the 1.33.1 entry"
+assert_eq "$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$ROOT/CHANGELOG.md" | head -n1)" "1.33.1" "it is the top entry"
+assert_contains "$(grep -m1 '"version"' "$P/.claude-plugin/plugin.json")" '"1.33.1"' "plugin.json version"
+cl="$(sed -n '/^## \[1.33.1\]/,/^## \[1.33.0\]/p' "$ROOT/CHANGELOG.md")"
+for h in "### Fixed" "### Upgrading"; do assert_contains "$cl" "$h" "CHANGELOG 1.33.1 has $h"; done
+for w in '--allow' 'git -C' 'compound' '/reload-plugins'; do
+  assert_contains "$cl" "$w" "CHANGELOG 1.33.1 names $w"
+done
+assert_eq "$(printf '%s\n' "$cl" | grep -cE '(D-[A-Z]+[0-9]+|OPEN-[0-9]+|S[0-9] Task|S-[0-9]+|P-[0-9]|(^|[^A-Za-z0-9-])[CDEHMR][0-9]+([^0-9]|$)|(^|[^A-Za-z0-9-])T[0-9]([^0-9]|$)|crit [0-9])' || true)" "0" "no private ids in the 1.33.1 entry"
 finish
