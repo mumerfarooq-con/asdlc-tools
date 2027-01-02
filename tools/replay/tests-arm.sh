@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 # tests-arm.sh: the +tests arms of replay-run.sh (sourced, never run; functions only, no top-level side effects, no shell options set).
 # A +tests case runs the review's own tests (review-tests.sh) in trees inside the blind clone. Everything that is only about that lives
-# here, next to git-harden.sh: option checks, the --allow rules, the dependency copy and its scans, the clone preparation, the names
-# printed for the owner's clean-up and the record built from the facts file. replay-run.sh keeps the call sites and build_settings.
+# here, next to git-harden.sh: option checks, the --allow rules, the dependency copy and its scans, the clone preparation (with the
+# clone-root test env file), the names printed for the owner's clean-up and the record built from the facts file. replay-run.sh keeps
+# the call sites and build_settings.
 #
-# It uses these of replay-run.sh: the functions die, fail, g, gh_env_here, is_tests, in_work_tree, make_clone, and the variables REPO, REPO_ARG, OUT, CANDS, CASES, PLUGDIR, PLUGNAME, WORK, CLONE, DRY, N, C_ARM, C_FIX, DEPS, PATHS, ALLOWS, TESTENV_FILE,
+# It uses these of replay-run.sh: the functions case_id, die, fail, g, gh_env_here, is_tests, in_work_tree, make_clone, and the variables REPO, REPO_ARG, OUT, CANDS, CASES, PLUGDIR, PLUGNAME, WORK, CLONE, DRY, N, C_ARM, C_FIX, DEPS, PATHS, ALLOWS, TESTENV_FILE,
 # UNREAD_OK. It sets HAS_TESTS, DEP_NAME, DEP_SRC, TESTENV_VALUE, TEST_NAMES, TLIB (the plugin's scripts/test-env-lib.sh) and JLIB (its
 # jira/scripts/lib.sh): both are sourced from --plugin-dir in a subshell, never copied. tests_record needs only jq and its arguments.
 
@@ -70,31 +71,83 @@ tests_denied_paths() {  # the paths this tool keeps from the run, one per line
     [ -z "$p" ] || printf '%s\n' "$p"
   done
 }
+# An --allow rule is an allow list of test-runner shapes. Claude Code splits a compound command on &&, ||, ;, |, &, newlines and checks
+# every part on its own, so a rule that holds && never matches; a cd into a directory inside the clone needs no rule. A rule is
+# Bash(<command>) or Bash(<command>:*) (a prefix on a word boundary), and <command> starts with one of these shapes, word for word.
+# tests/replay/test-replay-run.sh compares this list with the one in the README's --allow paragraph.
+tests_shapes() { echo "pytest, python -m pytest, python3 -m pytest, <dir>/python -m pytest, <dir>/python3 -m pytest, python -m unittest, npm test, npm run test, yarn test, pnpm test, npx jest, npx vitest, go test, cargo test, bundle exec rspec, make test, just test"; }
+tests_dir_note() { echo "<dir> is relative: a --dep name of this command line, then any directories, and bin last (for example .venv/bin)"; }
+tests_dir_ok() {  # <dir>: <dep>/bin or <dep>/<...>/bin, <dep> a --dep name given on this command line (DEP_NAME)
+  local d="$1"
+  case "/$d/" in *//*|*/./*|*/../*) return 1 ;; esac
+  case "$d" in */bin) ;; *) return 1 ;; esac
+  case " ${DEP_NAME[*]-} " in *" ${d%%/*} "*) return 0 ;; esac
+  return 1
+}
+tests_shape_len() {  # <word>...: the number of words of the test-runner shape the command starts with; status 1 when it starts with none
+  local w1="${1-}" w2="${2-}" w3="${3-}"
+  case "$w1" in
+    pytest) echo 1; return 0 ;;
+    python|python3)
+      if [ "$w2 $w3" = "-m pytest" ] || [ "$w1 $w2 $w3" = "python -m unittest" ]; then echo 3; return 0; fi ;;
+    */python|*/python3)
+      if tests_dir_ok "${w1%/*}" && [ "$w2 $w3" = "-m pytest" ]; then echo 3; return 0; fi ;;
+    npm) if [ "$w2" = test ]; then echo 2; return 0; fi; if [ "$w2 $w3" = "run test" ]; then echo 3; return 0; fi ;;
+    yarn|pnpm|go|cargo|make|just) if [ "$w2" = test ]; then echo 2; return 0; fi ;;
+    npx) case "$w2" in jest|vitest) echo 2; return 0 ;; esac ;;
+    bundle) if [ "$w2 $w3" = "exec rspec" ]; then echo 3; return 0; fi ;;
+  esac
+  return 1
+}
 tests_allow_check() {  # <rule>: status 1 and the reason on stdout when the rule is refused
-  local r="$1" inner chk rem w word p np d dd
+  local r="$1" inner chk body s w w1 p np d dd n
+  local words=()
   tests_parens_ok "$r" || { echo "it is not one Bash(...) rule: a bare tool name, unbalanced or misplaced parentheses, or two rules in one"; return 1; }
   inner="${r#Bash(}"; inner="${inner%)}"
   chk="${inner// /}"
   case "$chk" in ''|'*'|':*'|'*:*') echo "a rule that allows every command is refused"; return 1 ;; esac
   case "$r" in *'**'*|*'*:*'*) echo "a rule with ** or *:* is refused"; return 1 ;; esac
   case "$r" in *'$'*|*'`'*) echo "a rule with a shell expansion (\$ or a backtick) is refused"; return 1 ;; esac
-  case "$inner" in
-    "git -C '<clone>/.worktrees/review-<id>' diff:*"|"git -C '<clone>/.worktrees/review-<id>' rev-parse:*"|"git -C '<clone>/.worktrees/review-<id>-base' diff:*"|"git -C '<clone>/.worktrees/review-<id>-base' rev-parse:*")
-      rem="" ;;   # already allowed
-    "cd '<clone>/.worktrees/review-<id>' && "*|"cd '<clone>/.worktrees/review-<id>-base' && "*) rem="${inner#*&& }" ;;
-    *) echo "a rule must start Bash(cd '<clone>/.worktrees/review-<id>' && ...) (the test command runs in the review tree), or be one of the four git -C forms already allowed; a bare interpreter or shell (bash, sh, zsh, env, python, python3, node, npx, uv, pip, ruby, perl, make) is refused"; return 1 ;;
+  # the placeholders count as plain text: for the checks they become stand-ins of the same shape (an absolute path, a review id),
+  # in the order build_settings fills them, so text built around one (<i<clone>d>) keeps its < and > and is refused
+  s="${inner//<clone>//clone}"; s="${s//<id>/rr-id}"
+  w1="${s%% *}"; w1="${w1%:\*}"
+  case "$w1" in
+    cd) echo "a rule never starts with cd: a cd into a review tree needs no rule, and a rule with && never matches (Claude Code checks each part of a compound command on its own); allow the test command alone, for example Bash(python -m pytest:*)"; return 1 ;;
+    git) echo "a git rule is refused: the harness adds its own four git -C forms (diff and rev-parse in the two review trees) to every +tests run"; return 1 ;;
+    gh|curl|wget) echo "a rule for $w1 is refused (network tools stay denied)"; return 1 ;;
+    *=*) echo "a rule never starts with NAME=value (an environment setting would change what the command runs)"; return 1 ;;
   esac
-  if [ -n "$rem" ]; then
-    word="${rem%% *}"; word="${word#(}"; word="${word%:\*}"; word="${word##*/}"
-    case "$word" in bash|sh|zsh|dash|ksh|fish|env|eval|exec|xargs|sudo|su|nohup|command|builtin|source|.) echo "the command after the cd is a shell or a launcher ($word): it would run anything"; return 1 ;; esac
-    case "$rem" in *' '*) ;; *':*') echo "a command word followed by :* alone allows any arguments; name the arguments (for example python -m pytest:*)"; return 1 ;; esac
-  fi
-  # every word: no '..' segment; an absolute or ~ path is normalised (links resolved) and must not be, hold or sit under a denied path
+  body="$s"
+  case "$body" in *':*') body="${body%:\*}" ;; esac
+  # the words: single spaces between them, each plain text, no '..' segment
+  case "$body" in ' '*|*' '|*'  '*) echo "the words of a rule are separated by single spaces"; return 1 ;; esac
+  while [ -n "$body" ]; do
+    w="${body%% *}"; if [ "$w" = "$body" ]; then body=""; else body="${body#* }"; fi
+    if ! ( LC_ALL=C; [[ $w =~ ^[A-Za-z0-9_./:=@,+-]+$ ]] ); then
+      echo "the word '$w'$([ "$s" = "$inner" ] || echo ' (placeholders shown filled)') is not plain text: a rule's words use only letters, digits and . _ / : = @ , + - (no *, quote, backslash, ;, &, |, <, >, parenthesis or other shell syntax)"; return 1
+    fi
+    case "/$(printf '%s' "$w" | tr '=:,@' '////')/" in */../*) echo "a '..' segment in '$w'"; return 1 ;; esac
+    words+=("$w")
+  done
+  n="$(tests_shape_len "${words[@]}")" || { echo "a rule must start with a test runner: $(tests_shapes); $(tests_dir_note). Ask for a new shape in an issue"; return 1; }
+  # after the shape: these flags exactly, or as <flag>=..., never as a prefix (go test -count=1, -cover and pytest -k run pass); the
+  # launcher and installer words only as the first word after the shape
+  case "${words[$n]-}" in
+    run|exec|x|dlx|eval|install|add) echo "the word '${words[$n]}' right after the test runner is refused (it runs or installs another program)"; return 1 ;;
+  esac
+  for w in "${words[@]:$n}"; do
+    case "${w%%=*}" in
+      -c|-e|--eval|-p|--import|--require|-r|--loader|-exec|-toolexec)
+        echo "the flag '$w' after the test runner is refused (in-process code or plugin loading)"; return 1 ;;
+      --rootdir|-C|--prefix|--manifest-path|--config|-o|--basetemp|--junitxml|--confcutdir)
+        echo "the flag '$w' after the test runner is refused (another directory, configuration or output path)"; return 1 ;;
+    esac
+  done
+  # an absolute path is normalised (links resolved) and must not be, hold or sit under a denied path (with the stand-ins, so a
+  # placeholder does not hide the path around it)
   while IFS= read -r w; do
     [ -n "$w" ] || continue
-    case "/$w/" in */../*) echo "a '..' segment in '$w'"; return 1 ;; esac
-    case "$w" in *'<clone>'*|*'<id>'*) continue ;; esac
-    case "$w" in "~"|"~/"*) w="${HOME%/}${w#\~}" ;; esac
     case "$w" in /*) ;; *) continue ;; esac
     np="$(tests_real "$w")"
     while IFS= read -r d; do
@@ -102,7 +155,7 @@ tests_allow_check() {  # <rule>: status 1 and the reason on stdout when the rule
       case "$np/" in "$dd"/*) echo "it names a path this tool denies ($d)"; return 1 ;; esac
       case "$dd/" in "$np"/*) echo "it names a path that holds one this tool denies ($d)"; return 1 ;; esac
     done < <(tests_denied_paths)
-  done < <(printf '%s\n' "$inner" | tr -s "'\"():;&|=\t" ' ' | tr ' ' '\n')
+  done < <(printf '%s\n' "$s" | tr -s "=:,@" ' ' | tr ' ' '\n')
   while IFS= read -r p; do
     case "$r" in *"$p"*) echo "it names a path this tool denies ($p)"; return 1 ;; esac
   done < <(tests_denied_paths)
@@ -174,18 +227,20 @@ tests_check_options() {
 }
 
 # ---- what is printed for the owner's clean-up -------------------------------------------------------
-tests_suffix() { ( . "$TLIB"; te_suffix_of "review-$1" ); }   # <review id>: the database suffix review-tests.sh gives that review
+tests_suffix_of() { ( . "$TLIB"; te_suffix_of "$1" ); }   # <run key>: the database suffix the plugin gives that key
+tests_suffix() { tests_suffix_of "review-$1"; }   # <review id>: the database suffix review-tests.sh gives that review
+tests_root_key() { printf 'replay-root-%s' "$1"; }   # <review id>: the run key of the clone-root test env file (tests_root_env)
 tests_conf_path() { if [ "$DRY" = 1 ]; then printf '<work>/jira-%s.conf' "$1"; else printf '%s/jira-%s.conf' "$WORK" "$1"; fi; }   # <case index>
-tests_names() {  # <review id>: the pairs that use {suffix}, one "NAME = name" line each; values that hold no {suffix} are not shown
+tests_names() {  # <run key> [<note>]: the pairs that use {suffix}, one "NAME = name" line each; values that hold no {suffix} are not shown
   # {key} and {suffix} are filled as asdlc_test_env_lines (plugins/asdlc/scripts/test-env-lib.sh) does it (plain substitution; {port} is never shown).
   # Only a name built from the last path segment of a URL or path is printed; a value that carries a user, password or host in that
-  # segment (an @, : or =), or has no path after the host, is never printed.
-  local id="$1" sfx rest pair tpl v seg
-  sfx="$(tests_suffix "$id")"; rest="$TESTENV_VALUE"
+  # segment (an @, : or =), or has no path after the host, is never printed. <note> is added to each line.
+  local key="$1" note="${2:+ ($2)}" sfx rest pair tpl v seg
+  sfx="$(tests_suffix_of "$key")"; rest="$TESTENV_VALUE"
   while [ -n "$rest" ]; do
     pair="${rest%% *}"; if [ "$pair" = "$rest" ]; then rest=""; else rest="${rest#* }"; fi
     case "$pair" in *'{suffix}'*) ;; *) continue ;; esac
-    tpl="${pair#*=}"; v="${tpl//\{suffix\}/$sfx}"; v="${v//\{key\}/review-$id}"
+    tpl="${pair#*=}"; v="${tpl//\{suffix\}/$sfx}"; v="${v//\{key\}/$key}"
     seg=""
     case "$v" in
       *://*) case "${v#*://}" in */*) seg="${v##*/}" ;; esac ;;   # a URL: a name only when a path follows the host
@@ -193,14 +248,16 @@ tests_names() {  # <review id>: the pairs that use {suffix}, one "NAME = name" l
     esac
     seg="${seg%%\?*}"
     case "$seg" in
-      ''|*@*|*:*|*=*) printf '  %s = (name hidden: see your test env file), suffix %s\n' "${pair%%=*}" "$sfx" ;;
-      *) printf '  %s = %s\n' "${pair%%=*}" "$seg" ;;
+      ''|*@*|*:*|*=*) printf '  %s = (name hidden: see your test env file), suffix %s%s\n' "${pair%%=*}" "$sfx" "$note" ;;
+      *) printf '  %s = %s%s\n' "${pair%%=*}" "$seg" "$note" ;;
     esac
   done
 }
-tests_print() {  # <review id>: what the owner may have to clean up (nothing is dropped)
-  local names; names="$(tests_names "$1")"
+tests_print() {  # <review id>: what the owner may have to clean up, for the review trees and the clone root (nothing is dropped)
+  local names rk; rk="$(tests_root_key "$1")"
+  names="$(tests_names "review-$1"; tests_names "$rk" "clone root")"
   echo "tests: review key review-$1, database suffix $(tests_suffix "$1")"
+  echo "tests: clone-root key $rk, database suffix $(tests_suffix_of "$rk") (<clone>/.asdlc/test.env, for a test command run outside the review trees)"
   if [ -n "$names" ]; then echo "tests: database names to drop by hand when no longer needed (nothing is dropped here):"; printf '%s\n' "$names"
   else echo "tests: no template uses {suffix}: no database name is derived"; fi
 }
@@ -239,6 +296,22 @@ tests_dep_scan() {  # <case label> <dep name> <copy>: the copy must not lead the
   hits="$(printf '%s' "$hits" | grep -v '^$' | LC_ALL=C sort -u | head -n 5)" || true
   [ -z "$hits" ] || die "case $lbl: --dep $n: a file in the copy holds the source repository's path ($(printf '%s\n' "$hits" | sed "s|^$c/||" | tr '\n' ' ')): the run would learn where the source is. Build a fresh dependency directory from the case's lockfile outside the repository (a new virtualenv), never copy the repository's own"
 }
+tests_root_env() {  # <case label> <run key>: <clone>/.asdlc/test.env, written the way review-tests.sh writes a tree's file, with port 0
+  # The allowed test commands match anywhere in the clone, not only in the review trees, so a test run at the clone's top level
+  # gets its own key and database suffix too. The file is in the exclude lines and the Read denies, and dirty skips it.
+  # Its first two lines mirror the header of rt_env_write in plugins/asdlc/scripts/review-tests.sh (that file writes an
+  # ASDLC_TEST_PORT line too; this one has no port of its own). {port} in a template is filled with 0: a connection to port 0
+  # fails safely, so a stray test run at the top level reaches no server.
+  local lbl="$1" key="$2" d="$CLONE/.asdlc" sfx
+  [ ! -L "$d" ] || die "case $lbl: the PR head has .asdlc as a symbolic link; the harness writes the clone-root test env file there"
+  if [ -n "$(g "$CLONE" ls-files -- .asdlc/test.env)" ]; then die "case $lbl: the PR head tracks .asdlc/test.env; the harness never writes over a tracked file (review-tests.sh refuses it too)"; fi
+  [ ! -e "$d" ] || [ -d "$d" ] || die "case $lbl: the PR head has .asdlc as a file, not a directory; the harness writes the clone-root test env file there"
+  [ -d "$d" ] || mkdir "$d" || die "case $lbl: cannot create $d"
+  sfx="$(tests_suffix_of "$key")"
+  rm -f "$d/test.env"
+  { printf 'ASDLC_RUN_KEY=%s\nASDLC_TEST_DB_SUFFIX=%s\n' "$key" "$sfx"
+    ( . "$TLIB"; asdlc_test_env_lines "$TESTENV_VALUE" "$key" "$sfx" 0 ); } > "$d/test.env" || fail "cannot write the clone-root test env file"
+}
 tests_prepare() {  # <index>: the clone in $CLONE made ready: the env is read by the project, the exclude lines, the dependencies, the config
   local i="$1" n l ex="$CLONE/.git/info/exclude" conf wl="" m lbl="${C_FIX[$1]:0:10}"
   conf="$(tests_conf_path "$i")"
@@ -251,6 +324,7 @@ tests_prepare() {  # <index>: the clone in $CLONE made ready: the env is read by
     if [ -s "$ex" ] && [ -n "$(tail -c1 "$ex")" ]; then printf '\n' >> "$ex"; fi
     printf '%s\n' "$l" >> "$ex"
   done < <(exclude_lines)
+  tests_root_env "$lbl" "$(tests_root_key "$(case_id "${C_FIX[$i]}")")"
   for n in ${DEP_NAME[@]+"${DEP_NAME[@]}"}; do
     { [ ! -e "$CLONE/$n" ] && [ ! -L "$CLONE/$n" ]; } || die "case $lbl: the PR head already has a path named $n; a --dep of that name would hide it"
   done

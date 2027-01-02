@@ -252,6 +252,8 @@ repository and are passed as options:
   `ASDLC_JIRA_CONF` on the `env -i` line (the one addition to the environment allowlist): the PR head's `.asdlc/jira.conf` if it
   tracks one, then `TEST_ENV=<the line>` and `WORKTREE_LINKS=<the --dep names>`, so reviewers cannot read or change it.
   **Without `{suffix}` in a template the tests of different runs share one name**; put `{suffix}` in every database name.
+  In the clone-root test env file (below) `{port}` is filled with `0`: that file has no port of its own, and a connection to port
+  `0` fails safely.
 - **The test env must be read by the project.** Before any spend the harness runs the plugin's `asdlc_test_env_refs` on the clone at
   the PR head; when no settings file of the PR reads `.asdlc/test.env` (or `ASDLC_TEST_DB_SUFFIX`, `ASDLC_TEST_PORT`) the case is
   refused (exit 2), because the tests would fall back to the project's own defaults, possibly a real database. `--tests-env-unread-ok`
@@ -270,15 +272,32 @@ repository and are passed as options:
   virtualenv's scripts name the source's interpreter path in their shebang lines; run `python -m pytest` rather than
   `.venv/bin/pytest`. A `--dep` source that is itself a link is copied as its target. `--path <clone-relative dir>` (repeatable; its
   first segment must be a `--dep` name, for example `.venv/bin`) is put first on the run's `PATH`.
-- `--allow <rule>` (repeatable): one more allow rule for `+tests` runs only, normally the owner's test command, for example
-  `Bash(cd '<clone>/.worktrees/review-<id>' && python -m pytest:*)`. `<clone>` and `<id>` are filled in (`<id>` is `rr-<first 10 hex of
-  the fix>`). A rule must start `Bash(cd '<clone>/.worktrees/review-<id>' && ` (or the `-base` tree), or be one of the four `git -C`
-  forms that are already allowed. Refused: a bare tool name, parentheses that do not balance or close early (`Bash(x)(y)`), a rule
-  that allows everything (`*`, `**`, `*:*`, `:*` alone, a command word followed by `:*` alone), a shell or launcher after the `cd`
-  (`bash`, `sh`, `zsh`, `env`, `xargs`, ...), a bare interpreter without the `cd` prefix (`python`, `node`, `npx`, `uv`, `pip`, `ruby`,
-  `perl`, `make`, ...), a `$` or backtick, a `..` segment, and any rule with a path that, after normalisation (symbolic links of the
+- `--allow <rule>` (repeatable): one more allow rule for `+tests` runs only: the owner's test command **alone**, for example
+  `Bash(python -m pytest:*)`, `Bash(.venv/bin/python -m pytest:*)` or `Bash(npm test:*)`. **Claude Code checks each part of a compound
+  command on its own**: it splits a command on `&&`, `||`, `;`, `|`, `&` and newlines, and every part must match a rule, so a rule that
+  holds `&&` never matches. The tester runs `cd '<tree>' && <command>`; a `cd` into a directory inside the clone needs no rule, so the
+  rule names only `<command>`. A subagent's `cd` never moves the session to that directory for later commands. `cd` and `git` in one
+  command are always asked about, and a headless run turns that into a denial: the tester uses `git -C` instead (below).
+  A rule is `Bash(<command>)` (exactly that command) or `Bash(<command>:*)` (that command and any further arguments: `:*` is a prefix
+  on a word boundary, the same as ` *`). Its words are plain text: letters, digits and `. _ / : = @ , + -`, separated by single spaces;
+  no `*` other than the final `:*`, no quote, backslash, `$`, backtick, `;`, `&`, `|`, `<`, `>`, newline or parenthesis, and no `..`
+  segment. `<clone>` and `<id>` are filled in (`<id>` is `rr-<first 10 hex of the fix>`) and count as plain text. The command must
+  **start with** one of these test-runner shapes, word for word: `pytest`, `python -m pytest`, `python3 -m pytest`,
+  `<dir>/python -m pytest`, `<dir>/python3 -m pytest`, `python -m unittest`, `npm test`, `npm run test`, `yarn test`, `pnpm test`,
+  `npx jest`, `npx vitest`, `go test`, `cargo test`, `bundle exec rspec`, `make test`, `just test`. Anything else is refused; ask for
+  a new shape in an issue. `<dir>` is relative: a `--dep` name given on the same command line, then any directories, and `bin` as
+  the last segment (`.venv/bin` with `--dep .venv=...`; not `robin`, `sbin`, or `tests/bin` when `tests` is no `--dep` name). After
+  the shape, these flags are refused as the exact word or as `<flag>=...` (never as a prefix, so `go test -count=1`, `-cover` and
+  `pytest -k run` pass): `-c`, `-e`, `--eval`, `-p`, `--import`, `--require`, `-r`, `--loader`, `-exec`, `-toolexec` (in-process
+  code or plugin loading) and `--rootdir`, `-C`, `--prefix`, `--manifest-path`, `--config`, `-o`, `--basetemp`, `--junitxml`,
+  `--confcutdir` (another directory, configuration or output path). The first word after the shape may not be `run`, `exec`, `x`,
+  `dlx`, `eval`, `install` or `add`. A rule never starts with `NAME=value`, `cd`, `git` (the four `git -C` forms are the harness's
+  own), `gh`, `curl` or `wget`. Also refused: a bare tool name, parentheses that do not balance or close early (`Bash(x)(y)`), a rule
+  that allows everything (`*`, `**`, `*:*`, `:*` alone), and any rule with a path that, after normalisation (symbolic links of the
   existing part resolved), is, holds or sits under a path this tool denies (the source repository, the out directory, the candidates,
-  cases and test env files, the data directory, `~/.asdlc`, `~/.claude`). `--dry-run` shows the merged settings.
+  cases and test env files, the data directory, `~/.asdlc`, `~/.claude`). **Give the command without a path** (`Bash(pytest:*)`,
+  `Bash(python -m pytest:*)`, not `python -m pytest tests/x.py:*`): the tester adds flags and test ids after the project's own
+  command, and a rule with a path matches only commands that start with that path. `--dry-run` shows the merged settings.
 - **Permissions in a `+tests` run.** `Bash(git -C:*)` leaves the deny list and exactly four rules are allowed:
   `Bash(git -C '<clone>/.worktrees/review-<id>' diff:*)` and `rev-parse:*`, and the same two for `review-<id>-base`; every other `git -C`
   stays refused, and the flag denies (`--output`, `--ext-diff`, ...) also cover the `git -C <tree> diff|rev-parse` forms. The flag
@@ -287,12 +306,21 @@ repository and are passed as options:
   anywhere else in the clone), `AskUserQuestion` is denied (so a headless run certainly cannot ask, and the consent flag is what
   counts), and Read of the test env file in the clone and in the review trees (`.worktrees/*/.asdlc/test.env`, its temporary
   files) is denied, so the model cannot quote a database user or password into a report.
+- **The clone-root test env.** An allowed test command matches anywhere in the clone, not only in the review trees. So before it
+  records the state it compares afterwards, the harness also writes `<clone>/.asdlc/test.env` for every `+tests` case, with the
+  plugin's own functions (sourced from `--plugin-dir`): `ASDLC_RUN_KEY=replay-root-<id>`, `ASDLC_TEST_DB_SUFFIX` (`te_suffix_of` of
+  that key) and the `TEST_ENV` pairs filled with that key and suffix (no port line; `{port}` is filled with `0`, and a connection to
+  port `0` fails safely). A test run at the clone's top level then uses its own database names, not the project's defaults. The file
+  is covered by the `.asdlc/test.env` exclude line and the Read deny, `dirty` ignores it, and its database names are printed with the
+  review's. A PR head that tracks `.asdlc/test.env`, or has `.asdlc` as a symbolic link or as anything but a directory, is refused
+  before any spend.
 - **Git state.** `review-tests.sh` appends to the clone's `.git/info/exclude`; the harness writes exactly those lines
   (`/.worktrees/`, `.asdlc/test.env`, `.asdlc/.test.env.tmp.*`, `/<dep>` for each dependency) before it records the state it compares
   afterwards, so a normal tests run is not tainted (a test takes the list from `review-tests.sh`'s source). `dirty` ignores
-  `.worktrees/` and the `--dep` paths for these arms.
-- **Database names and the port.** The harness computes the run's suffix the way the plugin does (`te_suffix_of review-<id>`) and, for
-  every template that uses `{suffix}`, prints the database name after **every** `+tests` run (timed out and tainted ones included) and
+  `.worktrees/`, the `--dep` paths and the clone-root `.asdlc/test.env` for these arms.
+- **Database names and the port.** The harness computes the run's suffixes the way the plugin does (`te_suffix_of review-<id>` for
+  the review trees, `te_suffix_of replay-root-<id>` for the clone root) and, for every template that uses `{suffix}`, prints both
+  database names (the clone root's marked `(clone root)`) after **every** `+tests` run (timed out and tainted ones included) and
   in `--dry-run`: only the last path segment of a URL or path, and only when it holds no `@`, `:` or `=`; a value with no path after
   the host, or a segment that looks like it carries a user, password or host, prints `(name hidden: see your test env file)` and the
   suffix instead, so a password is never shown. **Nothing is dropped.** A run that
@@ -315,7 +343,16 @@ repository and are passed as options:
   `Bash(*path*)` denies are rules on the model's tools, not a boundary around a process: the blindness of a `+tests` run holds against
   the model's own tools, **not against the code under test**. Replay only history you trust (your own repositories and authors). The
   git flag denies match literal flags only (abbreviations such as `--ext-d` are not matched), and the `--allow` checks are text
-  checks.
+  checks. Any agent of the run (the reviewers and the council's panelists too, not only the tester) may run an allowed command
+  anywhere in the clone: the prompt tells reviewers to run no suite, but that is not a permission. A prefix rule allows any further
+  arguments, including a test file the run itself wrote under `plans/`, so the model can run code of its own through the test runner:
+  replay only trusted history. **A rule fixes only the start of the command:** the tester (and any agent of the run) may add flags
+  after it, including ones that write or run outside the clone (an output path such as `--junitxml` or `--basetemp`, a different
+  working directory for `make`, `npm`, `cargo` or `go`). The `--allow` checks bound the rule's text, not those run-time arguments.
+  This is the same trust as the PR's own test code, which already runs with your rights: replay only history you trust. `npx jest`
+  and `npx vitest` may fetch the package from the npm registry when it is not installed: give `node_modules` with `--dep`. Flags that
+  some real commands need before the subcommand (`node --test`, `npm --prefix x test`, `make -k test`) are refused: use the
+  project's plain command, or a `make` or `just` target that runs it.
 
 **After the run.** The report is read exactly: `plans/pr-review-rr-<short>.md` (the lens files `plans/pr-review-rr-<short>*.md` and
 `plans/rr-<short>/` are copied too), or the single `.ovo/impact/*/impact.md` (none or several: `no-report`). `dirty` is true when
@@ -336,7 +373,10 @@ repository and are passed as options:
 - For a `+tests` arm, one more `--cap 1` run on a **tiny case** (the smallest PR with a test suite that runs in seconds): `review-tests.sh
   prepare` exits 0 (it needs a Claude Code session: the claude process is its parent), the tester's commands are allowed (no denial in
   the transcript for the `--allow` rule or a `git -C` form), the facts file `plans/rr-<short>/review-tests.facts.md` is written, and the
-  run is **not tainted** (`tampered: false`). Look at the printed database names and drop them when you are done.
+  run is **not tainted** (`tampered: false`). Look at `permission_denials` in the run's `claude.json`: it should hold no test command
+  and no `git -C` form. A raw results file (`plans/rr-<short>/review-tests.md`) that names a denied command means the rule does not match
+  the command the tester ran: compare the two word for word, and check the base tree's re-run as well as the head's. Look at the
+  printed database names and drop them when you are done.
 - The report lands at `plans/pr-review-rr-<short>.md` (the contract is `plugins/asdlc/commands/review-pr.md`: its `--id` names the
   report `plans/pr-review-<id>.md`; the harness passes `--id rr-<first 10 hex of the fix>` and reads that file). If `review-pr.md`
   changes that naming, `case_id` and the collector in `replay-run.sh` change with it.
@@ -377,4 +417,7 @@ sends is `claude`'s business, so run it only on code you may send to the model.
   headings, stops a bullet's severity at a blank line, and reads a top-level `findings` object and a list followed by a later `]`.
 - Slice 2 (2026-12): `replay-run.sh`: blind-clone replays of owner-listed cases through one review arm, a cost cap per run and a total cap per `plugin_ref`, `results.jsonl`. No plugin release.
 - Slice 3 (2027-01): trustworthy numbers. `escape-mine.sh` drops fixes that only change comments and trivia (`fix_kind`, `--keep-comment-only`, `dropped comment-only`) and adds `touched_after`, `later_in_file`, `fix_siblings` (`--touch-window`) with score penalties clamped at 0; `replay-score.sh` gains the `file-only` verdict and `score_v: 2`, and `replay-run.sh` ranks caught, weak, file-only, missed. Candidates keep `v: 1`. No plugin release.
+- 1.33.1 (2027-01): `--allow` is an allow list of test-command shapes (`Bash(python -m pytest:*)`, `Bash(npm test:*)`, ...): the
+  1.33.0 shape `Bash(cd '<clone>/.worktrees/review-<id>' && ...)` never matched, because Claude Code checks each part of a compound
+  command on its own. A `+tests` case also writes the clone-root `.asdlc/test.env` (`{port}` filled with `0` there).
 - 1.33.0 (2027-01): the `+tests` arms (`--test-env`, `--tests-env-unread-ok`, `--dep`, `--path`, `--allow`): the tests of the PR run through `--tests --tests-consent <head sha>`, the result line gains `tests`. The cases file is the owner's confirmation. Plain arms are unchanged.
